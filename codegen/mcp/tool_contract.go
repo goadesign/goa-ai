@@ -24,8 +24,8 @@ type ToolShape struct {
 // has prepared the service's transport bindings.
 //
 // URL-bound values, credentials, and the continuation supplied by the host
-// are excluded from the arguments. A projected named argument has its own
-// type identity so a consumer may also generate the full authored type.
+// are excluded from the arguments. Projected named arguments and structured
+// results have their own identities so a caller can also declare the full types.
 // When the service selects one of several result views at runtime, the result
 // is a tagged union with "type" naming the view and "value" carrying its fields.
 // Results made entirely of content and metadata yield an empty structured result.
@@ -38,7 +38,7 @@ func ToolContract(tool *mcpexpr.ToolExpr) (ToolShape, error) {
 	if err != nil {
 		return ToolShape{}, fmt.Errorf("tool %q arguments: %w", tool.Name, err)
 	}
-	result, err := mcpcontract.ToolResult(tool)
+	result, err := mcpcontract.ClientResult(tool)
 	if err != nil {
 		return ToolShape{}, err
 	}

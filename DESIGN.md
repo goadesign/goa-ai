@@ -562,9 +562,9 @@ Goa plugins that generate additional clients can call `codegen/mcp.ToolContract`
 after MCP prepares the transport. It returns the tool arguments and structured
 result used by the generated adapter, including the selected result view and
 the argument fields available after URL binding and authentication. Filtered
-named arguments have their own generated type identity. The contract also
-reports whether the tool returns a task that the client must follow to
-completion.
+named arguments and structured results have distinct type identities. The
+contract also reports whether the tool returns a task that the client must
+follow to completion.
 
 Running `goa gen` on an MCP-enabled service produces two coordinated packages:
 1. **`gen/mcp_<service>/`**:
