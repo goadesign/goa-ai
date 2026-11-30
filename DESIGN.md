@@ -558,6 +558,11 @@ Per the MCP JSON-RPC 2.0 specification, inbound JSON-RPC **notifications** (mess
 
 ### Generated Server, Adapter, Client, and Transport
 
+Goa plugins that generate additional clients can call `codegen/mcp.ToolContract`
+after MCP prepares the transport. It returns the tool arguments and structured
+result used by the generated adapter, including the selected result view and
+the argument fields available after URL binding and authentication.
+
 Running `goa gen` on an MCP-enabled service produces two coordinated packages:
 1. **`gen/mcp_<service>/`**:
    - `server.go` & `adapter.go`: The `MCPAdapter` implementing the MCP protocol methods by calling your Goa `Service` interface, validating URI templates, and converting results into MCP content blocks (`content_types.go`).

@@ -4,9 +4,26 @@
 package mcpcontract
 
 import (
+	"fmt"
+
 	mcpexpr "goa.design/goa-ai/expr/mcp"
+	"goa.design/goa-ai/internal/mcpinput"
 	"goa.design/goa/v3/expr"
 )
+
+// ToolContract selects both sides of one prepared tool for its transport and
+// generated clients. Native service methods retain their original contract.
+func ToolContract(tool *mcpexpr.ToolExpr) (arguments, result *expr.AttributeExpr, err error) {
+	arguments, err = mcpinput.Arguments(tool.Method)
+	if err != nil {
+		return nil, nil, fmt.Errorf("tool %q arguments: %w", tool.Name, err)
+	}
+	result, err = ToolResult(tool)
+	if err != nil {
+		return nil, nil, err
+	}
+	return arguments, result, nil
+}
 
 // ToolResult returns the structured result advertised by one tool. The selected
 // content and host metadata fields are absent from each selected view, so

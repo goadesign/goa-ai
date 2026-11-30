@@ -9,7 +9,6 @@ import (
 	"goa.design/goa-ai/codegen/naming"
 	agentsExpr "goa.design/goa-ai/expr/agent"
 	mcpexpr "goa.design/goa-ai/expr/mcp"
-	"goa.design/goa-ai/internal/mcpinput"
 	goaexpr "goa.design/goa/v3/expr"
 )
 
@@ -37,11 +36,7 @@ func populateMCPToolset(mcpRoot *mcpexpr.RootExpr, ts *ToolsetData) (bool, error
 		var payload, result *goaexpr.AttributeExpr
 		if tool.Method != nil {
 			var err error
-			payload, err = mcpinput.Arguments(tool.Method)
-			if err != nil {
-				return false, err
-			}
-			result, err = mcpcontract.ToolResult(tool)
+			payload, result, err = mcpcontract.ToolContract(tool)
 			if err != nil {
 				return false, err
 			}

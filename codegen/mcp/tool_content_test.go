@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"goa.design/goa-ai/codegen/internal/mcpcontract"
 	mcpexpr "goa.design/goa-ai/expr/mcp"
+	"goa.design/goa-ai/internal/mcpinput"
 	"goa.design/goa/v3/expr"
 )
 
@@ -41,18 +42,32 @@ func TestToolContentSelectedContracts(t *testing.T) {
 	toolContentFixture(methods)
 	rich := &mcpexpr.ToolExpr{Name: "rich", Description: "Return content", Method: methods["rich"], ContentField: "attachments"}
 	only := &mcpexpr.ToolExpr{Name: "only", Description: "Return content alone", Method: methods["content_only"], ContentField: "attachments"}
+	rich.Method.Payload = &expr.AttributeExpr{Type: &expr.Object{
+		{Name: "record_id", Attribute: &expr.AttributeExpr{Type: expr.String}},
+		{Name: "query", Attribute: &expr.AttributeExpr{Type: expr.String}},
+	}}
+	transport := &expr.HTTPServiceExpr{ServiceExpr: service, Root: &expr.HTTPExpr{}}
+	endpoint := &expr.HTTPEndpointExpr{MethodExpr: rich.Method, Service: transport, Params: expr.NewMappedAttributeExpr(rich.Method.Payload)}
+	endpoint.Routes = []*expr.RouteExpr{{Method: "POST", Path: "/records/{record_id}/mcp", Endpoint: endpoint}}
+	transport.HTTPEndpoints = []*expr.HTTPEndpointExpr{endpoint}
+	mcpinput.BindTransport(transport)
 	definition := &mcpexpr.MCPExpr{Tools: []*mcpexpr.ToolExpr{rich, only}}
 	adapters, err := newAdapterGenerator(testSchemaAPI(), service, definition).buildToolAdapters()
 	require.NoError(t, err)
 	assert.NotContains(t, adapters[1].OutputSchema, "attachments")
 	assert.Contains(t, adapters[1].OutputSchema, "summary")
 	assert.Empty(t, adapters[0].OutputSchema)
+	assert.Contains(t, adapters[1].InputSchema, "query")
+	assert.NotContains(t, adapters[1].InputSchema, "record_id")
 	original := expr.AsObject(methods["rich"].Result.Type)
 	assert.NotNil(t, original.Attribute("attachments"))
 	result := methods["rich"].Result.Type.(*expr.ResultTypeExpr)
 	result.Views = append(result.Views, &expr.ViewExpr{Name: "summary", Parent: result, AttributeExpr: &expr.AttributeExpr{Type: &expr.Object{{Name: "summary", Attribute: original.Attribute("summary")}}}})
-	contract, err := mcpcontract.ToolResult(rich)
+	arguments, contract, err := ToolContract(rich)
 	require.NoError(t, err)
+	assert.Nil(t, arguments.Find("record_id"))
+	assert.NotNil(t, arguments.Find("query"))
+	assert.NotNil(t, rich.Method.Payload.Find("record_id"))
 	branches := expr.AsUnion(contract.Type)
 	require.Len(t, branches.Values, 2)
 	for _, branch := range branches.Values {
