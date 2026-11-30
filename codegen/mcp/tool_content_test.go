@@ -42,10 +42,11 @@ func TestToolContentSelectedContracts(t *testing.T) {
 	toolContentFixture(methods)
 	rich := &mcpexpr.ToolExpr{Name: "rich", Description: "Return content", Method: methods["rich"], ContentField: "attachments"}
 	only := &mcpexpr.ToolExpr{Name: "only", Description: "Return content alone", Method: methods["content_only"], ContentField: "attachments"}
-	rich.Method.Payload = &expr.AttributeExpr{Type: &expr.Object{
+	named := &expr.UserTypeExpr{TypeName: "ReviewInput", AttributeExpr: &expr.AttributeExpr{Type: &expr.Object{
 		{Name: "record_id", Attribute: &expr.AttributeExpr{Type: expr.String}},
 		{Name: "query", Attribute: &expr.AttributeExpr{Type: expr.String}},
-	}}
+	}}}
+	rich.Method.Payload = &expr.AttributeExpr{Type: named}
 	transport := &expr.HTTPServiceExpr{ServiceExpr: service, Root: &expr.HTTPExpr{}}
 	endpoint := &expr.HTTPEndpointExpr{MethodExpr: rich.Method, Service: transport, Params: expr.NewMappedAttributeExpr(rich.Method.Payload)}
 	endpoint.Routes = []*expr.RouteExpr{{Method: "POST", Path: "/records/{record_id}/mcp", Endpoint: endpoint}}
@@ -63,12 +64,14 @@ func TestToolContentSelectedContracts(t *testing.T) {
 	assert.NotNil(t, original.Attribute("attachments"))
 	result := methods["rich"].Result.Type.(*expr.ResultTypeExpr)
 	result.Views = append(result.Views, &expr.ViewExpr{Name: "summary", Parent: result, AttributeExpr: &expr.AttributeExpr{Type: &expr.Object{{Name: "summary", Attribute: original.Attribute("summary")}}}})
-	arguments, contract, err := ToolContract(rich)
+	contract, err := ToolContract(rich)
 	require.NoError(t, err)
-	assert.Nil(t, arguments.Find("record_id"))
-	assert.NotNil(t, arguments.Find("query"))
+	assert.False(t, contract.TaskExchange)
+	assert.Nil(t, contract.Arguments.Find("record_id"))
+	assert.NotNil(t, contract.Arguments.Find("query"))
 	assert.NotNil(t, rich.Method.Payload.Find("record_id"))
-	branches := expr.AsUnion(contract.Type)
+	assert.NotSame(t, named.Origin(), contract.Arguments.Type.(expr.UserType).Origin())
+	branches := expr.AsUnion(contract.StructuredResult.Type)
 	require.Len(t, branches.Values, 2)
 	for _, branch := range branches.Values {
 		assert.Nil(t, expr.AsObject(branch.Attribute.Type).Attribute("attachments"))

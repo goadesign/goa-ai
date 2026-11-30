@@ -18,19 +18,18 @@ import (
 // select excluded fields. Unbound domain fields keep their names, types, and examples.
 // The original payload is never changed.
 func Arguments(method *expr.MethodExpr) (*expr.AttributeExpr, error) {
-	payload := Resolved(method.Payload)
-	names := append(Credentials(payload), method.Meta[pathFieldsKey]...)
-	mapping, err := InputExchange(method)
-	if err != nil {
-		return nil, err
-	}
-	if mapping != nil {
-		names = append(names, mapping.ContinuationName)
-	}
-	if len(names) == 0 {
-		return payload, nil
-	}
-	return selectArguments(payload, names)
+	return mcpArguments(method, expr.UserType.Dup)
+}
+
+// ClientArguments returns the method's MCP fields for a caller-owned Go
+// package. Any filtered named shape gets a new identity so the caller can
+// declare it next to the full type. Native adapters use Arguments to find
+// the existing service declaration.
+func ClientArguments(method *expr.MethodExpr) (*expr.AttributeExpr, error) {
+	identity := expr.MethodPayloadExampleIdentity(method)
+	return mcpArguments(method, func(source expr.UserType, definition *expr.AttributeExpr) expr.UserType {
+		return expr.NewGeneratedUserType(source.Name()+"Arguments", definition, identity.Member(source.ID()))
+	})
 }
 
 // DomainArguments removes only the host continuation from a native method input.
@@ -43,7 +42,7 @@ func DomainArguments(method *expr.MethodExpr) (*expr.AttributeExpr, error) {
 	if mapping == nil {
 		return Resolved(method.Payload), nil
 	}
-	return selectArguments(Resolved(method.Payload), []string{mapping.ContinuationName})
+	return selectArguments(Resolved(method.Payload), []string{mapping.ContinuationName}, expr.UserType.Dup)
 }
 
 // Credentials returns the annotated top-level credential names in design order.
@@ -65,17 +64,40 @@ func Credentials(payload *expr.AttributeExpr) []string {
 	return names
 }
 
-// selectArguments copies each named wrapper and its top-level object while
-// retaining the original field declarations and locations for generated types.
+// mcpArguments selects the wire fields once and gives their named Go
+// declarations to the owner of the layout.
+func mcpArguments(
+	method *expr.MethodExpr, declare func(expr.UserType, *expr.AttributeExpr) expr.UserType,
+) (*expr.AttributeExpr, error) {
+	payload := Resolved(method.Payload)
+	names := append(Credentials(payload), method.Meta[pathFieldsKey]...)
+	mapping, err := InputExchange(method)
+	if err != nil {
+		return nil, err
+	}
+	if mapping != nil {
+		names = append(names, mapping.ContinuationName)
+	}
+	if len(names) == 0 {
+		return payload, nil
+	}
+	return selectArguments(payload, names, declare)
+}
+
+// selectArguments retains the fields and their original locations while
+// only the caller decides whether to reuse the named Go declarations.
 // Examples and required lists lose precisely the excluded transport fields.
-func selectArguments(payload *expr.AttributeExpr, names []string) (*expr.AttributeExpr, error) {
+func selectArguments(
+	payload *expr.AttributeExpr, names []string,
+	declare func(expr.UserType, *expr.AttributeExpr) expr.UserType,
+) (*expr.AttributeExpr, error) {
 	selected := *payload
 	if named, ok := payload.Type.(expr.UserType); ok {
-		definition, err := selectArguments(named.Attribute(), names)
+		definition, err := selectArguments(named.Attribute(), names, declare)
 		if err != nil {
 			return nil, err
 		}
-		selected.Type = named.Dup(definition)
+		selected.Type = declare(named, definition)
 	} else {
 		object := expr.AsObject(payload.Type)
 		fields := make(expr.Object, 0, len(*object))
