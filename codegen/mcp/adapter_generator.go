@@ -396,7 +396,7 @@ func (g *adapterGenerator) buildToolAdapters() ([]*ToolAdapter, error) {
 			}
 			adapter.InputSchema = string(schema)
 			// Produce a minimal valid example JSON for arguments.
-			example, err := g.buildExampleJSON(tool.Method)
+			example, err := buildExampleJSON(tool.Method, arguments)
 			if err != nil {
 				return nil, fmt.Errorf("build example for tool %q: %w", tool.Name, err)
 			}
@@ -496,12 +496,8 @@ func hasMCPValue(attribute *expr.AttributeExpr) bool {
 	return attribute != nil && attribute.Type != nil && attribute.Type != expr.Empty
 }
 
-// buildExampleJSON returns a repeatable JSON example for a method payload.
-func (g *adapterGenerator) buildExampleJSON(method *expr.MethodExpr) (string, error) {
-	attr, err := mcpinput.Arguments(method)
-	if err != nil {
-		return "", err
-	}
+// buildExampleJSON returns a repeatable example for the tool's public arguments.
+func buildExampleJSON(method *expr.MethodExpr, attr *expr.AttributeExpr) (string, error) {
 	if attr == nil || attr.Type == nil || attr.Type == expr.Empty {
 		return "{}", nil
 	}

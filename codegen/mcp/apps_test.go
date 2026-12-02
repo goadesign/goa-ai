@@ -66,6 +66,32 @@ func TestToolMetadataRejectsReservedJSONNames(t *testing.T) {
 	}
 }
 
+// TestToolMetadataSeparatesCallerResultIdentity lets one client declare two
+// results from the same authored type, only one of which includes host data.
+func TestToolMetadataSeparatesCallerResultIdentity(t *testing.T) {
+	_, methods := testService("records", "show", "inspect")
+	result := promptFixtureType("Record", &expr.Object{
+		{Name: "summary", Attribute: &expr.AttributeExpr{Type: expr.String}},
+		{Name: "hostData", Attribute: &expr.AttributeExpr{Type: &expr.Object{
+			{Name: "sequence", Attribute: &expr.AttributeExpr{Type: expr.Int64}},
+		}}},
+	}, "summary")
+	methods["show"].Result = &expr.AttributeExpr{Type: result}
+	methods["inspect"].Result = &expr.AttributeExpr{Type: result}
+	visible, err := ToolContract(&mcpexpr.ToolExpr{Name: "show", Method: methods["show"], MetadataField: "hostData"})
+	require.NoError(t, err)
+	full, err := ToolContract(&mcpexpr.ToolExpr{Name: "inspect", Method: methods["inspect"]})
+	require.NoError(t, err)
+	assert.Nil(t, visible.StructuredResult.Find("hostData"))
+	assert.NotNil(t, visible.StructuredResult.Find("summary"))
+	assert.NotNil(t, full.StructuredResult.Find("hostData"))
+	projected, ok := visible.StructuredResult.Type.(expr.UserType)
+	require.True(t, ok)
+	unfiltered, ok := full.StructuredResult.Type.(expr.UserType)
+	require.True(t, ok)
+	assert.NotEqual(t, unfiltered.ID(), projected.ID())
+}
+
 func TestMCPGeneratedAppsCatalogAndModelCaller(t *testing.T) {
 	runMCPPeer(t, "apps-peer.local", appsPeerDesign, appsPeerRuntime)
 }
