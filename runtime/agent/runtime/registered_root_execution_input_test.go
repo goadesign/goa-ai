@@ -26,118 +26,126 @@ import (
 )
 
 func TestRegisteredRootUsesServiceExecutionInput(t *testing.T) {
-	resolved, invocation := registeredPagingFixture()
-	compiled, err := registrycontract.Resolve(resolved)
-	require.NoError(t, err)
-	continuation := compiled.Specs["records.continue"]
-	_, err = continuation.Payload.Codec.FromJSON([]byte(`{}`))
-	require.NoError(t, err)
-	_, err = continuation.Payload.Codec.FromJSON([]byte(`{"query":"active","cursor":"page-2"}`))
-	require.Error(t, err)
+	for _, format := range []string{"", ServiceBindingCompactV1} {
+		t.Run("format="+format, func(t *testing.T) {
+			resolved, invocation := registeredPagingFixture()
+			compiled, err := registrycontract.Resolve(resolved)
+			require.NoError(t, err)
+			continuation := compiled.Specs["records.continue"]
+			_, err = continuation.Payload.Codec.FromJSON([]byte(`{}`))
+			require.NoError(t, err)
+			_, err = continuation.Payload.Codec.FromJSON([]byte(`{"query":"active","cursor":"page-2"}`))
+			require.Error(t, err)
 
-	store := newTestStore()
-	runtime := New(store, WithEngine(engineinmem.New()), WithToolWorkflowQueue("service-worker"))
-	pulse := mockpulse.NewClient(t)
-	var expectedArguments []byte
-	var expectedTool string
-	var resultJSON string
-	var resultBounds *agent.Bounds
-	var streamID string
-	var resultBytes []byte
-	calls := 0
-	client := &genregistry.Client{CallResolvedToolEndpoint: func(_ context.Context, value any) (any, error) {
-		calls++
-		request := value.(*genregistry.CallResolvedToolPayload)
-		assert.Equal(t, expectedTool, request.Tool)
-		assert.Equal(t, expectedArguments, request.PayloadJSON)
-		assert.Equal(t, resolved.RegistrationToken, request.ExpectedRegistrationToken)
-		assert.Equal(t, resolved.Toolset.Name, request.Toolset)
-		assert.Nil(t, request.Meta.SessionID)
-		assert.Zero(t, request.Meta.ExecutionSequence)
-		assert.Nil(t, request.Meta.ExecutionContinuation)
-		meta, err := store.LoadRun(t.Context(), request.Meta.RunID)
-		require.NoError(t, err)
-		assert.Equal(t, session.RunStatusRunning, meta.Status)
-		useID := fmt.Sprintf("page-use-%d", calls)
-		streamID = toolregistry.ResultStreamID(useID)
-		message := toolregistry.NewToolResultMessage(resolved.RegistrationToken, useID, json.RawMessage(resultJSON))
-		message.Bounds = resultBounds
-		resultBytes, err = json.Marshal(message)
-		require.NoError(t, err)
-		now := time.Now().Truncate(time.Millisecond)
-		return &genregistry.CallToolResult{
-			ToolUseID: useID, RegistrationToken: resolved.RegistrationToken,
-			ExecutionDeadline:     now.Add(toolregistry.MaxToolCallWait).Format(time.RFC3339Nano),
-			ResultStreamExpiresAt: now.Add(toolregistry.DefaultResultStreamTTL).Format(time.RFC3339Nano),
-		}, nil
-	}}
-	pulse.SetStream(func(name string, _ ...streamopts.Stream) (pulsec.Stream, error) {
-		assert.Equal(t, streamID, name)
-		stream := mockpulse.NewStream(t)
-		stream.SetNewReader(func(context.Context, ...streamopts.Reader) (pulsec.Reader, error) {
-			reader := mockpulse.NewReader(t)
-			events := make(chan *streaming.Event, 1)
-			events <- &streaming.Event{ID: "1-0", EventName: toolregistry.ResultEventKey, Payload: resultBytes}
-			reader.SetSubscribe(func() <-chan *streaming.Event { return events })
-			reader.SetClose(func() {})
-			return reader, nil
+			store := newTestStore()
+			runtime := New(store, WithEngine(engineinmem.New()), WithToolWorkflowQueue("service-worker"))
+			pulse := mockpulse.NewClient(t)
+			var expectedArguments []byte
+			var expectedTool string
+			var resultJSON string
+			var resultBounds *agent.Bounds
+			var streamID string
+			var resultBytes []byte
+			calls := 0
+			client := &genregistry.Client{CallResolvedToolEndpoint: func(_ context.Context, value any) (any, error) {
+				calls++
+				request := value.(*genregistry.CallResolvedToolPayload)
+				assert.Equal(t, expectedTool, request.Tool)
+				assert.Equal(t, expectedArguments, request.PayloadJSON)
+				assert.Equal(t, resolved.RegistrationToken, request.ExpectedRegistrationToken)
+				assert.Equal(t, resolved.Toolset.Name, request.Toolset)
+				assert.Nil(t, request.Meta.SessionID)
+				assert.Zero(t, request.Meta.ExecutionSequence)
+				assert.Nil(t, request.Meta.ExecutionContinuation)
+				meta, err := store.LoadRun(t.Context(), request.Meta.RunID)
+				require.NoError(t, err)
+				assert.Equal(t, session.RunStatusRunning, meta.Status)
+				useID := fmt.Sprintf("page-use-%d", calls)
+				streamID = toolregistry.ResultStreamID(useID)
+				message := toolregistry.NewToolResultMessage(resolved.RegistrationToken, useID, json.RawMessage(resultJSON))
+				message.Bounds = resultBounds
+				resultBytes, err = json.Marshal(message)
+				require.NoError(t, err)
+				now := time.Now().Truncate(time.Millisecond)
+				return &genregistry.CallToolResult{
+					ToolUseID: useID, RegistrationToken: resolved.RegistrationToken,
+					ExecutionDeadline:     now.Add(toolregistry.MaxToolCallWait).Format(time.RFC3339Nano),
+					ResultStreamExpiresAt: now.Add(toolregistry.DefaultResultStreamTTL).Format(time.RFC3339Nano),
+				}, nil
+			}}
+			pulse.SetStream(func(name string, _ ...streamopts.Stream) (pulsec.Stream, error) {
+				assert.Equal(t, streamID, name)
+				stream := mockpulse.NewStream(t)
+				stream.SetNewReader(func(context.Context, ...streamopts.Reader) (pulsec.Reader, error) {
+					reader := mockpulse.NewReader(t)
+					events := make(chan *streaming.Event, 1)
+					events <- &streaming.Event{ID: "1-0", EventName: toolregistry.ResultEventKey, Payload: resultBytes}
+					reader.SetSubscribe(func() <-chan *streaming.Event { return events })
+					reader.SetClose(func() {})
+					return reader, nil
+				})
+				return stream, nil
+			})
+			require.NoError(t, runtime.RegisterRegistry("registry", client, pulse))
+			require.NoError(t, runtime.RegisterToolWorkflow(t.Context()))
+
+			cursor := ""
+			for index, page := range []struct {
+				tool, result, next, want string
+			}{
+				{"records.find", `{"items":["first"]}`, "page-2", `{"items":["first"],"returned":1,"truncated":true}`},
+				{"records.continue", `{"items":["second"]}`, "page-3", `{"items":["second"],"returned":1,"truncated":true}`},
+			} {
+				expectedTool, resultJSON = page.tool, page.result
+				expectedArguments = []byte(`{"query":"active"}`)
+				if index > 0 {
+					expectedArguments = fmt.Appendf(nil, `{"query":"active","cursor":%q}`, cursor)
+				}
+				resultBounds = &agent.Bounds{Returned: 1, Truncated: true, NextCursor: &page.next}
+				invocation.Arguments = expectedArguments
+				root, _ := invocation.Invocation.Invocation.AsRoot()
+				root.RunID = fmt.Sprintf("page-run-%d", index)
+				target, _ := invocation.Target.Target.AsService()
+				target.Tool = page.tool
+				handle, err := runtime.StartOneShotToolOperation(t.Context(), "registry", resolved, invocation, nil, nil, WithServiceBinding(format))
+				require.NoError(t, err)
+				output, err := handle.Wait(t.Context())
+				require.NoError(t, err)
+				require.NotNil(t, output.FinalToolResult)
+				assert.Nil(t, output.FinalToolResult.Failure)
+				assert.JSONEq(t, page.want, string(output.FinalToolResult.Result))
+				assert.Equal(t, resultBounds, output.FinalToolResult.Bounds)
+				assert.Equal(t, 1, output.ToolCount)
+				assert.Nil(t, output.Final)
+				cursor = *output.FinalToolResult.Bounds.NextCursor
+			}
+			assert.Equal(t, 2, calls)
+			assert.Empty(t, runtime.agents)
 		})
-		return stream, nil
-	})
-	require.NoError(t, runtime.RegisterRegistry("registry", client, pulse))
-	require.NoError(t, runtime.RegisterToolWorkflow(t.Context()))
-
-	cursor := ""
-	for index, page := range []struct {
-		tool, result, next, want string
-	}{
-		{"records.find", `{"items":["first"]}`, "page-2", `{"items":["first"],"returned":1,"truncated":true}`},
-		{"records.continue", `{"items":["second"]}`, "page-3", `{"items":["second"],"returned":1,"truncated":true}`},
-	} {
-		expectedTool, resultJSON = page.tool, page.result
-		expectedArguments = []byte(`{"query":"active"}`)
-		if index > 0 {
-			expectedArguments = fmt.Appendf(nil, `{"query":"active","cursor":%q}`, cursor)
-		}
-		resultBounds = &agent.Bounds{Returned: 1, Truncated: true, NextCursor: &page.next}
-		invocation.Arguments = expectedArguments
-		root, _ := invocation.Invocation.Invocation.AsRoot()
-		root.RunID = fmt.Sprintf("page-run-%d", index)
-		target, _ := invocation.Target.Target.AsService()
-		target.Tool = page.tool
-		handle, err := runtime.StartOneShotToolOperation(t.Context(), "registry", resolved, invocation, nil, nil)
-		require.NoError(t, err)
-		output, err := handle.Wait(t.Context())
-		require.NoError(t, err)
-		require.NotNil(t, output.FinalToolResult)
-		assert.Nil(t, output.FinalToolResult.Failure)
-		assert.JSONEq(t, page.want, string(output.FinalToolResult.Result))
-		assert.Equal(t, resultBounds, output.FinalToolResult.Bounds)
-		assert.Equal(t, 1, output.ToolCount)
-		assert.Nil(t, output.Final)
-		cursor = *output.FinalToolResult.Bounds.NextCursor
 	}
-	assert.Equal(t, 2, calls)
-	assert.Empty(t, runtime.agents)
 }
 
 func TestRegisteredRootRejectsIncompleteExecutionInput(t *testing.T) {
-	for _, test := range []struct {
-		name, arguments string
-	}{
-		{"missing query", `{"cursor":"page-2"}`},
-		{"missing cursor", `{"query":"active"}`},
-		{"model input only", `{}`},
-		{"provider injection", `{"query":"active","cursor":"page-2","session_id":"caller-value"}`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			resolved, invocation := registeredPagingFixture()
-			target, _ := invocation.Target.Target.AsService()
-			target.Tool = "records.continue"
-			invocation.Arguments = []byte(test.arguments)
-			runtime := New(newTestStore(), WithToolWorkflowQueue("service-worker"))
-			_, err := runtime.StartOneShotToolOperation(t.Context(), "registry", resolved, invocation, nil, nil)
-			require.ErrorContains(t, err, "registered arguments")
+	for _, format := range []string{"", ServiceBindingCompactV1} {
+		t.Run("format="+format, func(t *testing.T) {
+			for _, test := range []struct {
+				name, arguments string
+			}{
+				{"missing query", `{"cursor":"page-2"}`},
+				{"missing cursor", `{"query":"active"}`},
+				{"model input only", `{}`},
+				{"provider injection", `{"query":"active","cursor":"page-2","session_id":"caller-value"}`},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					resolved, invocation := registeredPagingFixture()
+					target, _ := invocation.Target.Target.AsService()
+					target.Tool = "records.continue"
+					invocation.Arguments = []byte(test.arguments)
+					runtime := New(newTestStore(), WithToolWorkflowQueue("service-worker"))
+					_, err := runtime.StartOneShotToolOperation(t.Context(), "registry", resolved, invocation, nil, nil, WithServiceBinding(format))
+					require.ErrorContains(t, err, "registered arguments")
+				})
+			}
 		})
 	}
 }

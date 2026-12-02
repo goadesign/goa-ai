@@ -13,6 +13,7 @@ import (
 	"goa.design/goa-ai/runtime/agent"
 	"goa.design/goa-ai/runtime/agent/api"
 	"goa.design/goa-ai/runtime/agent/tools"
+	toolcontract "goa.design/goa-ai/runtime/toolregistry/contract"
 )
 
 // registeredAgentDeclaration checks the retained native selection against the
@@ -52,7 +53,7 @@ func registeredAgentDeclaration(input *api.RunInput) (*genregistry.ToolSchema, e
 		if err != nil {
 			return nil, err
 		}
-		spec, err = exactOperationSpec(spec, input.Policy)
+		spec, err = toolcontract.SelectExecution(spec, input.Policy != nil && input.Policy.TextOnly)
 		if err != nil {
 			return nil, err
 		}

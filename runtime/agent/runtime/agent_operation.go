@@ -16,7 +16,7 @@ import (
 	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/run"
 	"goa.design/goa-ai/runtime/agent/tools"
-	registrycontract "goa.design/goa-ai/runtime/toolregistry/contract"
+	toolcontract "goa.design/goa-ai/runtime/toolregistry/contract"
 )
 
 // StartOperation accepts one sessionful call to a declared Agent operation.
@@ -66,7 +66,7 @@ func selectedRunTool(context run.Context, executor agent.Ident, lookup toolSpecL
 // compileAgentOperation uses generated declaration validation and requires the
 // selected executor to own the operation. It does not grant application access.
 func compileAgentOperation(operation *genregistry.ToolSchema, executor agent.Ident) (tools.ToolSpec, error) {
-	spec, err := registrycontract.Compile(operation)
+	spec, err := toolcontract.Compile(operation)
 	if err != nil {
 		return tools.ToolSpec{}, err
 	}
@@ -121,6 +121,9 @@ func prepareOperationRequest(sessionID, runID string, operation *genregistry.Too
 	if err != nil {
 		return engine.WorkflowStartRequest{}, err
 	}
+	if settings.serviceBinding != "" {
+		return engine.WorkflowStartRequest{}, errors.New("native Agent operation cannot select a service binding format")
+	}
 	policy := settings.input.Policy
 	if runID == "" {
 		return engine.WorkflowStartRequest{}, errors.New("operation run id is required")
@@ -134,7 +137,7 @@ func prepareOperationRequest(sessionID, runID string, operation *genregistry.Too
 	if err != nil {
 		return engine.WorkflowStartRequest{}, err
 	}
-	spec, err = exactOperationSpec(spec, policy)
+	spec, err = toolcontract.SelectExecution(spec, policy != nil && policy.TextOnly)
 	if err != nil {
 		return engine.WorkflowStartRequest{}, err
 	}
@@ -185,7 +188,7 @@ func validateDirectOperationInput(input *api.RunInput) error {
 	if spec.Name != input.Tool {
 		return errors.New("direct operation name differs from the selected contract")
 	}
-	spec, err = exactOperationSpec(spec, input.Policy)
+	spec, err = toolcontract.SelectExecution(spec, input.Policy != nil && input.Policy.TextOnly)
 	if err != nil {
 		return err
 	}

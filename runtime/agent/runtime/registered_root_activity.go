@@ -16,6 +16,7 @@ import (
 	"goa.design/goa-ai/runtime/agent/api"
 	"goa.design/goa-ai/runtime/agent/engine"
 	"goa.design/goa-ai/runtime/agent/storage"
+	"goa.design/goa-ai/runtime/agent/tools"
 	"goa.design/goa-ai/runtime/toolregistry"
 )
 
@@ -72,7 +73,7 @@ func (r *Runtime) executeRegisteredRootActivity(ctx context.Context, input *api.
 	if err != nil {
 		return nil, err
 	}
-	executor, err := registrycall.New(registrycall.NewResolvedClient(connection.client, resolution.Registered.RegistrationToken, subject.Tool), connection.pulse, resolution.Registered.Toolset.Name, registryExecutionSpecs(resolution.Specs), r.registryCallOptions...)
+	executor, err := registrycall.New(registrycall.NewResolvedClient(connection.client, resolution.RegistrationToken, subject.Tool), connection.pulse, resolution.Toolset, registryExecutionSpecs{tools.Ident(subject.Tool): resolution.Spec}, r.registryCallOptions...)
 	if err != nil {
 		return nil, err
 	}

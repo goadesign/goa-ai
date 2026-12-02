@@ -7,7 +7,6 @@ import (
 	"reflect"
 
 	"goa.design/goa-ai/runtime/agent/api"
-	"goa.design/goa-ai/runtime/agent/tools"
 	"goa.design/goa-ai/runtime/toolserverdata"
 )
 
@@ -18,11 +17,14 @@ func exactOperationOptions(options []RunOption) (runStart, error) {
 	var start runStart
 	for _, option := range options {
 		switch option.(type) {
-		case textOnlyOption, rootExecutionTargetOption:
+		case textOnlyOption, rootExecutionTargetOption, serviceBindingOption:
 			option.apply(&start)
 		default:
-			return runStart{}, errors.New("exact operations accept only WithTextOnly and WithRootExecutionTarget")
+			return runStart{}, errors.New("exact operations accept only WithTextOnly, WithRootExecutionTarget and WithServiceBinding")
 		}
+	}
+	if start.serviceBinding != "" && start.serviceBinding != ServiceBindingCompactV1 {
+		return runStart{}, errors.New("unsupported service binding format")
 	}
 	if start.input.Policy != nil && !start.input.Policy.TextOnly {
 		start.input.Policy = nil
@@ -37,18 +39,6 @@ func validateExactOperationPolicy(policy *PolicyOverrides) error {
 		return errors.New("exact operations accept only the text-only caller restriction")
 	}
 	return nil
-}
-
-// exactOperationSpec selects the generated argument contract before caller input
-// is decoded. Interactive tools cannot be started with a text-only restriction.
-func exactOperationSpec(spec tools.ToolSpec, policy *PolicyOverrides) (tools.ToolSpec, error) {
-	if policy == nil || !policy.TextOnly {
-		return spec, nil
-	}
-	if spec.RequiresUI || spec.Confirmation != nil || spec.TextOnly == nil {
-		return tools.ToolSpec{}, errors.New("operation requires UI or has no generated text-only contract")
-	}
-	return spec.ForTextOnly(), nil
 }
 
 // validateTextOnlyOperationOutput checks provider replies before an activity

@@ -194,13 +194,10 @@ func TestScheduledCallHintRejectsEmptyOverride(t *testing.T) {
 }
 
 func TestScheduledCallHintStoredAndStreamedOnce(t *testing.T) {
-	for _, dynamic := range []bool{false, true} {
-		name := "static"
-		if dynamic {
-			name = "registry"
-		}
+	for _, name := range []string{"static", "registry", "service"} {
 		t.Run(name, func(t *testing.T) {
 			toolID := tools.Ident("runtime.hints.test.stored." + name)
+			dynamic := name != "static"
 			sink := &hintRecordingStreamSink{}
 			overrideCalls := 0
 			rt := New(newTestStore(), WithStream(sink, stream.AgentDebugProfile()),
@@ -211,13 +208,22 @@ func TestScheduledCallHintStoredAndStreamedOnce(t *testing.T) {
 					},
 				}))
 			rt.toolSpecs[toolID] = newTypedHintSpec(toolID)
-			event := hooks.NewToolCallScheduledEvent("run", genrunidentity.RunSubject{Executor: genrunidentity.NewRunExecutorAgent(genrunidentity.RunExecutorBranchAgent("svc.agent"))}, "session", toolID,
+			subject := genrunidentity.RunSubject{Executor: genrunidentity.NewRunExecutorAgent(genrunidentity.RunExecutorBranchAgent("svc.agent"))}
+			if name == "service" {
+				subject.Executor = genrunidentity.NewRunExecutorServiceTool(&genrunidentity.ServiceToolSubject{Registry: "company", Tool: toolID.String()})
+			}
+			event := hooks.NewToolCallScheduledEvent("run", subject, "session", toolID,
 				"call", rawjson.Message(`{"resolution":"hourly"}`), "queue", "", 0)
+			event.DisplayHint = "Input label"
 			want := "Stored override"
 			if dynamic {
 				resolved, err := registrycontract.Resolve(testRuntimeRegistryResolution(toolID.String(), strings.Repeat("a", 64)))
 				require.NoError(t, err)
-				event.Registry, err = resolved.Select("company", toolID)
+				if name == "service" {
+					event.Registry, err = resolved.SelectServiceExecution("company", toolID, false)
+				} else {
+					event.Registry, err = resolved.Select("company", toolID)
+				}
 				require.NoError(t, err)
 				want = "Find records"
 			}

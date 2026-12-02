@@ -331,6 +331,26 @@ Service("documents", func() {
 - **`StartOneShotOperation`**: Starts a stateless, sessionless operation workflow.
 - **`StartToolOperation` / `StartOneShotToolOperation` / `EnsureToolOperationCompletion` / `EnsureOneShotToolOperationCompletion`**: Executes a single registered tool directly through the runtime's durable workflow and activity machinery without invoking a planner model.
 
+Registered service starts can save a selected execution contract in the existing
+Registry binding. This record keeps the provider token, selected argument schema,
+optional result schema, result bounds, confirmation, required labels, server data
+schemas, and title. It omits catalog descriptions and model metadata. Catalog
+readers reject this record. Service workflow and activity readers use the same
+execution codec functions as complete declarations. A saved text-only mode must
+match the workflow policy.
+
+`WithServiceBinding(ServiceBindingCompactV1)` selects this encoding. Absence keeps
+the original bytes. The host must retain the selected format through validation,
+submission, and completion repair. Service checkpoints keep their existing format.
+Deploy compatible readers before a host enables compact writes.
+
+`ValidateToolOperation` and `ValidateOneShotToolOperation` use the same registered
+request constructor as submission. `startrecipe.SnapshotRequest` checks the exact
+input, route, target, memo, and engine metadata against the inclusive 1,048,576-byte
+allowance. The check performs no storage or engine write. A size rejection returns
+`engine.PayloadSizeError`. The 1,000,000-byte run-log payload allowance remains
+separate.
+
 ### Service-Owned Typed Completions
 
 When a service needs a single, schema-constrained structured output from a model without any tool calls or workflow persistence (for example, generating a concise session title or parsing a natural-language filter into a struct), it declares a `Completion(name, description, func() { Return(ResultType) })` in the DSL (`dsl/completion.go`):

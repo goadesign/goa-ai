@@ -699,15 +699,19 @@ func TestSnapshotsEnforceRootAndChildPayloadLimits(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, engine.MaxPayloadBytes,
 		fixedText+rootReserve+payloadByteSize(rootPayload))
-	_, err = SnapshotRequest(engine.WorkflowStartRequest{
-		ID: id, Workflow: workflowName, TaskQueue: taskQueue, Input: rootInput,
-	})
-	require.NoError(t, err)
-	rootInput.Metadata["payload"] = strings.Repeat("x", rootPadding+1)
-	_, err = SnapshotRequest(engine.WorkflowStartRequest{
-		ID: id, Workflow: workflowName, TaskQueue: taskQueue, Input: rootInput,
-	})
-	require.ErrorContains(t, err, "maximum aggregate size")
+	for _, delta := range []int{-1, 0, 1} {
+		rootInput.Metadata["payload"] = strings.Repeat("x", rootPadding+delta)
+		_, err = SnapshotRequest(engine.WorkflowStartRequest{
+			ID: id, Workflow: workflowName, TaskQueue: taskQueue, Input: rootInput,
+		})
+		if delta <= 0 {
+			require.NoError(t, err)
+		} else {
+			var size *engine.PayloadSizeError
+			require.ErrorAs(t, err, &size)
+			require.Equal(t, 1_048_576, size.Limit)
+		}
+	}
 
 	childPadding := engine.MaxPayloadBytes - fixedText - rootReserve - payloadByteSize(basePayload)
 	require.Equal(t, childPadding, rootPadding)

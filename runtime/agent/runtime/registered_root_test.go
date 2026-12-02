@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -17,6 +18,8 @@ import (
 	engineinmem "goa.design/goa-ai/runtime/agent/engine/inmem"
 	"goa.design/goa-ai/runtime/agent/hooks"
 	"goa.design/goa-ai/runtime/agent/internal/startrecipe"
+	"goa.design/goa-ai/runtime/agent/internal/workflowcodec"
+	"goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/planner"
 	"goa.design/goa-ai/runtime/agent/run"
 	"goa.design/goa-ai/runtime/agent/session"
@@ -63,43 +66,47 @@ func TestRegisteredRootRequestRetainsExactSelection(t *testing.T) {
 // Canceling an unanswered service confirmation closes only its continuation;
 // the historical suspension remains readable and no provider operation runs.
 func TestRegisteredRootConfirmationRelinquishesWithoutExecution(t *testing.T) {
-	resolution, invocation := registeredRootFixture()
-	resolution.Toolset.Tools[0].ConsumerContract.Confirmation = testRuntimeRegistryResolution("records.find", strings.Repeat("a", 64)).Toolset.Tools[0].ConsumerContract.Confirmation
-	store := newTestStore()
-	backend := registeredRootTestEngine{Engine: engineinmem.New(), execute: func(context.Context, *api.ToolInput) (*api.ToolOutput, error) {
-		t.Error("closing an unanswered confirmation must not execute the provider")
-		return nil, errors.New("unexpected provider execution")
-	}}
-	runtime := New(store, WithEngine(backend), WithToolWorkflowQueue("service-worker"))
-	require.NoError(t, runtime.RegisterToolWorkflow(t.Context()))
-	handle, err := runtime.StartOneShotToolOperation(t.Context(), "registry", resolution, invocation, nil, nil)
-	require.NoError(t, err)
-	output, err := handle.Wait(t.Context())
-	require.NoError(t, err)
-	require.NotNil(t, output.Suspension)
-	before, err := store.LoadRunSuspension(t.Context(), "service-root")
-	require.NoError(t, err)
-	records, err := store.ListRunRecords(t.Context(), "service-root", "", 100)
-	require.NoError(t, err)
-	// A fresh client has no local provider registration or worker queue.
-	client := New(store)
-	require.NoError(t, client.CancelRun(t.Context(), CancelRequest{RunID: "service-root", Reason: "user-canceled"}))
-	meta, err := store.LoadRun(t.Context(), "service-root")
-	require.NoError(t, err)
-	closed, ok := meta.SuspensionResolution.(session.RelinquishedSuspension)
-	require.True(t, ok)
-	assert.Equal(t, "user-canceled", closed.Reason)
-	assert.Equal(t, session.RunStatusSuspended, meta.Status)
-	require.NoError(t, client.CancelRun(t.Context(), CancelRequest{RunID: "service-root", Reason: "session-ended"}))
-	after, err := store.LoadRunSuspension(t.Context(), "service-root")
-	require.NoError(t, err)
-	assert.Equal(t, before, after)
-	afterRecords, err := store.ListRunRecords(t.Context(), "service-root", "", 100)
-	require.NoError(t, err)
-	assert.Equal(t, records, afterRecords)
-	resolved, err := store.LoadRun(t.Context(), "service-root")
-	require.NoError(t, err)
-	assert.Equal(t, closed, resolved.SuspensionResolution)
+	for _, format := range []string{"", ServiceBindingCompactV1} {
+		t.Run("format="+format, func(t *testing.T) {
+			resolution, invocation := registeredRootFixture()
+			resolution.Toolset.Tools[0].ConsumerContract.Confirmation = testRuntimeRegistryResolution("records.find", strings.Repeat("a", 64)).Toolset.Tools[0].ConsumerContract.Confirmation
+			store := newTestStore()
+			backend := registeredRootTestEngine{Engine: engineinmem.New(), execute: func(context.Context, *api.ToolInput) (*api.ToolOutput, error) {
+				t.Error("closing an unanswered confirmation must not execute the provider")
+				return nil, errors.New("unexpected provider execution")
+			}}
+			runtime := New(store, WithEngine(backend), WithToolWorkflowQueue("service-worker"))
+			require.NoError(t, runtime.RegisterToolWorkflow(t.Context()))
+			handle, err := runtime.StartOneShotToolOperation(t.Context(), "registry", resolution, invocation, nil, nil, WithServiceBinding(format))
+			require.NoError(t, err)
+			output, err := handle.Wait(t.Context())
+			require.NoError(t, err)
+			require.NotNil(t, output.Suspension)
+			before, err := store.LoadRunSuspension(t.Context(), "service-root")
+			require.NoError(t, err)
+			records, err := store.ListRunRecords(t.Context(), "service-root", "", 100)
+			require.NoError(t, err)
+			// A fresh client has no local provider registration or worker queue.
+			client := New(store)
+			require.NoError(t, client.CancelRun(t.Context(), CancelRequest{RunID: "service-root", Reason: "user-canceled"}))
+			meta, err := store.LoadRun(t.Context(), "service-root")
+			require.NoError(t, err)
+			closed, ok := meta.SuspensionResolution.(session.RelinquishedSuspension)
+			require.True(t, ok)
+			assert.Equal(t, "user-canceled", closed.Reason)
+			assert.Equal(t, session.RunStatusSuspended, meta.Status)
+			require.NoError(t, client.CancelRun(t.Context(), CancelRequest{RunID: "service-root", Reason: "session-ended"}))
+			after, err := store.LoadRunSuspension(t.Context(), "service-root")
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+			afterRecords, err := store.ListRunRecords(t.Context(), "service-root", "", 100)
+			require.NoError(t, err)
+			assert.Equal(t, records, afterRecords)
+			resolved, err := store.LoadRun(t.Context(), "service-root")
+			require.NoError(t, err)
+			assert.Equal(t, closed, resolved.SuspensionResolution)
+		})
+	}
 }
 
 func TestRegisteredRootRejectsChangedSourceAndMixedInput(t *testing.T) {
@@ -234,54 +241,132 @@ func TestRegisteredRootNativeRequestUsesDeclaredWorker(t *testing.T) {
 }
 
 func TestRegisteredRootConfirmationContinuationRecoversExactRequest(t *testing.T) {
-	for _, sessionID := range []string{"session", ""} {
-		t.Run("session="+sessionID, func(t *testing.T) {
-			resolution, invocation := registeredRootFixture()
-			resolution.Toolset.Tools[0].ConsumerContract.Confirmation = testRuntimeRegistryResolution("records.find", strings.Repeat("a", 64)).Toolset.Tools[0].ConsumerContract.Confirmation
-			store := newTestStore()
-			if sessionID != "" {
-				_, err := store.CreateSession(t.Context(), sessionID, time.Now().UTC())
-				require.NoError(t, err)
+	for _, format := range []string{"", ServiceBindingCompactV1} {
+		t.Run("format="+format, func(t *testing.T) {
+			for _, sessionID := range []string{"session", ""} {
+				t.Run("session="+sessionID, func(t *testing.T) {
+					resolution, invocation := registeredRootFixture()
+					resolution.Toolset.Tools[0].ConsumerContract.Confirmation = testRuntimeRegistryResolution("records.find", strings.Repeat("a", 64)).Toolset.Tools[0].ConsumerContract.Confirmation
+					store := newTestStore()
+					if sessionID != "" {
+						_, err := store.CreateSession(t.Context(), sessionID, time.Now().UTC())
+						require.NoError(t, err)
+					}
+					calls := 0
+					backend := registeredRootTestEngine{Engine: engineinmem.New(), execute: func(_ context.Context, input *api.ToolInput) (*api.ToolOutput, error) {
+						calls++
+						assert.Equal(t, *invocation.Invocation, input.Invocation)
+						return &api.ToolOutput{Payload: []byte(`{"value":2}`)}, nil
+					}}
+					runtime := New(store, WithEngine(backend), WithToolWorkflowQueue("service-worker"))
+					require.NoError(t, runtime.RegisterToolWorkflow(t.Context()))
+					request, err := runtime.prepareRegisteredRootRequest(sessionID, "registry", resolution, invocation, nil, nil, WithServiceBinding(format))
+					require.NoError(t, err)
+					handle, err := runtime.startWorkflow(t.Context(), request)
+					require.NoError(t, err)
+					output, err := handle.Wait(t.Context())
+					require.NoError(t, err)
+					require.NotNil(t, output.Suspension)
+					assert.Zero(t, calls)
+					answer := &api.RunContinuationInput{Response: &api.PendingInputResponse{Confirmation: &api.ConfirmationDecision{ID: output.Suspension.Pending[0].Confirmation.ID, Approved: true}}}
+					next, err := runtime.prepareOperationContinuationRequest(t.Context(), "service-root", "successor", answer, nil)
+					require.NoError(t, err)
+					before, err := startrecipe.SnapshotRequest(next)
+					require.NoError(t, err)
+					restarted := New(store, WithToolWorkflowQueue("replacement-worker"))
+					again, err := restarted.prepareOperationContinuationRequest(t.Context(), "service-root", "successor", answer, nil)
+					require.NoError(t, err)
+					after, err := startrecipe.SnapshotRequest(again)
+					require.NoError(t, err)
+					assert.Equal(t, before.Digest, after.Digest)
+					changed := &api.RunContinuationInput{Response: &api.PendingInputResponse{Confirmation: &api.ConfirmationDecision{ID: answer.Response.Confirmation.ID, Approved: false}}}
+					_, err = restarted.prepareOperationContinuationRequest(t.Context(), "service-root", "successor", changed, nil)
+					require.ErrorIs(t, err, storage.ErrSeedConflict)
+					handle, err = runtime.startWorkflow(t.Context(), next)
+					require.NoError(t, err)
+					output, err = handle.Wait(t.Context())
+					require.NoError(t, err)
+					require.NotNil(t, output.FinalToolResult)
+					assert.Equal(t, 1, calls)
+					predecessor, err := store.LoadRun(t.Context(), "service-root")
+					require.NoError(t, err)
+					assert.Equal(t, session.ContinuedSuspension{RunID: "successor"}, predecessor.SuspensionResolution)
+				})
 			}
-			calls := 0
-			backend := registeredRootTestEngine{Engine: engineinmem.New(), execute: func(_ context.Context, input *api.ToolInput) (*api.ToolOutput, error) {
-				calls++
-				assert.Equal(t, *invocation.Invocation, input.Invocation)
-				return &api.ToolOutput{Payload: []byte(`{"value":2}`)}, nil
-			}}
-			runtime := New(store, WithEngine(backend), WithToolWorkflowQueue("service-worker"))
-			require.NoError(t, runtime.RegisterToolWorkflow(t.Context()))
-			request, err := runtime.prepareRegisteredRootRequest(sessionID, "registry", resolution, invocation, nil, nil)
+		})
+	}
+}
+
+// A worker can read and deny a saved confirmation with no provider connection.
+func TestRegisteredRootDenialReadsSavedCheckpointWithoutProvider(t *testing.T) {
+	for _, format := range []string{"", ServiceBindingCompactV1} {
+		t.Run("format="+format, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			resolution, invocation := registeredRootFixture()
+			declaration := testRuntimeRegistryResolution("records.find", strings.Repeat("a", 64)).Toolset.Tools[0]
+			resolution.Toolset.Tools[0].ConsumerContract.Confirmation = declaration.ConsumerContract.Confirmation
+			store := newTestStore()
+			_, err := store.CreateSession(ctx, "service-session", time.Now().UTC())
 			require.NoError(t, err)
-			handle, err := runtime.startWorkflow(t.Context(), request)
+			runtime := New(store, WithEngine(engineinmem.New()), WithToolWorkflowQueue("service-worker"))
+			require.NoError(t, runtime.RegisterToolWorkflow(ctx))
+			handle, err := runtime.StartToolOperation(ctx, "service-session", "registry", resolution, invocation, nil, nil, WithServiceBinding(format))
 			require.NoError(t, err)
-			output, err := handle.Wait(t.Context())
+			output, err := handle.Wait(ctx)
 			require.NoError(t, err)
 			require.NotNil(t, output.Suspension)
-			assert.Zero(t, calls)
-			answer := &api.RunContinuationInput{Response: &api.PendingInputResponse{Confirmation: &api.ConfirmationDecision{ID: output.Suspension.Pending[0].Confirmation.ID, Approved: true}}}
-			next, err := runtime.prepareOperationContinuationRequest(t.Context(), "service-root", "successor", answer, nil)
+			reader := New(store, WithEngine(engineinmem.New()), WithToolWorkflowQueue("service-worker"))
+			require.NoError(t, reader.RegisterToolWorkflow(ctx))
+			saved, err := reader.LoadRunSuspension(ctx, "service-root")
 			require.NoError(t, err)
-			before, err := startrecipe.SnapshotRequest(next)
+			checkpoint, err := decodeRegisteredRootCheckpoint(saved)
 			require.NoError(t, err)
-			restarted := New(store, WithToolWorkflowQueue("replacement-worker"))
-			again, err := restarted.prepareOperationContinuationRequest(t.Context(), "service-root", "successor", answer, nil)
+			assert.Equal(t, registeredRootCheckpointVersion, saved.Version)
+			assert.Equal(t, checkpoint.Input.ToolRegistry, checkpoint.Call.Registry)
+
+			answer := &api.RunContinuationInput{Response: &api.PendingInputResponse{
+				Confirmation: &api.ConfirmationDecision{ID: saved.Pending[0].Confirmation.ID, Approved: false},
+			}}
+			next, err := reader.prepareOperationContinuationRequest(ctx, "service-root", "successor", answer, nil)
 			require.NoError(t, err)
-			after, err := startrecipe.SnapshotRequest(again)
+			snapshot, err := startrecipe.SnapshotRequest(next)
 			require.NoError(t, err)
-			assert.Equal(t, before.Digest, after.Digest)
-			changed := &api.RunContinuationInput{Response: &api.PendingInputResponse{Confirmation: &api.ConfirmationDecision{ID: answer.Response.Confirmation.ID, Approved: false}}}
-			_, err = restarted.prepareOperationContinuationRequest(t.Context(), "service-root", "successor", changed, nil)
-			require.ErrorIs(t, err, storage.ErrSeedConflict)
-			handle, err = runtime.startWorkflow(t.Context(), next)
+			suspended, err := workflowcodec.NewDataConverter().ToPayload(output)
 			require.NoError(t, err)
-			output, err = handle.Wait(t.Context())
+			budget := new(workflowcodec.Budget)
+			require.NoError(t, budget.AddPayload(suspended))
+			t.Logf("suspension data bytes=%d continuation input data bytes=%d", len(suspended.Data), len(snapshot.InputPayload.Data))
+			handle, err = reader.startWorkflow(ctx, next)
 			require.NoError(t, err)
-			require.NotNil(t, output.FinalToolResult)
-			assert.Equal(t, 1, calls)
-			predecessor, err := store.LoadRun(t.Context(), "service-root")
+			denied, err := handle.Wait(ctx)
 			require.NoError(t, err)
-			assert.Equal(t, session.ContinuedSuspension{RunID: "successor"}, predecessor.SuspensionResolution)
+			require.NotNil(t, denied.FinalToolResult)
+			assert.JSONEq(t, string(checkpoint.Denied), string(denied.FinalToolResult.Result))
+			agentInput := &resolvedPlanActivityInput{PlanActivityInput: &PlanActivityInput{
+				RunID: "service-root", AgentID: "example.agent", RunContext: run.Context{RunID: "service-root", SessionID: "service-session"},
+			}}
+			_, err = reader.loadHistoricalContinuationOutputs(ctx, agentInput, nil)
+			require.ErrorIs(t, err, storage.ErrRunRecordOwnerMismatch)
+			literal := selectedContinuationReader{runtime: reader, input: agentInput}
+			outputs, err := literal.loadLiteralContinuationOutputs(ctx, []*model.Message{
+				{Parts: []model.Part{model.ToolUsePart{ID: "service-root", Name: declaration.Name}}},
+			})
+			require.NoError(t, err)
+			assert.Empty(t, outputs)
+			records, err := store.ListRunRecords(ctx, "service-root", "", 100)
+			require.NoError(t, err)
+			for _, record := range records.Events {
+				if record.Type != hooks.ToolCallScheduled {
+					continue
+				}
+				var saved struct{ DisplayHint string }
+				require.NoError(t, json.Unmarshal(record.Payload, &saved))
+				assert.Equal(t, declaration.ConsumerContract.Title, saved.DisplayHint)
+				assert.Equal(t, checkpoint.Input.Subject, record.Subject)
+				return
+			}
+			t.Fatal("missing saved service tool schedule")
 		})
 	}
 }

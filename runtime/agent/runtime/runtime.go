@@ -445,6 +445,9 @@ type (
 	// rootExecutionTargetOption carries the exact worker build for a root start.
 	rootExecutionTargetOption engine.WorkerDeploymentVersion
 
+	// serviceBindingOption selects the saved encoding for an independent service call.
+	serviceBindingOption string
+
 	// preparationOption cannot change checkpoint-owned continuation values.
 	preparationOption struct{ commandID, attemptID string }
 
@@ -459,6 +462,7 @@ type (
 
 	// runStart keeps engine launch settings separate from the workflow input.
 	runStart struct {
+		serviceBinding        string
 		preparationCommand    string
 		preparationAttempt    string
 		input                 RunInput

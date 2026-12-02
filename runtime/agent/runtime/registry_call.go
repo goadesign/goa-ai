@@ -204,6 +204,17 @@ func (r *Runtime) callSpec(call ToolCall) (tools.ToolSpec, bool, error) {
 // lookupOwnedCallSpec accepts only a lookup scoped to the consuming definition.
 // Bound static tools retain generated codecs after their saved declaration is checked.
 func lookupOwnedCallSpec(call ToolCall, lookup toolSpecLookup) (tools.ToolSpec, bool, error) {
+	if subject, service := call.Subject.Executor.AsServiceTool(); service {
+		if call.Registry == nil || subject.Registry != call.Registry.Registry || subject.Tool != string(call.Name) {
+			return tools.ToolSpec{}, false, fmt.Errorf("service call differs from its saved subject")
+		}
+		saved, err := registrycontract.ReadServiceExecution(call.Registry, call.Name, call.TextOnly)
+		if err != nil {
+			return tools.ToolSpec{}, false, err
+		}
+		return saved.Spec, true, nil
+	}
+
 	if call.Registry != nil {
 		if spec, exists := lookup.spec(call.Name); exists {
 			resolved, err := registrycontract.Read(call.Registry, lookup.registryDeclaration)

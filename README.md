@@ -400,6 +400,18 @@ before an unavailable chain is omitted. The returned declarations let new pages
 verify their saved declarations while using current input and paging rules,
 including after a tool description changes. See [static tool binding](docs/tool_search.md#bind-generated-service-tools).
 
+### Independent service start records
+
+A host can check a registered start with `ValidateToolOperation` or
+`ValidateOneShotToolOperation` before it saves the request. These methods use the
+same request constructor and byte check as submission. An oversized request
+returns `engine.PayloadSizeError`.
+
+Service workers can read both the original `direct` binding and the selected
+`service_execution` binding. Hosts keep the original encoding unless they pass
+`WithServiceBinding(ServiceBindingCompactV1)`. Deploy all required readers before
+a host uses that option. See [the runtime guide](docs/runtime.md#independent-service-starts).
+
 ## Learn more
 
 - [Guided documentation](https://goa.design/docs/2-goa-ai/) — start with agents, MCP, or registries.

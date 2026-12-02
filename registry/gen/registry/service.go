@@ -840,6 +840,45 @@ type ServiceCatalogSource struct {
 	RegistrationToken string
 }
 
+// Schema and audience for one kind of saved service data.
+type ServiceExecutionData struct {
+	// Unique data kind returned by this operation.
+	Kind string
+	// Readers permitted to receive the data.
+	Audience string
+	// Complete schema for the data.
+	Schema []byte
+	// Whether this evidence kind contains a typed image source.
+	NativeImage bool
+}
+
+// Saved provider identity and selected execution contract for one independent
+// service call.
+type ServiceExecutionSelection struct {
+	// Exact provider registration for this call.
+	RegistrationToken string
+	// Registered toolset name.
+	Toolset string
+	// Qualified service operation name.
+	Tool string
+	// Saved tool title for the scheduled event.
+	Title string
+	// Execution contract selected before acceptance.
+	Mode string
+	// Complete schema for the original execution arguments.
+	ArgumentsSchema []byte
+	// Run labels required by the provider.
+	RequiredLabels []string
+	// Result schema. Omitted when the tool returns no value.
+	ResultSchema []byte
+	// Confirmation required before execution.
+	Confirmation *ToolConfirmation
+	// Result bounds and paging relationship.
+	Bounds *ToolBounds
+	// Allowed server data kinds and their execution schemas.
+	ServerData []*ServiceExecutionData
+}
+
 // ServiceToolsetDeclaration is the payload type of the registry service
 // DeclareServiceToolset method.
 type ServiceToolsetDeclaration struct {
@@ -3287,6 +3326,13 @@ func validatejsonRegistrySelectionTransport(value *jsonRegistrySelectionTranspor
 						err = goa.MergeErrors(err, err2)
 					}
 				}
+			case "service_execution":
+				actual, _ := value.Selection.AsServiceExecution()
+				if actual != nil {
+					if err2 := validatejsonServiceExecutionSelectionTransport(actual); err2 != nil {
+						err = goa.MergeErrors(err, err2)
+					}
+				}
 			}
 		}
 
@@ -3718,6 +3764,158 @@ func validatejsonServiceCatalogTargetTransport(value *jsonServiceCatalogTargetTr
 	}
 	if value.RegistrationToken != nil {
 		err = goa.MergeErrors(err, goa.ValidatePattern("body.registration_token", *value.RegistrationToken, "^[0-9a-f]{64}$"))
+	}
+	return err
+}
+
+// jsonServiceExecutionDataTransport stores JSON fields until they have been validated.
+type jsonServiceExecutionDataTransport struct {
+	// Unique data kind returned by this operation.
+	Kind *string `json:"kind"`
+	// Readers permitted to receive the data.
+	Audience *string `json:"audience"`
+	// Complete schema for the data.
+	Schema []byte `json:"schema"`
+	// Whether this evidence kind contains a typed image source.
+	NativeImage *bool `json:"native_image,omitempty"`
+}
+
+// validatejsonServiceExecutionDataTransport checks decoded JSON before it becomes a service value.
+func validatejsonServiceExecutionDataTransport(value *jsonServiceExecutionDataTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.Kind == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("kind", "body"))
+	}
+	if value.Audience == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("audience", "body"))
+	}
+	if value.Schema == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("schema", "body"))
+	}
+	if value.Kind != nil {
+		if utf8.RuneCountInString(*value.Kind) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.kind", *value.Kind, utf8.RuneCountInString(*value.Kind), 1, true))
+		}
+	}
+	if value.Audience != nil {
+		if !(*value.Audience == "timeline" || *value.Audience == "internal" || *value.Audience == "evidence") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.audience", *value.Audience, []any{"timeline", "internal", "evidence"}))
+		}
+	}
+	if value.Schema != nil {
+		if len(value.Schema) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.schema", value.Schema, len(value.Schema), 1, true))
+		}
+	}
+	return err
+}
+
+// jsonServiceExecutionSelectionTransport stores JSON fields until they have been validated.
+type jsonServiceExecutionSelectionTransport struct {
+	// Exact provider registration for this call.
+	RegistrationToken *string `json:"registration_token"`
+	// Registered toolset name.
+	Toolset *string `json:"toolset"`
+	// Qualified service operation name.
+	Tool *string `json:"tool"`
+	// Saved tool title for the scheduled event.
+	Title *string `json:"title"`
+	// Execution contract selected before acceptance.
+	Mode *string `json:"mode"`
+	// Complete schema for the original execution arguments.
+	ArgumentsSchema []byte `json:"arguments_schema"`
+	// Run labels required by the provider.
+	RequiredLabels []string `json:"required_labels,omitempty"`
+	// Result schema. Omitted when the tool returns no value.
+	ResultSchema []byte `json:"result_schema,omitempty"`
+	// Confirmation required before execution.
+	Confirmation *jsonToolConfirmationTransport `json:"confirmation,omitempty"`
+	// Result bounds and paging relationship.
+	Bounds *jsonToolBoundsTransport `json:"bounds,omitempty"`
+	// Allowed server data kinds and their execution schemas.
+	ServerData []*jsonServiceExecutionDataTransport `json:"server_data,omitempty"`
+}
+
+// validatejsonServiceExecutionSelectionTransport checks decoded JSON before it becomes a service value.
+func validatejsonServiceExecutionSelectionTransport(value *jsonServiceExecutionSelectionTransport) (err error) {
+	if value == nil {
+		return goa.MissingFieldError("body", "JSON value")
+	}
+	if value.RegistrationToken == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("registration_token", "body"))
+	}
+	if value.Toolset == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("toolset", "body"))
+	}
+	if value.Tool == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("tool", "body"))
+	}
+	if value.Title == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("title", "body"))
+	}
+	if value.Mode == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("mode", "body"))
+	}
+	if value.ArgumentsSchema == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("arguments_schema", "body"))
+	}
+	if value.RegistrationToken != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.registration_token", *value.RegistrationToken, "^[0-9a-f]{64}$"))
+	}
+	if value.Toolset != nil {
+		if utf8.RuneCountInString(*value.Toolset) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.toolset", *value.Toolset, utf8.RuneCountInString(*value.Toolset), 1, true))
+		}
+		if utf8.RuneCountInString(*value.Toolset) > 256 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.toolset", *value.Toolset, utf8.RuneCountInString(*value.Toolset), 256, false))
+		}
+	}
+	if value.Tool != nil {
+		if utf8.RuneCountInString(*value.Tool) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.tool", *value.Tool, utf8.RuneCountInString(*value.Tool), 1, true))
+		}
+	}
+	if value.Title != nil {
+		if utf8.RuneCountInString(*value.Title) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.title", *value.Title, utf8.RuneCountInString(*value.Title), 1, true))
+		}
+	}
+	if value.Mode != nil {
+		if !(*value.Mode == "unrestricted" || *value.Mode == "text_only") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.mode", *value.Mode, []any{"unrestricted", "text_only"}))
+		}
+	}
+	if value.ArgumentsSchema != nil {
+		if len(value.ArgumentsSchema) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.arguments_schema", value.ArgumentsSchema, len(value.ArgumentsSchema), 1, true))
+		}
+	}
+	if value.ResultSchema != nil {
+		if len(value.ResultSchema) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.result_schema", value.ResultSchema, len(value.ResultSchema), 1, true))
+		}
+	}
+	if value.Confirmation != nil {
+		if err2 := validatejsonToolConfirmationTransport(value.Confirmation); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	if value.Bounds != nil {
+		if err2 := validatejsonToolBoundsTransport(value.Bounds); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	for _, e := range value.ServerData {
+		if e == nil {
+			err = goa.MergeErrors(err, goa.MissingFieldError("body.server_data", "[*]"))
+		}
+		if e != nil {
+			if err2 := validatejsonServiceExecutionDataTransport(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
 	}
 	return err
 }
@@ -6186,9 +6384,85 @@ func validateRegistrySelectionOriginal(value *RegistrySelection) (err error) {
 					err = goa.MergeErrors(err, err2)
 				}
 			}
+		case "service_execution":
+			actual, _ := value.Selection.AsServiceExecution()
+			if actual != nil {
+				if err2 := validateServiceExecutionSelectionOriginal(actual); err2 != nil {
+					err = goa.MergeErrors(err, err2)
+				}
+			}
 		}
 	}
 
+	return err
+}
+
+// validateServiceExecutionSelectionOriginal checks the original typed value before JSON conversion.
+func validateServiceExecutionSelectionOriginal(value *ServiceExecutionSelection) (err error) {
+	if value.ArgumentsSchema == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("arguments_schema", "value"))
+	}
+	err = goa.MergeErrors(err, goa.ValidatePattern("value.registration_token", value.RegistrationToken, "^[0-9a-f]{64}$"))
+	if utf8.RuneCountInString(value.Toolset) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.toolset", value.Toolset, utf8.RuneCountInString(value.Toolset), 1, true))
+	}
+	if utf8.RuneCountInString(value.Toolset) > 256 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.toolset", value.Toolset, utf8.RuneCountInString(value.Toolset), 256, false))
+	}
+	if utf8.RuneCountInString(value.Tool) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.tool", value.Tool, utf8.RuneCountInString(value.Tool), 1, true))
+	}
+	if utf8.RuneCountInString(value.Title) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.title", value.Title, utf8.RuneCountInString(value.Title), 1, true))
+	}
+	if !(value.Mode == "unrestricted" || value.Mode == "text_only") {
+		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.mode", value.Mode, []any{"unrestricted", "text_only"}))
+	}
+	if len(value.ArgumentsSchema) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.arguments_schema", value.ArgumentsSchema, len(value.ArgumentsSchema), 1, true))
+	}
+	if value.ResultSchema != nil {
+		if len(value.ResultSchema) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("value.result_schema", value.ResultSchema, len(value.ResultSchema), 1, true))
+		}
+	}
+	if value.Confirmation != nil {
+		if err2 := validateToolConfirmationOriginal(value.Confirmation); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	if value.Bounds != nil {
+		if err2 := validateToolBoundsOriginal(value.Bounds); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	for _, e := range value.ServerData {
+		if e == nil {
+			err = goa.MergeErrors(err, goa.MissingFieldError("value.server_data", "[*]"))
+		}
+		if e != nil {
+			if err2 := validateServiceExecutionDataOriginal(e); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	return err
+}
+
+// validateServiceExecutionDataOriginal checks the original typed value before JSON conversion.
+func validateServiceExecutionDataOriginal(value *ServiceExecutionData) (err error) {
+	if value.Schema == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("schema", "value"))
+	}
+	if utf8.RuneCountInString(value.Kind) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.kind", value.Kind, utf8.RuneCountInString(value.Kind), 1, true))
+	}
+	if !(value.Audience == "timeline" || value.Audience == "internal" || value.Audience == "evidence") {
+		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.audience", value.Audience, []any{"timeline", "internal", "evidence"}))
+	}
+	if len(value.Schema) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("value.schema", value.Schema, len(value.Schema), 1, true))
+	}
 	return err
 }
 
@@ -7062,21 +7336,23 @@ func (u *jsonOperationTransport) UnmarshalJSON(data []byte) error {
 
 // jsonRegistrySelectionKindTransport stores exactly one selected Goa OneOf branch.
 type jsonRegistrySelectionKindTransport struct {
-	kind            jsonRegistrySelectionKindTransportKind
-	Direct          *jsonResolvedToolsetTransport
-	Registered      *jsonRegisteredToolsetSelectionTransport
-	CompiledService *jsonCompiledToolSelectionTransport
-	CompiledAgent   *jsonCompiledAgentToolSelectionTransport
+	kind             jsonRegistrySelectionKindTransportKind
+	Direct           *jsonResolvedToolsetTransport
+	Registered       *jsonRegisteredToolsetSelectionTransport
+	CompiledService  *jsonCompiledToolSelectionTransport
+	CompiledAgent    *jsonCompiledAgentToolSelectionTransport
+	ServiceExecution *jsonServiceExecutionSelectionTransport
 }
 
 // jsonRegistrySelectionKindTransportKind identifies the selected branch of jsonRegistrySelectionKindTransport.
 type jsonRegistrySelectionKindTransportKind string
 
 const (
-	jsonRegistrySelectionKindTransportKindDirect          jsonRegistrySelectionKindTransportKind = "direct"
-	jsonRegistrySelectionKindTransportKindRegistered      jsonRegistrySelectionKindTransportKind = "registered"
-	jsonRegistrySelectionKindTransportKindCompiledService jsonRegistrySelectionKindTransportKind = "compiled_service"
-	jsonRegistrySelectionKindTransportKindCompiledAgent   jsonRegistrySelectionKindTransportKind = "compiled_agent"
+	jsonRegistrySelectionKindTransportKindDirect           jsonRegistrySelectionKindTransportKind = "direct"
+	jsonRegistrySelectionKindTransportKindRegistered       jsonRegistrySelectionKindTransportKind = "registered"
+	jsonRegistrySelectionKindTransportKindCompiledService  jsonRegistrySelectionKindTransportKind = "compiled_service"
+	jsonRegistrySelectionKindTransportKindCompiledAgent    jsonRegistrySelectionKindTransportKind = "compiled_agent"
+	jsonRegistrySelectionKindTransportKindServiceExecution jsonRegistrySelectionKindTransportKind = "service_execution"
 )
 
 // Kind returns the selected branch.
@@ -7160,6 +7436,25 @@ func (u *jsonRegistrySelectionKindTransport) SetCompiledAgent(value *jsonCompile
 	u.CompiledAgent = value
 }
 
+// newjsonRegistrySelectionKindTransportServiceExecution creates jsonRegistrySelectionKindTransport with its service_execution branch selected.
+func newjsonRegistrySelectionKindTransportServiceExecution(value *jsonServiceExecutionSelectionTransport) jsonRegistrySelectionKindTransport {
+	return jsonRegistrySelectionKindTransport{kind: jsonRegistrySelectionKindTransportKindServiceExecution, ServiceExecution: value}
+}
+
+// AsServiceExecution returns the service_execution branch when it is selected.
+func (u jsonRegistrySelectionKindTransport) AsServiceExecution() (_ *jsonServiceExecutionSelectionTransport, ok bool) {
+	if u.kind != jsonRegistrySelectionKindTransportKindServiceExecution {
+		return
+	}
+	return u.ServiceExecution, true
+}
+
+// SetServiceExecution selects the service_execution branch.
+func (u *jsonRegistrySelectionKindTransport) SetServiceExecution(value *jsonServiceExecutionSelectionTransport) {
+	u.kind = jsonRegistrySelectionKindTransportKindServiceExecution
+	u.ServiceExecution = value
+}
+
 // Validate checks that one complete branch is selected.
 func (u jsonRegistrySelectionKindTransport) Validate() error {
 	switch u.kind {
@@ -7183,10 +7478,15 @@ func (u jsonRegistrySelectionKindTransport) Validate() error {
 			return goa.MissingFieldError("value", "jsonRegistrySelectionKindTransport")
 		}
 		return nil
+	case jsonRegistrySelectionKindTransportKindServiceExecution:
+		if u.ServiceExecution == nil {
+			return goa.MissingFieldError("value", "jsonRegistrySelectionKindTransport")
+		}
+		return nil
 	case "":
 		return goa.MissingFieldError("type", "jsonRegistrySelectionKindTransport")
 	default:
-		return goa.InvalidEnumValueError("type", u.kind, []any{string(jsonRegistrySelectionKindTransportKindDirect), string(jsonRegistrySelectionKindTransportKindRegistered), string(jsonRegistrySelectionKindTransportKindCompiledService), string(jsonRegistrySelectionKindTransportKindCompiledAgent)})
+		return goa.InvalidEnumValueError("type", u.kind, []any{string(jsonRegistrySelectionKindTransportKindDirect), string(jsonRegistrySelectionKindTransportKindRegistered), string(jsonRegistrySelectionKindTransportKindCompiledService), string(jsonRegistrySelectionKindTransportKindCompiledAgent), string(jsonRegistrySelectionKindTransportKindServiceExecution)})
 	}
 }
 
@@ -7205,6 +7505,8 @@ func (u jsonRegistrySelectionKindTransport) MarshalJSON() ([]byte, error) {
 		value = u.CompiledService
 	case jsonRegistrySelectionKindTransportKindCompiledAgent:
 		value = u.CompiledAgent
+	case jsonRegistrySelectionKindTransportKindServiceExecution:
+		value = u.ServiceExecution
 	default:
 		return nil, fmt.Errorf("unexpected jsonRegistrySelectionKindTransport branch %q", u.kind)
 	}
@@ -7277,8 +7579,17 @@ func (u *jsonRegistrySelectionKindTransport) UnmarshalJSON(data []byte) error {
 		}
 		u.kind = jsonRegistrySelectionKindTransportKindCompiledAgent
 		u.CompiledAgent = value
+	case string(jsonRegistrySelectionKindTransportKindServiceExecution):
+		var value *jsonServiceExecutionSelectionTransport
+		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		u.kind = jsonRegistrySelectionKindTransportKindServiceExecution
+		u.ServiceExecution = value
 	default:
-		return goa.InvalidEnumValueError("type", raw.Type, []any{string(jsonRegistrySelectionKindTransportKindDirect), string(jsonRegistrySelectionKindTransportKindRegistered), string(jsonRegistrySelectionKindTransportKindCompiledService), string(jsonRegistrySelectionKindTransportKindCompiledAgent)})
+		return goa.InvalidEnumValueError("type", raw.Type, []any{string(jsonRegistrySelectionKindTransportKindDirect), string(jsonRegistrySelectionKindTransportKindRegistered), string(jsonRegistrySelectionKindTransportKindCompiledService), string(jsonRegistrySelectionKindTransportKindCompiledAgent), string(jsonRegistrySelectionKindTransportKindServiceExecution)})
 	}
 	return u.Validate()
 }
@@ -11711,6 +12022,15 @@ func EncodeRegistrySelection(in *RegistrySelection) ([]byte, error) {
 			u := selectionValue
 			u.SetCompiledAgent((*jsonCompiledAgentToolSelectionTransport)(obj))
 			selectionValue = u
+		case "service_execution":
+			actual, _ := in.Selection.AsServiceExecution()
+			var obj *jsonServiceExecutionSelectionTransport
+			if actual != nil {
+				obj = encodeServiceExecutionSelectionToServiceExecutionSelectionTransport(actual)
+			}
+			u := selectionValue
+			u.SetServiceExecution((*jsonServiceExecutionSelectionTransport)(obj))
+			selectionValue = u
 		}
 		body.Selection = &selectionValue
 	}
@@ -11779,6 +12099,15 @@ func ValidateRegistrySelectionValue(in *RegistrySelection) error {
 			}
 			u := selectionValue
 			u.SetCompiledAgent((*jsonCompiledAgentToolSelectionTransport)(obj))
+			selectionValue = u
+		case "service_execution":
+			actual, _ := in.Selection.AsServiceExecution()
+			var obj *jsonServiceExecutionSelectionTransport
+			if actual != nil {
+				obj = encodeServiceExecutionSelectionToServiceExecutionSelectionTransport(actual)
+			}
+			u := selectionValue
+			u.SetServiceExecution((*jsonServiceExecutionSelectionTransport)(obj))
 			selectionValue = u
 		}
 		body.Selection = &selectionValue
@@ -11851,6 +12180,15 @@ func DecodeRegistrySelection(data []byte) (out *RegistrySelection, err error) {
 			}
 			u := out.Selection
 			u.SetCompiledAgent((*CompiledAgentToolSelection)(obj))
+			out.Selection = u
+		case "service_execution":
+			actual, _ := body.Selection.AsServiceExecution()
+			var obj *ServiceExecutionSelection
+			if actual != nil {
+				obj = decodeServiceExecutionSelectionTransportToServiceExecutionSelection(actual)
+			}
+			u := out.Selection
+			u.SetServiceExecution((*ServiceExecutionSelection)(obj))
 			out.Selection = u
 		}
 	}
@@ -12980,6 +13318,270 @@ func DecodeServiceCatalogTarget(data []byte) (out *ServiceCatalogTarget, err err
 			Toolset:           *body.Toolset,
 			Tool:              *body.Tool,
 			RegistrationToken: *body.RegistrationToken,
+		}
+	}
+	return out, nil
+}
+
+// EncodeServiceExecutionData turns a service value into JSON using the field names in the Goa design.
+func EncodeServiceExecutionData(in *ServiceExecutionData) ([]byte, error) {
+	if err := checkServiceExecutionDataValue(in); err != nil {
+		return nil, fmt.Errorf("encode ServiceExecutionData JSON: %w", err)
+	}
+	if err := validateServiceExecutionDataOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate ServiceExecutionData value: %w", err)
+	}
+	var body *jsonServiceExecutionDataTransport
+	{
+		body = &jsonServiceExecutionDataTransport{
+			Kind:        &in.Kind,
+			Audience:    &in.Audience,
+			Schema:      in.Schema,
+			NativeImage: &in.NativeImage,
+		}
+	}
+	if err := validatejsonServiceExecutionDataTransport(body); err != nil {
+		return nil, fmt.Errorf("validate ServiceExecutionData JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode ServiceExecutionData JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateServiceExecutionDataValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateServiceExecutionDataValue(in *ServiceExecutionData) error {
+	if err := checkServiceExecutionDataValue(in); err != nil {
+		return fmt.Errorf("validate ServiceExecutionData value: %w", err)
+	}
+	if err := validateServiceExecutionDataOriginal(in); err != nil {
+		return fmt.Errorf("validate ServiceExecutionData value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "ServiceExecutionData")
+	}
+
+	var body *jsonServiceExecutionDataTransport
+	{
+		body = &jsonServiceExecutionDataTransport{
+			Kind:        &in.Kind,
+			Audience:    &in.Audience,
+			Schema:      in.Schema,
+			NativeImage: &in.NativeImage,
+		}
+	}
+	if err := validatejsonServiceExecutionDataTransport(body); err != nil {
+		return fmt.Errorf("validate ServiceExecutionData value: %w", err)
+	}
+	return nil
+}
+
+// DecodeServiceExecutionData checks JSON field names from the Goa design and returns a service value.
+func DecodeServiceExecutionData(data []byte) (out *ServiceExecutionData, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode ServiceExecutionData JSON: %w", err)
+	}
+	if err := validateRegistrySelectionJSONValue6("", root, ""); err != nil {
+		return out, fmt.Errorf("decode ServiceExecutionData JSON: %w", err)
+	}
+	var body *jsonServiceExecutionDataTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode ServiceExecutionData JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode ServiceExecutionData JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode ServiceExecutionData JSON after first value: %w", err)
+	}
+	if err := validatejsonServiceExecutionDataTransport(body); err != nil {
+		return out, fmt.Errorf("validate ServiceExecutionData JSON: %w", err)
+	}
+	{
+		out = &ServiceExecutionData{
+			Kind:     *body.Kind,
+			Audience: *body.Audience,
+			Schema:   body.Schema,
+		}
+		if body.NativeImage != nil {
+			out.NativeImage = *body.NativeImage
+		}
+		if body.NativeImage == nil {
+			out.NativeImage = false
+		}
+	}
+	return out, nil
+}
+
+// EncodeServiceExecutionSelection turns a service value into JSON using the field names in the Goa design.
+func EncodeServiceExecutionSelection(in *ServiceExecutionSelection) ([]byte, error) {
+	if err := checkServiceExecutionSelectionValue(in); err != nil {
+		return nil, fmt.Errorf("encode ServiceExecutionSelection JSON: %w", err)
+	}
+	if err := validateServiceExecutionSelectionOriginal(in); err != nil {
+		return nil, fmt.Errorf("validate ServiceExecutionSelection value: %w", err)
+	}
+	var body *jsonServiceExecutionSelectionTransport
+	{
+		body = &jsonServiceExecutionSelectionTransport{
+			RegistrationToken: &in.RegistrationToken,
+			Toolset:           &in.Toolset,
+			Tool:              &in.Tool,
+			Title:             &in.Title,
+			Mode:              &in.Mode,
+			ArgumentsSchema:   in.ArgumentsSchema,
+			ResultSchema:      in.ResultSchema,
+		}
+		if in.RequiredLabels != nil {
+			body.RequiredLabels = make([]string, len(in.RequiredLabels))
+			for i, val := range in.RequiredLabels {
+				body.RequiredLabels[i] = val
+			}
+		}
+		if in.Confirmation != nil {
+			body.Confirmation = encodeToolConfirmationToToolConfirmationTransport2(in.Confirmation)
+		}
+		if in.Bounds != nil {
+			body.Bounds = encodeToolBoundsToToolBoundsTransport2(in.Bounds)
+		}
+		if in.ServerData != nil {
+			body.ServerData = make([]*jsonServiceExecutionDataTransport, len(in.ServerData))
+			for i, val := range in.ServerData {
+				if val == nil {
+					body.ServerData[i] = nil
+					continue
+				}
+				body.ServerData[i] = encodeServiceExecutionDataToServiceExecutionDataTransport(val)
+			}
+		}
+	}
+	if err := validatejsonServiceExecutionSelectionTransport(body); err != nil {
+		return nil, fmt.Errorf("validate ServiceExecutionSelection JSON: %w", err)
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode ServiceExecutionSelection JSON: %w", err)
+	}
+	return data, nil
+}
+
+// ValidateServiceExecutionSelectionValue checks the original Go fields against their declared constraints.
+// It returns validation errors without encoding the value as JSON.
+
+func ValidateServiceExecutionSelectionValue(in *ServiceExecutionSelection) error {
+	if err := checkServiceExecutionSelectionValue(in); err != nil {
+		return fmt.Errorf("validate ServiceExecutionSelection value: %w", err)
+	}
+	if err := validateServiceExecutionSelectionOriginal(in); err != nil {
+		return fmt.Errorf("validate ServiceExecutionSelection value: %w", err)
+	}
+
+	if in == nil {
+		return goa.MissingFieldError("result", "ServiceExecutionSelection")
+	}
+
+	var body *jsonServiceExecutionSelectionTransport
+	{
+		body = &jsonServiceExecutionSelectionTransport{
+			RegistrationToken: &in.RegistrationToken,
+			Toolset:           &in.Toolset,
+			Tool:              &in.Tool,
+			Title:             &in.Title,
+			Mode:              &in.Mode,
+			ArgumentsSchema:   in.ArgumentsSchema,
+			ResultSchema:      in.ResultSchema,
+		}
+		if in.RequiredLabels != nil {
+			body.RequiredLabels = make([]string, len(in.RequiredLabels))
+			for i, val := range in.RequiredLabels {
+				body.RequiredLabels[i] = val
+			}
+		}
+		if in.Confirmation != nil {
+			body.Confirmation = encodeToolConfirmationToToolConfirmationTransport2(in.Confirmation)
+		}
+		if in.Bounds != nil {
+			body.Bounds = encodeToolBoundsToToolBoundsTransport2(in.Bounds)
+		}
+		if in.ServerData != nil {
+			body.ServerData = make([]*jsonServiceExecutionDataTransport, len(in.ServerData))
+			for i, val := range in.ServerData {
+				if val == nil {
+					body.ServerData[i] = nil
+					continue
+				}
+				body.ServerData[i] = encodeServiceExecutionDataToServiceExecutionDataTransport(val)
+			}
+		}
+	}
+	if err := validatejsonServiceExecutionSelectionTransport(body); err != nil {
+		return fmt.Errorf("validate ServiceExecutionSelection value: %w", err)
+	}
+	return nil
+}
+
+// DecodeServiceExecutionSelection checks JSON field names from the Goa design and returns a service value.
+func DecodeServiceExecutionSelection(data []byte) (out *ServiceExecutionSelection, err error) {
+	root, err := readStrictJSON(data)
+	if err != nil {
+		return out, fmt.Errorf("decode ServiceExecutionSelection JSON: %w", err)
+	}
+	if err := validateRegistrySelectionJSONValue3("", root, ""); err != nil {
+		return out, fmt.Errorf("decode ServiceExecutionSelection JSON: %w", err)
+	}
+	var body *jsonServiceExecutionSelectionTransport
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		return out, fmt.Errorf("decode ServiceExecutionSelection JSON: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return out, fmt.Errorf("decode ServiceExecutionSelection JSON: multiple JSON values")
+		}
+		return out, fmt.Errorf("decode ServiceExecutionSelection JSON after first value: %w", err)
+	}
+	if err := validatejsonServiceExecutionSelectionTransport(body); err != nil {
+		return out, fmt.Errorf("validate ServiceExecutionSelection JSON: %w", err)
+	}
+	{
+		out = &ServiceExecutionSelection{
+			RegistrationToken: *body.RegistrationToken,
+			Toolset:           *body.Toolset,
+			Tool:              *body.Tool,
+			Title:             *body.Title,
+			Mode:              *body.Mode,
+			ArgumentsSchema:   body.ArgumentsSchema,
+			ResultSchema:      body.ResultSchema,
+		}
+		if body.RequiredLabels != nil {
+			out.RequiredLabels = make([]string, len(body.RequiredLabels))
+			for i, val := range body.RequiredLabels {
+				out.RequiredLabels[i] = val
+			}
+		}
+		if body.Confirmation != nil {
+			out.Confirmation = decodeToolConfirmationTransportToToolConfirmation(body.Confirmation)
+		}
+		if body.Bounds != nil {
+			out.Bounds = decodeToolBoundsTransportToToolBounds(body.Bounds)
+		}
+		if body.ServerData != nil {
+			out.ServerData = make([]*ServiceExecutionData, len(body.ServerData))
+			for i, val := range body.ServerData {
+				if val == nil {
+					out.ServerData[i] = nil
+					continue
+				}
+				out.ServerData[i] = decodeServiceExecutionDataTransportToServiceExecutionData(val)
+			}
 		}
 	}
 	return out, nil
@@ -15815,6 +16417,58 @@ func decodeServiceCatalogTargetTransportToServiceCatalogTarget(v *jsonServiceCat
 	return res
 }
 
+func decodeServiceExecutionDataTransportToServiceExecutionData(v *jsonServiceExecutionDataTransport) *ServiceExecutionData {
+	res := &ServiceExecutionData{
+		Kind:     *v.Kind,
+		Audience: *v.Audience,
+		Schema:   v.Schema,
+	}
+	if v.NativeImage != nil {
+		res.NativeImage = *v.NativeImage
+	}
+	if v.NativeImage == nil {
+		res.NativeImage = false
+	}
+
+	return res
+}
+
+func decodeServiceExecutionSelectionTransportToServiceExecutionSelection(v *jsonServiceExecutionSelectionTransport) *ServiceExecutionSelection {
+	res := &ServiceExecutionSelection{
+		RegistrationToken: *v.RegistrationToken,
+		Toolset:           *v.Toolset,
+		Tool:              *v.Tool,
+		Title:             *v.Title,
+		Mode:              *v.Mode,
+		ArgumentsSchema:   v.ArgumentsSchema,
+		ResultSchema:      v.ResultSchema,
+	}
+	if v.RequiredLabels != nil {
+		res.RequiredLabels = make([]string, len(v.RequiredLabels))
+		for i, val := range v.RequiredLabels {
+			res.RequiredLabels[i] = val
+		}
+	}
+	if v.Confirmation != nil {
+		res.Confirmation = decodeToolConfirmationTransportToToolConfirmation(v.Confirmation)
+	}
+	if v.Bounds != nil {
+		res.Bounds = decodeToolBoundsTransportToToolBounds(v.Bounds)
+	}
+	if v.ServerData != nil {
+		res.ServerData = make([]*ServiceExecutionData, len(v.ServerData))
+		for i, val := range v.ServerData {
+			if val == nil {
+				res.ServerData[i] = nil
+				continue
+			}
+			res.ServerData[i] = decodeServiceExecutionDataTransportToServiceExecutionData(val)
+		}
+	}
+
+	return res
+}
+
 func decodeTextOnlyToolContractTransportToTextOnlyToolContract(v *jsonTextOnlyToolContractTransport) *TextOnlyToolContract {
 	res := &TextOnlyToolContract{
 		Description:     *v.Description,
@@ -16571,6 +17225,53 @@ func encodeServiceCatalogTargetToServiceCatalogTargetTransport(v *ServiceCatalog
 	return res
 }
 
+func encodeServiceExecutionDataToServiceExecutionDataTransport(v *ServiceExecutionData) *jsonServiceExecutionDataTransport {
+	res := &jsonServiceExecutionDataTransport{
+		Kind:        &v.Kind,
+		Audience:    &v.Audience,
+		Schema:      v.Schema,
+		NativeImage: &v.NativeImage,
+	}
+
+	return res
+}
+
+func encodeServiceExecutionSelectionToServiceExecutionSelectionTransport(v *ServiceExecutionSelection) *jsonServiceExecutionSelectionTransport {
+	res := &jsonServiceExecutionSelectionTransport{
+		RegistrationToken: &v.RegistrationToken,
+		Toolset:           &v.Toolset,
+		Tool:              &v.Tool,
+		Title:             &v.Title,
+		Mode:              &v.Mode,
+		ArgumentsSchema:   v.ArgumentsSchema,
+		ResultSchema:      v.ResultSchema,
+	}
+	if v.RequiredLabels != nil {
+		res.RequiredLabels = make([]string, len(v.RequiredLabels))
+		for i, val := range v.RequiredLabels {
+			res.RequiredLabels[i] = val
+		}
+	}
+	if v.Confirmation != nil {
+		res.Confirmation = encodeToolConfirmationToToolConfirmationTransport2(v.Confirmation)
+	}
+	if v.Bounds != nil {
+		res.Bounds = encodeToolBoundsToToolBoundsTransport2(v.Bounds)
+	}
+	if v.ServerData != nil {
+		res.ServerData = make([]*jsonServiceExecutionDataTransport, len(v.ServerData))
+		for i, val := range v.ServerData {
+			if val == nil {
+				res.ServerData[i] = nil
+				continue
+			}
+			res.ServerData[i] = encodeServiceExecutionDataToServiceExecutionDataTransport(val)
+		}
+	}
+
+	return res
+}
+
 func encodeTextOnlyToolContractToTextOnlyToolContractTransport(v *TextOnlyToolContract) *jsonTextOnlyToolContractTransport {
 	res := &jsonTextOnlyToolContractTransport{
 		Description:     &v.Description,
@@ -16585,6 +17286,15 @@ func encodeTextOnlyToolContractToTextOnlyToolContractTransport(v *TextOnlyToolCo
 }
 
 func encodeToolBoundsToToolBoundsTransport(v *ToolBounds) *jsonToolBoundsTransport {
+	res := &jsonToolBoundsTransport{}
+	if v.Paging != nil {
+		res.Paging = encodeToolPagingToToolPagingTransport(v.Paging)
+	}
+
+	return res
+}
+
+func encodeToolBoundsToToolBoundsTransport2(v *ToolBounds) *jsonToolBoundsTransport {
 	res := &jsonToolBoundsTransport{}
 	if v.Paging != nil {
 		res.Paging = encodeToolPagingToToolPagingTransport(v.Paging)
@@ -16626,6 +17336,16 @@ func encodeToolCollectionElementToToolCollectionElementTransport(v *ToolCollecti
 }
 
 func encodeToolConfirmationToToolConfirmationTransport(v *ToolConfirmation) *jsonToolConfirmationTransport {
+	res := &jsonToolConfirmationTransport{
+		Title:                v.Title,
+		PromptTemplate:       &v.PromptTemplate,
+		DeniedResultTemplate: &v.DeniedResultTemplate,
+	}
+
+	return res
+}
+
+func encodeToolConfirmationToToolConfirmationTransport2(v *ToolConfirmation) *jsonToolConfirmationTransport {
 	res := &jsonToolConfirmationTransport{
 		Title:                v.Title,
 		PromptTemplate:       &v.PromptTemplate,
@@ -21958,9 +22678,235 @@ func validateRegistrySelectionJSONValue2(path string, value any, description str
 		return validateCompiledAgentToolSelectionJSONValue2(generatedJSONChildPath(path, "value", false), branch, "Service tool compiled into the consumer.")
 	case "compiled_agent":
 		return validateCompiledAgentToolSelectionJSONValue(generatedJSONChildPath(path, "value", false), branch, "Native Agent tool compiled into the consumer.")
+	case "service_execution":
+		return validateRegistrySelectionJSONValue3(generatedJSONChildPath(path, "value", false), branch, "Selected contract for one independent service operation.")
 	default:
 		return fmt.Errorf("%s: unknown union discriminator %q", field, discriminator)
 	}
+}
+
+// validateRegistrySelectionJSONValue3 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateRegistrySelectionJSONValue3(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "arguments_schema":
+			if err := validateAgentExportsDeclarationJSONValue6(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Complete schema for the original execution arguments.",
+			); err != nil {
+				return err
+			}
+		case "bounds":
+			if err := validateAgentExportsDeclarationJSONValue34(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Result bounds and paging relationship.",
+			); err != nil {
+				return err
+			}
+		case "confirmation":
+			if err := validateAgentExportsDeclarationJSONValue37(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Confirmation required before execution.",
+			); err != nil {
+				return err
+			}
+		case "mode":
+			if err := validateAgentExportsDeclarationJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Execution contract selected before acceptance.",
+			); err != nil {
+				return err
+			}
+		case "registration_token":
+			if err := validateAgentExportsDeclarationJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Exact provider registration for this call.",
+			); err != nil {
+				return err
+			}
+		case "required_labels":
+			if err := validateRegistrySelectionJSONValue4(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Run labels required by the provider.",
+			); err != nil {
+				return err
+			}
+		case "result_schema":
+			if err := validateAgentExportsDeclarationJSONValue6(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Result schema. Omitted when the tool returns no value.",
+			); err != nil {
+				return err
+			}
+		case "server_data":
+			if err := validateRegistrySelectionJSONValue5(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Allowed server data kinds and their execution schemas.",
+			); err != nil {
+				return err
+			}
+		case "title":
+			if err := validateAgentExportsDeclarationJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Saved tool title for the scheduled event.",
+			); err != nil {
+				return err
+			}
+		case "tool":
+			if err := validateAgentExportsDeclarationJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Qualified service operation name.",
+			); err != nil {
+				return err
+			}
+		case "toolset":
+			if err := validateAgentExportsDeclarationJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Registered toolset name.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"arguments_schema",
+				"bounds",
+				"confirmation",
+				"mode",
+				"registration_token",
+				"required_labels",
+				"result_schema",
+				"server_data",
+				"title",
+				"tool",
+				"toolset",
+			})
+		}
+	}
+	return nil
+}
+
+// validateRegistrySelectionJSONValue4 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateRegistrySelectionJSONValue4(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if err := validateAgentExportsDeclarationJSONValue2(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateRegistrySelectionJSONValue5 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateRegistrySelectionJSONValue5(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "array", "null", description)
+	}
+	typed, ok := value.([]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "array", decodedJSONType(value), description)
+	}
+	for index, item := range typed {
+		if err := validateRegistrySelectionJSONValue6(
+			generatedJSONChildPath(path, strconv.Itoa(index), true),
+			item, description,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateRegistrySelectionJSONValue6 checks one value whose JSON shape is fixed by the generated Goa type.
+func validateRegistrySelectionJSONValue6(path string, value any, description string) error {
+	field := path
+	if field == "" {
+		field = "$payload"
+	}
+	if value == nil {
+		return invalidGeneratedFieldTypeError(field, "object", "null", description)
+	}
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "audience":
+			if err := validateAgentExportsDeclarationJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Readers permitted to receive the data.",
+			); err != nil {
+				return err
+			}
+		case "kind":
+			if err := validateAgentExportsDeclarationJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Unique data kind returned by this operation.",
+			); err != nil {
+				return err
+			}
+		case "native_image":
+			if err := validateAdmissionStatusJSONValue2(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Whether this evidence kind contains a typed image source.",
+			); err != nil {
+				return err
+			}
+		case "schema":
+			if err := validateAgentExportsDeclarationJSONValue6(
+				generatedJSONChildPath(path, key, false),
+				typed[key], "Complete schema for the data.",
+			); err != nil {
+				return err
+			}
+		default:
+			return unknownJSONFieldError(path, key, []string{
+				"audience",
+				"kind",
+				"native_image",
+				"schema",
+			})
+		}
+	}
+	return nil
 }
 
 // validateReleaseProviderPayloadJSONValue checks one value whose JSON shape is fixed by the generated Goa type.
@@ -25168,6 +26114,83 @@ func checkRegistrySelectionRegistrySelectionValue(in *RegistrySelection, field s
 				return err
 			}
 		}
+		if branch1, ok := in.Selection.AsServiceExecution(); ok {
+			_ = branch1
+			if err := checkRegistrySelectionServiceExecutionSelectionValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "selection", false), "value", false), active); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkRegistrySelectionServiceExecutionSelectionValue checks one generated value on the active path.
+func checkRegistrySelectionServiceExecutionSelectionValue(in *ServiceExecutionSelection, field string, active map[any]bool) error {
+	if in == nil {
+		return nil
+	}
+	if active[in] {
+		return fmt.Errorf("%s: cyclic Go value", field)
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.RegistrationToken)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "registration_token", false))
+		}
+		if !utf8.ValidString(string(in.Toolset)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "toolset", false))
+		}
+		if !utf8.ValidString(string(in.Tool)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "tool", false))
+		}
+		if !utf8.ValidString(string(in.Title)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "title", false))
+		}
+		if !utf8.ValidString(string(in.Mode)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "mode", false))
+		}
+		for index1, item1 := range in.RequiredLabels {
+			_ = index1
+			_ = item1
+			if !utf8.ValidString(string(item1)) {
+				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(generatedJSONChildPath(field, "required_labels", false), strconv.Itoa(index1), true))
+			}
+		}
+		if err := checkAgentExportsDeclarationToolConfirmationValue(in.Confirmation, generatedJSONChildPath(field, "confirmation", false), active); err != nil {
+			return err
+		}
+		if err := checkAgentExportsDeclarationToolBoundsValue(in.Bounds, generatedJSONChildPath(field, "bounds", false), active); err != nil {
+			return err
+		}
+		for index1, item1 := range in.ServerData {
+			_ = index1
+			_ = item1
+			if err := checkRegistrySelectionServiceExecutionDataValue(item1, generatedJSONChildPath(generatedJSONChildPath(field, "server_data", false), strconv.Itoa(index1), true), active); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkRegistrySelectionServiceExecutionDataValue checks one generated value on the active path.
+func checkRegistrySelectionServiceExecutionDataValue(in *ServiceExecutionData, field string, active map[any]bool) error {
+	if in == nil {
+		return nil
+	}
+	if active[in] {
+		return fmt.Errorf("%s: cyclic Go value", field)
+	}
+	active[in] = true
+	defer delete(active, in)
+	if in != nil {
+		if !utf8.ValidString(string(in.Kind)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "kind", false))
+		}
+		if !utf8.ValidString(string(in.Audience)) {
+			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "audience", false))
+		}
 	}
 	return nil
 }
@@ -25456,6 +26479,30 @@ func checkServiceCatalogTargetValue(in *ServiceCatalogTarget) error {
 	}
 	active := make(map[any]bool)
 	if err := checkCatalogOperationServiceCatalogTargetValue(in, "$", active); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkServiceExecutionDataValue checks text and cycles before conversion.
+func checkServiceExecutionDataValue(in *ServiceExecutionData) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if err := checkRegistrySelectionServiceExecutionDataValue(in, "$", active); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkServiceExecutionSelectionValue checks text and cycles before conversion.
+func checkServiceExecutionSelectionValue(in *ServiceExecutionSelection) error {
+	if in == nil {
+		return fmt.Errorf("missing root value")
+	}
+	active := make(map[any]bool)
+	if err := checkRegistrySelectionServiceExecutionSelectionValue(in, "$", active); err != nil {
 		return err
 	}
 	return nil

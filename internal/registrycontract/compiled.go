@@ -267,8 +267,8 @@ func ResolveCompiledAgent(
 
 // ServiceRoute reads the registration token and registered toolset name that a
 // saved service-tool call must use, without needing the tool's declaration. It
-// accepts direct and compiled service selections, and rejects registered
-// resources and Agent operations, which a service executor cannot run.
+// accepts direct and compiled service selections. Independent service roots
+// have their own execution reader.
 func ServiceRoute(binding *tools.RegistryBinding, name tools.Ident) (token, toolset string, err error) {
 	selected, err := decodeSelection(binding)
 	if err != nil {
@@ -305,6 +305,9 @@ func RegistrationToken(binding *tools.RegistryBinding) (string, error) {
 	selected, err := decodeSelection(binding)
 	if err != nil {
 		return "", err
+	}
+	if service, ok := selected.Selection.AsServiceExecution(); ok {
+		return service.RegistrationToken, nil
 	}
 	if direct, ok := selected.Selection.AsDirect(); ok {
 		return direct.RegistrationToken, nil

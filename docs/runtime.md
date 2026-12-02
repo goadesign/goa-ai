@@ -24,6 +24,37 @@ and total work across history counting, summarization and final inference.
 
 ---
 
+## Independent service starts
+
+A host can validate a registered request before it saves an obligation to run it.
+Use `ValidateToolOperation` for a Session request. Use
+`ValidateOneShotToolOperation` for a request without a Session. Pass the same
+resolved toolset, invocation, labels, memo, and run options to validation and
+submission. Validation uses the engine's exact request encoder. It makes no
+provider call, engine start, or storage write.
+
+The inclusive workflow start allowance is 1,048,576 bytes. It includes the encoded
+input, route, worker target, memo, and engine metadata. Use `errors.As` to detect
+`*engine.PayloadSizeError`. The run-log payload allowance is a separate
+1,000,000-byte limit.
+
+The original service binding keeps the complete catalog declaration. The compact
+binding keeps only the selected execution contract and provider identity. The
+service worker can read either form. It uses the saved mode and checks that mode
+against the workflow policy. Catalog readers require complete declarations and
+reject compact service bindings.
+
+Hosts keep the original encoding by default. After all required readers support
+the compact record, a host can pass
+`WithServiceBinding(ServiceBindingCompactV1)`. Save this format with the accepted
+request. Reuse it for submission and completion repair. Keep compatible readers
+available for saved compact requests and checkpoints during rollback. A readable
+checkpoint does not make a retired provider available.
+
+For an independent service tool, the runtime reads the display hint from the
+saved tool title. It saves the hint with the scheduled record and sends it in
+the `ToolStart` stream event.
+
 ## Mental Model
 
 The runtime operates on three layers:

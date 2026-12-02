@@ -200,10 +200,7 @@ func decodeRegisteredRootCheckpoint(suspension *api.RunSuspension) (*registeredR
 		if confirmation.ID != checkpoint.Call.ToolCallID+"/confirmation" || confirmation.ToolName != checkpoint.Call.ToolName || confirmation.ToolCallID != checkpoint.Call.ToolCallID || !bytes.Equal(confirmation.Payload, checkpoint.Call.Payload) {
 			return nil, errors.New("registered confirmation differs from saved invocation")
 		}
-		spec, exists := resolution.Specs[checkpoint.Call.ToolName]
-		if !exists {
-			return nil, errors.New("registered confirmation has no retained result schema")
-		}
+		spec := resolution.Spec
 		if _, err := spec.Result.Codec.FromJSON(checkpoint.Denied); err != nil {
 			return nil, err
 		}

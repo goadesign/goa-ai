@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"time"
 
+	"goa.design/goa-ai/internal/registrycontract"
 	genrunoutput "goa.design/goa-ai/registry/gen/runoutput"
 	genrunterminal "goa.design/goa-ai/registry/gen/runterminal"
 
@@ -939,11 +940,20 @@ func (r *Runtime) enrichToolCallScheduledHint(ctx context.Context, evt *hooks.To
 	if evt == nil {
 		return false, nil
 	}
-	if evt.DisplayHint != "" {
-		return false, nil
+	call := ToolCall{Name: evt.ToolName, Registry: evt.Registry, Subject: evt.Subject()}
+	if subject, service := call.Subject.Executor.AsServiceTool(); service {
+		if call.Registry == nil || subject.Registry != call.Registry.Registry || subject.Tool != call.Name.String() {
+			return false, fmt.Errorf("service call differs from its saved subject")
+		}
+		title, err := registrycontract.ServiceExecutionTitle(call.Registry, call.Name)
+		if err != nil {
+			return false, err
+		}
+		evt.DisplayHint = title
+		return true, nil
 	}
-	if r.isDynamicRegistryCall(ToolCall{Name: evt.ToolName, Registry: evt.Registry, Subject: evt.Subject()}) {
-		metadata, err := registryCallMetadata(ToolCall{Name: evt.ToolName, Registry: evt.Registry}, r)
+	if r.isDynamicRegistryCall(call) {
+		metadata, err := registryCallMetadata(call, r)
 		if err != nil {
 			return false, err
 		}
