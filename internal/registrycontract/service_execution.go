@@ -1,4 +1,4 @@
-// Independent service calls read one selected execution contract.
+// Package registrycontract reads the selected contract for an independent service call.
 // They do not need catalog descriptions, search data, or model argument fields.
 package registrycontract
 
@@ -55,7 +55,7 @@ func ReadServiceExecution(binding *tools.RegistryBinding, name tools.Ident, text
 	if err != nil {
 		return nil, err
 	}
-	if declaration.ConsumerContract.Kind != "service" {
+	if declaration.ConsumerContract.Kind != serviceKind {
 		return nil, errors.New("saved selection is not a service operation")
 	}
 	spec, err := toolcontract.SelectExecution(resolved.Specs[name], textOnly)
@@ -76,7 +76,7 @@ func (r *Resolution) SelectServiceExecution(registry string, name tools.Ident, t
 		return nil, err
 	}
 	contract := declaration.ConsumerContract
-	if r.compiled || r.Source != nil || contract.Kind != "service" {
+	if r.compiled || r.Source != nil || contract.Kind != serviceKind {
 		return nil, fmt.Errorf("tool %q is not an independent service operation", name)
 	}
 	spec, err := toolcontract.SelectExecution(r.Specs[name], textOnly)
@@ -118,7 +118,11 @@ func ServiceExecutionTitle(binding *tools.RegistryBinding, name tools.Ident) (st
 		}
 		return service.Title, nil
 	}
-	resolved, err := Read(binding, nil)
+	direct, ok := selected.Selection.AsDirect()
+	if !ok {
+		return "", errors.New("independent service execution requires a direct or service execution selection")
+	}
+	resolved, err := Resolve(direct)
 	if err != nil {
 		return "", err
 	}
@@ -126,7 +130,7 @@ func ServiceExecutionTitle(binding *tools.RegistryBinding, name tools.Ident) (st
 	if err != nil {
 		return "", err
 	}
-	if declaration.ConsumerContract.Kind != "service" {
+	if declaration.ConsumerContract.Kind != serviceKind {
 		return "", errors.New("saved event does not name a service operation")
 	}
 	return declaration.ConsumerContract.Title, nil

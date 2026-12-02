@@ -156,13 +156,13 @@ func TestServiceBindingRejectsAgentAndPolicyMismatch(t *testing.T) {
 	resolved, invocation := textOnlyOperationFixture(true)
 	rt := New(newTestStore(), WithToolWorkflowQueue("service-worker"))
 	err := rt.ValidateOneShotToolOperation("registry", resolved, invocation, nil, nil, WithServiceBinding(ServiceBindingCompactV1))
-	assert.ErrorContains(t, err, "Agent operation cannot select")
+	require.ErrorContains(t, err, "Agent operation cannot select")
 	resolved, invocation = textOnlyOperationFixture(false)
 	request, err := rt.prepareRegisteredRootRequest("", "registry", resolved, invocation, nil, nil, WithTextOnly(true), WithServiceBinding(ServiceBindingCompactV1))
 	require.NoError(t, err)
 	request.Input.Policy = nil
 	_, err = validateRegisteredRootInput(request.Input)
-	assert.ErrorContains(t, err, "tool or policy")
+	require.ErrorContains(t, err, "tool or policy")
 	resolved.Toolset.Tools[0].ConsumerContract.RequiredLabels = []string{"site"}
 	_, err = rt.prepareRegisteredRootRequest("", "registry", resolved, invocation, nil, nil, WithServiceBinding(ServiceBindingCompactV1))
 	assert.ErrorContains(t, err, `requires label "site"`)

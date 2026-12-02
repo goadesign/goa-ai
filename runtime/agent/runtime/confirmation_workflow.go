@@ -170,6 +170,10 @@ func (r *Runtime) confirmationPlanForSpec(
 	if call.TextOnly {
 		return nil, false, errors.New("text-only tools cannot require confirmation")
 	}
+	decodeResult := spec.Result.Codec.FromJSON
+	if decodeResult == nil {
+		return nil, false, fmt.Errorf("confirmation for %q requires a result schema", call.Name)
+	}
 	c := spec.Confirmation
 	var payloadVal any
 	if err := rawjson.Unmarshal(call.Payload, &payloadVal); err != nil {
@@ -188,7 +192,7 @@ func (r *Runtime) confirmationPlanForSpec(
 	if !json.Valid(deniedRaw) {
 		return nil, false, fmt.Errorf("denied result template for %q did not render valid JSON", call.Name)
 	}
-	deniedResult, err := spec.Result.Codec.FromJSON(deniedRaw)
+	deniedResult, err := decodeResult(deniedRaw)
 	if err != nil {
 		return nil, false, fmt.Errorf("decode denied result for %q: %w", call.Name, err)
 	}

@@ -51,9 +51,9 @@ request. Reuse it for submission and completion repair. Keep compatible readers
 available for saved compact requests and checkpoints during rollback. A readable
 checkpoint does not make a retired provider available.
 
-For an independent service tool, the runtime reads the display hint from the
-saved tool title. It saves the hint with the scheduled record and sends it in
-the `ToolStart` stream event.
+If the producer leaves the display hint empty for an independent service tool,
+the runtime uses the saved tool title. It saves the hint with the scheduled
+record and sends it in the `ToolStart` stream event.
 
 ## Mental Model
 

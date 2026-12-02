@@ -21,10 +21,12 @@ import (
 	"goa.design/goa-ai/runtime/agent/internal/workflowcodec"
 	"goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/planner"
+	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/run"
 	"goa.design/goa-ai/runtime/agent/session"
 	"goa.design/goa-ai/runtime/agent/storage"
 	storageinmem "goa.design/goa-ai/runtime/agent/storage/inmem"
+	"goa.design/goa-ai/runtime/agent/tools"
 	"goa.design/goa-ai/runtime/content"
 )
 
@@ -369,6 +371,59 @@ func TestRegisteredRootDenialReadsSavedCheckpointWithoutProvider(t *testing.T) {
 			t.Fatal("missing saved service tool schedule")
 		})
 	}
+}
+
+func TestRegisteredRootRejectsLegacyConfirmationWithoutResultSchema(t *testing.T) {
+	resolution, invocation := registeredRootFixture()
+	contract := resolution.Toolset.Tools[0].ConsumerContract
+	contract.Result = nil
+	contract.Confirmation = &genregistry.ToolConfirmation{PromptTemplate: "Read the records?", DeniedResultTemplate: "{}"}
+	rt := New(newTestStore(), WithEngine(engineinmem.New()), WithToolWorkflowQueue("service-worker"))
+	require.NoError(t, rt.RegisterToolWorkflow(t.Context()))
+	handle, err := rt.StartOneShotToolOperation(t.Context(), "registry", resolution, invocation, nil, nil)
+	require.NoError(t, err)
+	_, err = handle.Wait(t.Context())
+	require.ErrorContains(t, err, "requires a result schema")
+}
+
+func TestRegisteredRootReadsResultlessConfirmation(t *testing.T) {
+	resolution, invocation := registeredRootFixture()
+	resolution.Toolset.Tools[0].ConsumerContract.Result = nil
+	store := newTestStore()
+	_, err := store.CreateSession(t.Context(), "service-session", time.Now().UTC())
+	require.NoError(t, err)
+	runtime := New(store, WithEngine(engineinmem.New()), WithToolWorkflowQueue("service-worker"),
+		WithToolConfirmation(&ToolConfirmationConfig{Confirm: map[tools.Ident]*ToolConfirmation{
+			"records.find": {
+				Prompt:       func(context.Context, *ToolCall) (string, error) { return "Read the records?", nil },
+				DeniedResult: func(context.Context, *ToolCall) (any, error) { return nil, nil },
+			},
+		}}))
+	require.NoError(t, runtime.RegisterToolWorkflow(t.Context()))
+	handle, err := runtime.StartToolOperation(t.Context(), "service-session", "registry", resolution, invocation, nil, nil, WithServiceBinding(ServiceBindingCompactV1))
+	require.NoError(t, err)
+	output, err := handle.Wait(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, output.Suspension)
+
+	checkpoint, err := decodeRegisteredRootCheckpoint(output.Suspension)
+	require.NoError(t, err)
+	assert.Empty(t, checkpoint.Denied)
+	invalid, err := registeredRootSuspension(&checkpoint.Input, &registeredRootState{
+		queue: checkpoint.Queue, call: checkpoint.Call, confirmation: checkpoint.Confirmation, denied: rawjson.Message(`{}`),
+	})
+	require.NoError(t, err)
+	_, err = decodeRegisteredRootCheckpoint(invalid)
+	require.ErrorContains(t, err, "denied result requires a result schema")
+
+	response := &api.PendingInputResponse{Confirmation: &api.ConfirmationDecision{ID: checkpoint.Confirmation.ID, Approved: false}}
+	handle, err = runtime.StartToolContinuation(t.Context(), "service-root", "successor", response, nil)
+	require.NoError(t, err)
+	denied, err := handle.Wait(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, denied.FinalToolResult)
+	assert.Empty(t, denied.FinalToolResult.Result)
+	assert.Nil(t, denied.FinalToolResult.Failure)
 }
 
 // A selected tool failure is part of the durable operation result even though

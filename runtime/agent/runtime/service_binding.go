@@ -1,4 +1,4 @@
-// Independent service launches retain their accepted encoding through retries.
+// Package runtime preserves the accepted encoding for independent service retries.
 // A missing format keeps the original full declaration and its exact bytes.
 package runtime
 

@@ -113,9 +113,9 @@ func TestServiceExecutionSelectsGeneratedTextOnlyDefaultsOnce(t *testing.T) {
 				}
 			}
 			_, err = ReadServiceExecution(compact, genrecords.Read, !textOnly)
-			assert.ErrorContains(t, err, "tool or policy")
+			require.ErrorContains(t, err, "tool or policy")
 			_, err = Read(compact, nil)
-			assert.ErrorContains(t, err, "cannot supply a catalog declaration")
+			require.ErrorContains(t, err, "cannot supply a catalog declaration")
 			title, err := ServiceExecutionTitle(compact, genrecords.Read)
 			require.NoError(t, err)
 			assert.Equal(t, declaration.ConsumerContract.Title, title)
@@ -128,6 +128,49 @@ func TestServiceExecutionSelectsGeneratedTextOnlyDefaultsOnce(t *testing.T) {
 			assert.Error(t, err)
 		})
 	}
+}
+
+func TestSavedServiceConfirmationRequiresResultSchema(t *testing.T) {
+	declaration := testDeclaration()
+	declaration.ConsumerContract.Bounds = nil
+	name := tools.Ident(declaration.Name)
+	resolved, err := Resolve(testResolution(declaration))
+	require.NoError(t, err)
+	binding, err := resolved.SelectServiceExecution("registry", name, false)
+	require.NoError(t, err)
+	selection, err := decodeSelection(binding)
+	require.NoError(t, err)
+	saved, ok := selection.Selection.AsServiceExecution()
+	require.True(t, ok)
+	require.NotNil(t, saved.Confirmation)
+	saved.ResultSchema = nil
+	invalid, err := encodeBinding("registry", genregistry.NewRegistrySelectionKindServiceExecution(saved))
+	require.NoError(t, err)
+	_, err = ReadServiceExecution(invalid, name, false)
+	require.ErrorContains(t, err, "confirmation requires a result schema")
+}
+
+func TestServiceExecutionTitleRejectsCatalogSource(t *testing.T) {
+	declaration := testDeclaration()
+	declaration.ConsumerContract.Bounds = nil
+	registered := testResolution(declaration)
+	name := tools.Ident(declaration.Name)
+	direct, err := Resolve(registered)
+	require.NoError(t, err)
+	directBinding, err := direct.Select("registry", name)
+	require.NoError(t, err)
+	title, err := ServiceExecutionTitle(directBinding, name)
+	require.NoError(t, err)
+	assert.Equal(t, declaration.ConsumerContract.Title, title)
+
+	source := registeredServiceSource(registered, "owner", "records")
+	catalog, err := ResolveRegistered("registry", source, registered)
+	require.NoError(t, err)
+	catalogName := registeredName("registry", source, name)
+	catalogBinding, err := catalog.Select("registry", catalogName)
+	require.NoError(t, err)
+	_, err = ServiceExecutionTitle(catalogBinding, catalogName)
+	require.ErrorContains(t, err, "requires a direct or service execution selection")
 }
 
 func TestServiceExecutionEncodesNativeImageField(t *testing.T) {

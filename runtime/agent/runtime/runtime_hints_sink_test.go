@@ -214,7 +214,6 @@ func TestScheduledCallHintStoredAndStreamedOnce(t *testing.T) {
 			}
 			event := hooks.NewToolCallScheduledEvent("run", subject, "session", toolID,
 				"call", rawjson.Message(`{"resolution":"hourly"}`), "queue", "", 0)
-			event.DisplayHint = "Input label"
 			want := "Stored override"
 			if dynamic {
 				resolved, err := registrycontract.Resolve(testRuntimeRegistryResolution(toolID.String(), strings.Repeat("a", 64)))
@@ -251,6 +250,41 @@ func TestScheduledCallHintStoredAndStreamedOnce(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestScheduledCallPreservesProducerHint(t *testing.T) {
+	tool := tools.Ident("records.find")
+	resolved, err := registrycontract.Resolve(testRuntimeRegistryResolution(string(tool), strings.Repeat("a", 64)))
+	require.NoError(t, err)
+	binding, err := resolved.SelectServiceExecution("registry", tool, false)
+	require.NoError(t, err)
+	subject := genrunidentity.RunSubject{
+		Executor: genrunidentity.NewRunExecutorServiceTool(&genrunidentity.ServiceToolSubject{Registry: "registry", Tool: string(tool)}),
+	}
+	event := hooks.NewToolCallScheduledEvent("run", subject, "session", tool,
+		"call", rawjson.Message(`{"value":1}`), "queue", "", 0)
+	event.Registry = binding
+	event.DisplayHint = "Read the selected records"
+	record, err := hooks.EncodeToRecordInput(event, hooks.EncodeOptions{EventKey: "call", TimestampMS: 1})
+	require.NoError(t, err)
+
+	sink := &hintRecordingStreamSink{}
+	rt := New(newTestStore(), WithStream(sink, stream.AgentDebugProfile()))
+	_, err = rt.recordResult(t.Context(), record)
+	require.NoError(t, err)
+	require.Len(t, sink.events, 1)
+	streamed, ok := sink.events[0].(stream.ToolStart)
+	require.True(t, ok)
+	assert.Equal(t, event.DisplayHint, streamed.Data.DisplayHint)
+
+	page, err := rt.Store.ListRunRecords(t.Context(), "run", "", 10)
+	require.NoError(t, err)
+	require.Len(t, page.Events, 2)
+	saved, err := hooks.DecodeRunlogEvent(page.Events[1])
+	require.NoError(t, err)
+	scheduled, ok := saved.(*hooks.ToolCallScheduledEvent)
+	require.True(t, ok)
+	assert.Equal(t, event.DisplayHint, scheduled.DisplayHint)
 }
 
 func newTypedHintSpec(name tools.Ident) tools.ToolSpec {

@@ -937,7 +937,7 @@ func (r *Runtime) appendTranscriptRunLogMessages(ctx context.Context, input *Rec
 }
 
 func (r *Runtime) enrichToolCallScheduledHint(ctx context.Context, evt *hooks.ToolCallScheduledEvent) (bool, error) {
-	if evt == nil {
+	if evt == nil || evt.DisplayHint != "" {
 		return false, nil
 	}
 	call := ToolCall{Name: evt.ToolName, Registry: evt.Registry, Subject: evt.Subject()}

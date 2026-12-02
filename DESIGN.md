@@ -337,7 +337,9 @@ optional result schema, result bounds, confirmation, required labels, server dat
 schemas, and title. It omits catalog descriptions and model metadata. Catalog
 readers reject this record. Service workflow and activity readers use the same
 execution codec functions as complete declarations. A saved text-only mode must
-match the workflow policy.
+match the workflow policy. A registered confirmation template requires a result
+schema for its denial value. When a worker requests confirmation for a tool with
+no result schema, the saved denial has no result payload.
 
 `WithServiceBinding(ServiceBindingCompactV1)` selects this encoding. Absence keeps
 the original bytes. The host must retain the selected format through validation,

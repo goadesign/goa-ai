@@ -1,4 +1,4 @@
-// Workflow codecs return a typed size error before they submit or save bytes.
+// Package engine defines the error returned when a record exceeds its byte limit.
 package engine
 
 import "fmt"

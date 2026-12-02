@@ -1,4 +1,4 @@
-// Service workflows restore selected execution schemas without catalog fields.
+// Package contract restores service execution schemas from saved bindings.
 // Complete declarations and saved execution records use the same codec rules.
 package contract
 
@@ -40,6 +40,9 @@ func CompileServiceExecution(saved *genregistry.ServiceExecutionSelection) (tool
 	textOnly := saved.Mode == "text_only"
 	if textOnly && saved.Confirmation != nil {
 		return tools.ToolSpec{}, fmt.Errorf("text-only service execution cannot require confirmation")
+	}
+	if saved.Confirmation != nil && len(saved.ResultSchema) == 0 {
+		return tools.ToolSpec{}, errors.New("service execution confirmation requires a result schema")
 	}
 	codec, err := compileExecutionCodec(saved.Tool, saved.ArgumentsSchema, saved.Bounds, textOnly)
 	if err != nil {
