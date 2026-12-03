@@ -201,7 +201,10 @@ func (r *Runtime) executeRegisteredRootWorkflow(wf engine.WorkflowContext, submi
 		return nil, context.Canceled
 	}
 	if state.predecessor == "" {
-		scheduled := newToolCallScheduledEvent(input.RunID, input.Subject, input.SessionID, ToolCall{TextOnly: state.call.TextOnly, Name: state.call.ToolName, ToolCallID: state.call.ToolCallID, Payload: state.call.Payload, Registry: state.call.Registry}, r.toolWorkflowQueue, "", 0)
+		scheduled := newToolCallScheduledEvent(input.RunID, input.Subject, input.SessionID, ToolCall{TextOnly: state.call.TextOnly, Name: state.call.ToolName, ToolCallID: state.call.ToolCallID, Payload: input.RegisteredInvocation.Arguments, Registry: input.ToolRegistry.Clone()}, r.toolWorkflowQueue, "", 0)
+		if input.ToolRegistry == nil {
+			scheduled.DisplayHint = state.title
+		}
 		if err := r.publishHook(wf.Context(), scheduled, ""); err != nil {
 			return nil, err
 		}
@@ -211,14 +214,14 @@ func (r *Runtime) executeRegisteredRootWorkflow(wf engine.WorkflowContext, submi
 			TextOnly:   state.call.TextOnly,
 			Name:       state.call.ToolName,
 			ToolCallID: state.call.ToolCallID,
-			Payload:    state.call.Payload,
-			Registry:   state.call.Registry,
+			Payload:    input.RegisteredInvocation.Arguments,
+			Registry:   input.ToolRegistry,
 			RunID:      input.RunID,
 			SessionID:  input.SessionID,
 			Labels:     input.Labels,
 			Subject:    input.Subject,
 		}
-		plan, required, err := r.confirmationPlan(wf.Context(), &call)
+		plan, required, err := r.confirmationPlanForSpec(wf.Context(), &call, state.spec, true)
 		if err != nil {
 			return nil, err
 		}
@@ -261,16 +264,12 @@ func (r *Runtime) executeRegisteredRootWorkflow(wf engine.WorkflowContext, submi
 			return output, &selectedOperationError{cause: plan.Refusal.Error}
 		}
 		if required {
-			spec, _, err := r.callSpec(call)
-			if err != nil {
-				return nil, err
-			}
-			denied, err := EncodeCanonicalToolResult(spec, plan.DeniedResult, nil)
+			denied, err := EncodeCanonicalToolResult(state.spec, plan.DeniedResult, nil)
 			if err != nil {
 				return nil, err
 			}
 			state.denied = denied
-			state.confirmation = &api.PendingConfirmation{ID: state.call.ToolCallID + "/confirmation", Title: plan.Title, Prompt: plan.Prompt, ToolName: state.call.ToolName, ToolCallID: state.call.ToolCallID, Payload: state.call.Payload}
+			state.confirmation = &api.PendingConfirmation{ID: state.call.ToolCallID + "/confirmation", Title: plan.Title, Prompt: plan.Prompt, ToolName: state.call.ToolName, ToolCallID: state.call.ToolCallID, Payload: input.RegisteredInvocation.Arguments}
 		}
 	}
 	if state.decision != nil {

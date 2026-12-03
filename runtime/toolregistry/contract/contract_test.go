@@ -150,6 +150,11 @@ func TestCompileRejectsUnavailableExecutionSemantics(t *testing.T) {
 	declaration.ConsumerContract.Search.Length++
 	_, err := Compile(declaration)
 	require.ErrorContains(t, err, "search document")
+
+	declaration = testDeclaration()
+	declaration.ConsumerContract.Result = nil
+	_, err = Compile(declaration)
+	assert.ErrorContains(t, err, "confirmation requires a result schema")
 }
 
 func testDeclaration() *genregistry.ToolSchema {
@@ -229,6 +234,7 @@ func TestCompileNativeEmptyResult(t *testing.T) {
 		Executor: "records.agent", Configuration: "revision/1",
 		Workflow: "records.workflow", Queue: "records.queue",
 	}
+	declaration.ConsumerContract.Confirmation = nil
 	declaration.ConsumerContract.Result = nil
 	declaration.ResultSchema = []byte(`{"type":"null"}`)
 	spec, err := Compile(declaration)
@@ -413,6 +419,7 @@ func TestCompilePreservesEmptyPathsAndSharedMetadata(t *testing.T) {
 			assert.Empty(t, spec.Bounds.Paging.RetainedFields)
 
 			declaration.ConsumerContract.Payload.Fields = nil
+			declaration.ConsumerContract.Confirmation = nil
 			declaration.ConsumerContract.Result = nil
 			declaration.ConsumerContract.ServerData = nil
 			declaration.ConsumerContract.Bounds = nil

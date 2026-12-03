@@ -11,6 +11,7 @@ import (
 	"errors"
 	"reflect"
 
+	"goa.design/goa-ai/internal/registrycontract"
 	"goa.design/goa-ai/internal/tooloperation"
 	"goa.design/goa-ai/runtime/agent/api"
 	"goa.design/goa-ai/runtime/agent/internal/workflowcodec"
@@ -23,6 +24,8 @@ import (
 type (
 	registeredRootState struct {
 		queue        string
+		title        string
+		spec         tools.ToolSpec
 		call         api.ToolInput
 		pending      *api.PendingExecution
 		task         *taskExecution
@@ -55,6 +58,31 @@ func (state *registeredRootState) advance(next *api.ExecutionContinuation) error
 	return nil
 }
 
+// registeredRootCallInput builds the activity input for an independent service
+// root. Runs using ServiceContract omit duplicate arguments and bindings because
+// ExecuteToolActivity reloads them from Store; legacy ToolRegistry runs retain
+// the original activity shape so mixed pre-upgrade activity workers accept them.
+func registeredRootCallInput(input *api.RunInput) api.ToolInput {
+	root, _ := input.RegisteredInvocation.Invocation.Invocation.AsRoot()
+	subject, _ := input.Subject.Executor.AsServiceTool()
+	call := api.ToolInput{
+		TextOnly:   input.Policy != nil && input.Policy.TextOnly,
+		Invocation: *input.RegisteredInvocation.Invocation,
+		RunID:      root.RunID,
+		Subject:    input.Subject,
+		ToolName:   tools.Ident(subject.Tool),
+		ToolCallID: root.RunID,
+		SessionID:  input.SessionID,
+		Labels:     cloneLabels(input.Labels),
+	}
+	if input.ToolRegistry != nil {
+		call.OriginalArguments = input.RegisteredInvocation.Arguments
+		call.Payload = input.RegisteredInvocation.Arguments
+		call.Registry = input.ToolRegistry.Clone()
+	}
+	return call
+}
+
 // restoreRegisteredRoot validates fresh input or restores one exact suspended
 // service invocation. A continuation supplies only its answer or cancellation.
 func restoreRegisteredRoot(submitted *api.RunInput) (*api.RunInput, *registeredRootState, error) {
@@ -62,7 +90,8 @@ func restoreRegisteredRoot(submitted *api.RunInput) (*api.RunInput, *registeredR
 		return nil, nil, errors.New("registered workflow input is required")
 	}
 	if submitted.Continuation == nil {
-		if _, err := validateRegisteredRootInput(submitted); err != nil {
+		resolution, err := validateRegisteredRootInput(submitted)
+		if err != nil {
 			return nil, nil, err
 		}
 		root, _ := submitted.RegisteredInvocation.Invocation.Invocation.AsRoot()
@@ -70,18 +99,21 @@ func restoreRegisteredRoot(submitted *api.RunInput) (*api.RunInput, *registeredR
 			return nil, nil, errors.New("fresh registered root changed its original identity or supplied history")
 		}
 		input := *submitted
-		subject, _ := input.Subject.Executor.AsServiceTool()
-		state := &registeredRootState{call: api.ToolInput{TextOnly: input.Policy != nil && input.Policy.TextOnly, Invocation: *input.RegisteredInvocation.Invocation, OriginalArguments: input.RegisteredInvocation.Arguments, Registry: input.ToolRegistry.Clone(), RunID: root.RunID, Subject: input.Subject, ToolName: tools.Ident(subject.Tool), ToolCallID: root.RunID, Payload: input.RegisteredInvocation.Arguments, SessionID: input.SessionID, Labels: cloneLabels(input.Labels)}}
+		state := &registeredRootState{
+			title: resolution.Title,
+			spec:  resolution.Spec,
+			call:  registeredRootCallInput(&input),
+		}
 		return &input, state, nil
 	}
-	if submitted.TurnID != "" || submitted.RegisteredInvocation != nil || submitted.ToolRegistry != nil || submitted.Operation != nil || submitted.Policy != nil || submitted.Tool != "" || len(submitted.ToolArgs) != 0 || len(submitted.Labels) != 0 || len(submitted.Metadata) != 0 || submitted.SeedEndID != storage.EmptySeedEndID || submitted.ParentRunID != "" || submitted.ParentAgentID != "" || submitted.ParentToolCallID != "" {
+	if submitted.TurnID != "" || submitted.RegisteredInvocation != nil || submitted.ToolRegistry != nil || len(submitted.ServiceContract) != 0 || submitted.Operation != nil || submitted.Policy != nil || submitted.Tool != "" || len(submitted.ToolArgs) != 0 || len(submitted.Labels) != 0 || len(submitted.Metadata) != 0 || submitted.SeedEndID != storage.EmptySeedEndID || submitted.ParentRunID != "" || submitted.ParentAgentID != "" || submitted.ParentToolCallID != "" {
 		return nil, nil, errors.New("registered continuation cannot supply saved execution state")
 	}
 	continuation := submitted.Continuation
 	if err := validateRunContinuationOperation(continuation); err != nil {
 		return nil, nil, err
 	}
-	checkpoint, err := decodeRegisteredRootCheckpoint(continuation.Suspension)
+	checkpoint, resolution, err := decodeRegisteredRootCheckpointWithResolution(continuation.Suspension)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -89,7 +121,17 @@ func restoreRegisteredRoot(submitted *api.RunInput) (*api.RunInput, *registeredR
 		return nil, nil, errors.New("registered continuation changed owner or reused predecessor identity")
 	}
 	input := checkpoint.Input
-	state := &registeredRootState{queue: checkpoint.Queue, call: checkpoint.Call, pending: checkpoint.Pending, confirmation: checkpoint.Confirmation, denied: checkpoint.Denied, task: cloneTaskExecution(checkpoint.Task), predecessor: input.RunID}
+	state := &registeredRootState{
+		queue:        checkpoint.Queue,
+		title:        resolution.Title,
+		spec:         resolution.Spec,
+		call:         checkpoint.Call,
+		pending:      checkpoint.Pending,
+		confirmation: checkpoint.Confirmation,
+		denied:       checkpoint.Denied,
+		task:         cloneTaskExecution(checkpoint.Task),
+		predecessor:  input.RunID,
+	}
 	input.RunID = submitted.RunID
 	input.SeedEndID = submitted.SeedEndID
 	if continuation.Cancellation != nil {
@@ -135,8 +177,34 @@ func restoreRegisteredRoot(submitted *api.RunInput) (*api.RunInput, *registeredR
 
 // registeredRootSuspension saves provider state privately and returns only its
 // input questions through the existing public pending-input representation.
+// ServiceContract runs omit duplicate argument and binding bytes inside
+// Checkpoint; legacy ToolRegistry runs retain the legacy checkpoint shape so
+// pre-upgrade continuation workers on a shared queue can decode them.
 func registeredRootSuspension(input *api.RunInput, state *registeredRootState) (*api.RunSuspension, error) {
-	checkpoint := registeredRootCheckpoint{Queue: state.queue, Input: *input, Call: state.call, Pending: state.pending, Confirmation: state.confirmation, Denied: state.denied, Task: cloneTaskExecution(state.task)}
+	legacy := input.ToolRegistry != nil
+	call := state.call
+	var savedConfirmation *api.PendingConfirmation
+	if legacy {
+		savedConfirmation = state.confirmation
+	} else {
+		call.OriginalArguments = nil
+		call.Payload = nil
+		call.Registry = nil
+		if state.confirmation != nil {
+			copied := *state.confirmation
+			copied.Payload = nil
+			savedConfirmation = &copied
+		}
+	}
+	checkpoint := registeredRootCheckpoint{
+		Queue:        state.queue,
+		Input:        *input,
+		Call:         call,
+		Pending:      state.pending,
+		Confirmation: savedConfirmation,
+		Denied:       state.denied,
+		Task:         cloneTaskExecution(state.task),
+	}
 	checkpoint.Input.SeedEndID = ""
 	data, err := json.Marshal(checkpoint)
 	if err != nil {
@@ -145,7 +213,13 @@ func registeredRootSuspension(input *api.RunInput, state *registeredRootState) (
 	digest := sha256.Sum256(data)
 	var pending *api.PendingInput
 	if state.confirmation != nil {
-		pending = &api.PendingInput{Kind: api.PendingInputKindConfirmation, Confirmation: state.confirmation}
+		canonicalArgs, err := json.Marshal(rawjson.Message(input.RegisteredInvocation.Arguments))
+		if err != nil {
+			return nil, err
+		}
+		public := *state.confirmation
+		public.Payload = rawjson.Message(canonicalArgs)
+		pending = &api.PendingInput{Kind: api.PendingInputKindConfirmation, Confirmation: &public}
 	} else {
 		pending = &api.PendingInput{Kind: api.PendingInputKindMCP, MCP: &api.PendingMCPInput{ToolName: state.call.ToolName, ToolCallID: state.call.ToolCallID, Requests: pendingHostInput(state.pending).Requests}}
 	}
@@ -155,75 +229,114 @@ func registeredRootSuspension(input *api.RunInput, state *registeredRootState) (
 // decodeRegisteredRootCheckpoint verifies the complete saved identity and the
 // public questions against private provider state before accepting an answer.
 func decodeRegisteredRootCheckpoint(suspension *api.RunSuspension) (*registeredRootCheckpoint, error) {
+	checkpoint, _, err := decodeRegisteredRootCheckpointWithResolution(suspension)
+	return checkpoint, err
+}
+
+// decodeRegisteredRootCheckpointWithResolution validates both deduplicated and
+// legacy service-tool-v1 checkpoints and returns the compiled service contract.
+func decodeRegisteredRootCheckpointWithResolution(suspension *api.RunSuspension) (*registeredRootCheckpoint, *registrycontract.ServiceExecution, error) {
 	if suspension == nil || suspension.Version != registeredRootCheckpointVersion {
-		return nil, errors.New("registered service checkpoint version is required")
+		return nil, nil, errors.New("registered service checkpoint version is required")
 	}
 	digest := sha256.Sum256(suspension.Checkpoint)
 	if suspension.ID != hex.EncodeToString(digest[:]) {
-		return nil, errors.New("registered checkpoint identity differs")
+		return nil, nil, errors.New("registered checkpoint identity differs")
 	}
 	var checkpoint registeredRootCheckpoint
 	if err := workflowcodec.DecodeJSON(suspension.Checkpoint, &checkpoint); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	resolution, err := validateRegisteredRootInput(&checkpoint.Input)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if checkpoint.Queue == "" {
-		return nil, errors.New("registered checkpoint requires its worker queue")
+		return nil, nil, errors.New("registered checkpoint requires its worker queue")
 	}
 	if (checkpoint.Pending == nil) == (checkpoint.Confirmation == nil) {
-		return nil, errors.New("registered checkpoint requires one unfinished state")
+		return nil, nil, errors.New("registered checkpoint requires one unfinished state")
 	}
+	arguments := checkpoint.Input.RegisteredInvocation.Arguments
+	canonicalArgs, err := json.Marshal(rawjson.Message(arguments))
+	if err != nil {
+		return nil, nil, err
+	}
+	legacy := checkpoint.Input.ToolRegistry != nil
 	if checkpoint.Pending != nil {
 		if len(checkpoint.Denied) != 0 {
-			return nil, errors.New("provider input cannot include confirmation result")
+			return nil, nil, errors.New("provider input cannot include confirmation result")
 		}
 		if err := checkpoint.Pending.Validate(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := validateTaskInputState(checkpoint.Pending, checkpoint.Task); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if _, _, waiting := checkpoint.Pending.AsTaskWait(); waiting {
-			return nil, errors.New("working provider Task cannot suspend for input")
+			return nil, nil, errors.New("working provider Task cannot suspend for input")
 		}
 	} else {
 		if checkpoint.Task != nil || checkpoint.Call.ExecutionSequence != 0 || checkpoint.Call.ExecutionContinuation != nil {
-			return nil, errors.New("confirmation cannot contain provider execution state")
-		}
-		if err := validatePendingInput(&api.PendingInput{Kind: api.PendingInputKindConfirmation, Confirmation: checkpoint.Confirmation}); err != nil {
-			return nil, err
+			return nil, nil, errors.New("confirmation cannot contain provider execution state")
 		}
 		confirmation := checkpoint.Confirmation
-		if confirmation.ID != checkpoint.Call.ToolCallID+"/confirmation" || confirmation.ToolName != checkpoint.Call.ToolName || confirmation.ToolCallID != checkpoint.Call.ToolCallID || !bytes.Equal(confirmation.Payload, checkpoint.Call.Payload) {
-			return nil, errors.New("registered confirmation differs from saved invocation")
+		if legacy {
+			if !bytes.Equal(confirmation.Payload, canonicalArgs) && !bytes.Equal(confirmation.Payload, arguments) {
+				return nil, nil, errors.New("registered confirmation differs from saved invocation")
+			}
+		} else {
+			if len(confirmation.Payload) != 0 {
+				return nil, nil, errors.New("registered confirmation cannot duplicate saved invocation arguments")
+			}
+		}
+		confirmation.Payload = rawjson.Message(canonicalArgs)
+		if err := validatePendingInput(&api.PendingInput{Kind: api.PendingInputKindConfirmation, Confirmation: confirmation}); err != nil {
+			return nil, nil, err
+		}
+		if confirmation.ID != checkpoint.Call.ToolCallID+"/confirmation" || confirmation.ToolName != checkpoint.Call.ToolName || confirmation.ToolCallID != checkpoint.Call.ToolCallID {
+			return nil, nil, errors.New("registered confirmation differs from saved invocation")
 		}
 		decode := resolution.Spec.Result.Codec.FromJSON
 		if decode == nil {
 			if len(checkpoint.Denied) != 0 {
-				return nil, errors.New("registered confirmation denied result requires a result schema")
+				return nil, nil, errors.New("registered confirmation denied result requires a result schema")
 			}
 		} else if _, err := decode(checkpoint.Denied); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if checkpoint.Call.TextOnly && (checkpoint.Confirmation != nil || pendingHostInput(checkpoint.Pending) != nil) {
-		return nil, errors.New("text-only operation checkpoint cannot retain host input")
+		return nil, nil, errors.New("text-only operation checkpoint cannot retain host input")
 	}
 	root, _ := checkpoint.Input.RegisteredInvocation.Invocation.Invocation.AsRoot()
 	subject, _ := checkpoint.Input.Subject.Executor.AsServiceTool()
 	call := checkpoint.Call
-	if call.TextOnly != (checkpoint.Input.Policy != nil && checkpoint.Input.Policy.TextOnly) || call.RunID != root.RunID || call.ToolCallID != root.RunID || call.ToolName.String() != subject.Tool || call.SessionID != checkpoint.Input.SessionID || !reflect.DeepEqual(call.Subject, checkpoint.Input.Subject) || !reflect.DeepEqual(call.Invocation, *checkpoint.Input.RegisteredInvocation.Invocation) || !reflect.DeepEqual(call.Registry, checkpoint.Input.ToolRegistry) || !reflect.DeepEqual(call.Labels, checkpoint.Input.Labels) || !bytes.Equal(call.OriginalArguments, checkpoint.Input.RegisteredInvocation.Arguments) || !bytes.Equal(call.Payload, checkpoint.Input.RegisteredInvocation.Arguments) {
-		return nil, errors.New("registered checkpoint call differs from original request")
+	if call.TextOnly != (checkpoint.Input.Policy != nil && checkpoint.Input.Policy.TextOnly) ||
+		call.RunID != root.RunID ||
+		call.ToolCallID != root.RunID ||
+		call.ToolName.String() != subject.Tool ||
+		call.SessionID != checkpoint.Input.SessionID ||
+		!reflect.DeepEqual(call.Subject, checkpoint.Input.Subject) ||
+		!reflect.DeepEqual(call.Invocation, *checkpoint.Input.RegisteredInvocation.Invocation) ||
+		!reflect.DeepEqual(call.Labels, checkpoint.Input.Labels) {
+		return nil, nil, errors.New("registered checkpoint call differs from original request")
+	}
+	if legacy {
+		if !reflect.DeepEqual(call.Registry, checkpoint.Input.ToolRegistry) ||
+			(!bytes.Equal(call.OriginalArguments, canonicalArgs) && !bytes.Equal(call.OriginalArguments, arguments)) ||
+			(!bytes.Equal(call.Payload, canonicalArgs) && !bytes.Equal(call.Payload, arguments)) {
+			return nil, nil, errors.New("registered checkpoint call differs from original request")
+		}
+	} else if call.Registry != nil || len(call.OriginalArguments) != 0 || len(call.Payload) != 0 {
+		return nil, nil, errors.New("registered checkpoint call cannot duplicate original request data")
 	}
 	expected, err := registeredRootSuspension(&checkpoint.Input, &registeredRootState{queue: checkpoint.Queue, call: call, pending: checkpoint.Pending, confirmation: checkpoint.Confirmation, denied: checkpoint.Denied, task: checkpoint.Task})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !reflect.DeepEqual(expected.Pending, suspension.Pending) || !reflect.DeepEqual(expected.RequiredTools, suspension.RequiredTools) {
-		return nil, errors.New("registered checkpoint input questions differ from saved provider state")
+		return nil, nil, errors.New("registered checkpoint input questions differ from saved provider state")
 	}
-	return &checkpoint, nil
+	return &checkpoint, resolution, nil
 }

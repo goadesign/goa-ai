@@ -72,7 +72,6 @@ var (
 			Field(2, "registered", RegisteredToolsetSelection, "Owner-selected resource with derived operation names.")
 			Field(3, "compiled_service", CompiledToolSelection, "Service tool compiled into the consumer.")
 			Field(4, "compiled_agent", CompiledAgentToolSelection, "Native Agent tool compiled into the consumer.")
-			Field(5, "service_execution", ServiceExecutionSelection, "Selected contract for one independent service operation.")
 		})
 		Required("selection")
 	})

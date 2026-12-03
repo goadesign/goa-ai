@@ -42,7 +42,7 @@ func registeredAgentDeclaration(input *api.RunInput) (*genregistry.ToolSchema, e
 	if resolution.Registered.Toolset.Name != target.Toolset {
 		return nil, errors.New("native target differs from retained revision")
 	}
-	if input.Operation != nil || input.ParentRunID != "" || input.ParentAgentID != "" || input.ParentToolCallID != "" || input.Continuation != nil {
+	if input.Operation != nil || len(input.ServiceContract) != 0 || input.ParentRunID != "" || input.ParentAgentID != "" || input.ParentToolCallID != "" || input.Continuation != nil {
 		return nil, errors.New("registered native root cannot include direct operation or parent identity")
 	}
 	for _, declaration := range resolution.Registered.Toolset.Tools {

@@ -85,7 +85,7 @@ func Compile(declarations []*genregistry.ToolSchema) (map[tools.Ident]tools.Tool
 // selections take them from compiled, the reader's generated declarations, and
 // return ErrCompiledContractChanged when those differ from the saved
 // fingerprint. The caller separately checks that the agent still consumes this
-// source. Independent service execution records require ReadServiceExecution.
+// source.
 func Read(binding *tools.RegistryBinding, compiled CompiledDeclarations) (*Resolution, error) {
 	selected, err := decodeSelection(binding)
 	if err != nil {
@@ -100,10 +100,8 @@ func Read(binding *tools.RegistryBinding, compiled CompiledDeclarations) (*Resol
 	if service, ok := selected.Selection.AsCompiledService(); ok {
 		return readCompiled(service, nil, compiled)
 	}
-	if agent, ok := selected.Selection.AsCompiledAgent(); ok {
-		return readCompiled(agent.Selection, agent.Agent, compiled)
-	}
-	return nil, errors.New("service execution selection cannot supply a catalog declaration")
+	agent, _ := selected.Selection.AsCompiledAgent()
+	return readCompiled(agent.Selection, agent.Agent, compiled)
 }
 
 // Select retains just the chosen definition and its fixed pagination partner.

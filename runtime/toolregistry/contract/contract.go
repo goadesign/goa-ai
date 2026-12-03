@@ -47,6 +47,9 @@ func Compile(declaration *genregistry.ToolSchema) (tools.ToolSpec, error) {
 	if contract.Kind != "service" && contract.Kind != agentKind {
 		return tools.ToolSpec{}, fmt.Errorf("tool %q requires compiled %s execution", declaration.Name, contract.Kind)
 	}
+	if contract.Confirmation != nil && contract.Result == nil {
+		return tools.ToolSpec{}, fmt.Errorf("tool %q confirmation requires a result schema", declaration.Name)
+	}
 	if contract.ReplanOnTimeout && contract.Kind != agentKind {
 		return tools.ToolSpec{}, fmt.Errorf("tool %q timeout recovery requires an agent tool", declaration.Name)
 	}

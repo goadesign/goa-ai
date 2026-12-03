@@ -17,14 +17,11 @@ func exactOperationOptions(options []RunOption) (runStart, error) {
 	var start runStart
 	for _, option := range options {
 		switch option.(type) {
-		case textOnlyOption, rootExecutionTargetOption, serviceBindingOption:
+		case textOnlyOption, rootExecutionTargetOption:
 			option.apply(&start)
 		default:
-			return runStart{}, errors.New("exact operations accept only WithTextOnly, WithRootExecutionTarget and WithServiceBinding")
+			return runStart{}, errors.New("exact operations accept only WithTextOnly and WithRootExecutionTarget")
 		}
-	}
-	if start.serviceBinding != "" && start.serviceBinding != ServiceBindingCompactV1 {
-		return runStart{}, errors.New("unsupported service binding format")
 	}
 	if start.input.Policy != nil && !start.input.Policy.TextOnly {
 		start.input.Policy = nil

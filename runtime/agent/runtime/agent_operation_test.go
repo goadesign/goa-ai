@@ -4,25 +4,211 @@ package runtime
 
 import (
 	"context"
+	"strings"
 	"testing"
-
-	genregistry "goa.design/goa-ai/registry/gen/registry"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"goa.design/goa-ai/internal/registrycontract"
+	genregistry "goa.design/goa-ai/registry/gen/registry"
 	genrunidentity "goa.design/goa-ai/registry/gen/runidentity"
 	"goa.design/goa-ai/runtime/agent/api"
 	"goa.design/goa-ai/runtime/agent/engine"
 	engineinmem "goa.design/goa-ai/runtime/agent/engine/inmem"
 	"goa.design/goa-ai/runtime/agent/hooks"
+	"goa.design/goa-ai/runtime/agent/internal/startrecipe"
+	"goa.design/goa-ai/runtime/agent/internal/workflowcodec"
 	"goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/planner"
 	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/run"
+	"goa.design/goa-ai/runtime/agent/storage"
 	"goa.design/goa-ai/runtime/agent/tools"
 )
+
+func TestValidateAgentOperationStartLimits(t *testing.T) {
+	resolution, invocation := textOnlyOperationFixture(true)
+	operation := resolution.Toolset.Tools[0]
+	arguments := rawjson.Message(invocation.Arguments)
+	const runID = "validate-agent-operation"
+	const memoName = "padding"
+
+	for _, sessionID := range []string{"", "session"} {
+		name := "one-shot"
+		if sessionID != "" {
+			name = "session"
+		}
+		t.Run(name, func(t *testing.T) {
+			backend := &operationRequestEngine{}
+			runtime := New(newTestStore(), WithEngine(backend))
+			options := []RunOption{WithTextOnly(true)}
+			validate := func(labels map[string]string, memo map[string]any) error {
+				if sessionID == "" {
+					return runtime.ValidateOneShotOperation(runID, operation, arguments, labels, memo, options...)
+				}
+				return runtime.ValidateOperation(sessionID, runID, operation, arguments, labels, memo, options...)
+			}
+
+			t.Run("reserved memo key", func(t *testing.T) {
+				err := validate(nil, map[string]any{startrecipe.MemoKey: "caller value"})
+				assert.ErrorContains(t, err, "is reserved")
+			})
+
+			request, err := prepareOperationRequest(sessionID, runID, operation, arguments, nil, map[string]any{memoName: ""}, options...)
+			require.NoError(t, err)
+			snapshot, err := startrecipe.SnapshotRequest(request)
+			require.NoError(t, err)
+			recipeMemo, err := workflowcodec.NewDataConverter().ToPayload(snapshot.Digest[:])
+			require.NoError(t, err)
+			fixedStartBytes := len(request.ID) + len(request.Workflow) + len(request.TaskQueue) +
+				len(startrecipe.MemoKey) + len(memoName)
+			for _, payload := range []engine.EncodedValue{
+				{Data: snapshot.InputPayload.Data, Metadata: snapshot.InputPayload.Metadata},
+				{Data: recipeMemo.Data, Metadata: recipeMemo.Metadata},
+				request.Memo[memoName],
+			} {
+				fixedStartBytes += len(payload.Data)
+				for key, value := range payload.Metadata {
+					fixedStartBytes += len(key) + len(value)
+				}
+			}
+			event := hooks.NewRunStartedEvent(runID, request.Input.Subject, sessionID, "", "", map[string]string{
+				"padding": "", "runtime.text_only": "true",
+			})
+			record, err := hooks.EncodeRecordPayload(event)
+			require.NoError(t, err)
+
+			for _, limit := range []struct {
+				name     string
+				bytes    int
+				validate func(padding string) error
+				fixed    int
+			}{
+				{
+					name: "workflow start", bytes: engine.MaxPayloadBytes, fixed: fixedStartBytes,
+					validate: func(padding string) error {
+						return validate(nil, map[string]any{memoName: padding})
+					},
+				},
+				{
+					name: "run started", bytes: workflowcodec.MaxRecordPayloadBytes, fixed: len(record),
+					validate: func(padding string) error {
+						return validate(map[string]string{"padding": padding}, nil)
+					},
+				},
+			} {
+				t.Run(limit.name, func(t *testing.T) {
+					paddingBytes := limit.bytes - limit.fixed
+					require.Positive(t, paddingBytes)
+					assert.NoError(t, limit.validate(strings.Repeat("x", paddingBytes-1)))
+					assert.NoError(t, limit.validate(strings.Repeat("x", paddingBytes)))
+					var tooLarge *engine.PayloadSizeError
+					if assert.ErrorAs(t, limit.validate(strings.Repeat("x", paddingBytes+1)), &tooLarge) {
+						assert.Equal(t, limit.bytes, tooLarge.Limit)
+					}
+				})
+			}
+			assert.Zero(t, backend.starts)
+			assert.Zero(t, backend.queries)
+		})
+	}
+}
+
+func TestValidateAgentOperationStartStorageCommandLimit(t *testing.T) {
+	operation := testNativeRegistryResolution("revision/1").Toolset.Tools[0]
+	arguments := rawjson.Message(`{"value":1}`)
+	// The escaped key must make the enclosing command reach its limit before
+	// the RunStarted payload or engine request runs out of space.
+	runID := "operation:" + strings.Repeat("/:", 9_000)
+	eventKey := formatWorkflowRecordEventKey(runID, 1)
+	for _, tc := range []struct {
+		name      string
+		sessionID string
+	}{
+		{name: "one-shot"},
+		{name: "session", sessionID: "session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &operationRequestEngine{}
+			runtime := New(newTestStore(), WithEngine(backend))
+			labels := map[string]string{"padding": ""}
+			request, err := prepareOperationRequest(tc.sessionID, runID, operation, arguments, labels, nil)
+			require.NoError(t, err)
+			snapshot, err := startrecipe.SnapshotRequest(request)
+			require.NoError(t, err)
+			input := snapshot.Request.Input
+			input.SeedEndID = storage.EmptySeedEndID
+			event := hooks.NewRunStartedEvent(runID, input.Subject, tc.sessionID, "", "", labels)
+			record, err := hooks.EncodeToRecordInput(event, hooks.EncodeOptions{
+				EventKey:    eventKey,
+				TimestampMS: 1_700_000_000_000,
+			})
+			require.NoError(t, err)
+			command, err := runStartStorageCommand(input, snapshot.Digest, []*RecordActivityInput{record})
+			require.NoError(t, err)
+			payload, err := workflowcodec.NewDataConverter().ToPayload(command)
+			require.NoError(t, err)
+			paddingBytes := engine.MaxPayloadBytes - len(payload.Data)
+			for key, value := range payload.Metadata {
+				paddingBytes -= len(key) + len(value)
+			}
+			require.Positive(t, paddingBytes)
+			require.Less(t, len(record.Payload)+paddingBytes+1, workflowcodec.MaxRecordPayloadBytes)
+
+			for _, delta := range []int{-1, 0, 1} {
+				labels["padding"] = strings.Repeat("x", paddingBytes+delta)
+				request, err := prepareOperationRequest(tc.sessionID, runID, operation, arguments, labels, nil)
+				require.NoError(t, err)
+				_, err = startrecipe.SnapshotRequest(request)
+				require.NoError(t, err, "the workflow start must fit independently of storage")
+				if tc.sessionID == "" {
+					err = runtime.ValidateOneShotOperation(runID, operation, arguments, labels, nil)
+				} else {
+					err = runtime.ValidateOperation(tc.sessionID, runID, operation, arguments, labels, nil)
+				}
+				if delta <= 0 {
+					require.NoError(t, err, "storage command at offset %d", delta)
+					continue
+				}
+				var tooLarge *engine.PayloadSizeError
+				if assert.ErrorAs(t, err, &tooLarge) {
+					assert.Equal(t, engine.MaxPayloadBytes, tooLarge.Limit)
+				}
+			}
+			assert.Zero(t, backend.starts)
+			assert.Zero(t, backend.queries)
+		})
+	}
+}
+
+func TestAgentWorkflowRejectsServiceContract(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		continuation *api.RunContinuationInput
+	}{
+		{name: "start"},
+		{
+			name: "continuation",
+			continuation: &api.RunContinuationInput{
+				Cancellation: &api.CancellationRequest{RunID: "prior-run", Reason: "user_requested"},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := &RunInput{
+				Subject: genrunidentity.RunSubject{
+					Executor: genrunidentity.NewRunExecutorAgent(genrunidentity.RunExecutorBranchAgent("svc.agent")),
+				},
+				RunID:        "agent-run",
+				Continuation: tc.continuation,
+			}
+			require.NoError(t, validateWorkflowRunInput(input))
+			input.ServiceContract = rawjson.Message(`{"version":"service-contract-v1","title":"Look up","arguments_schema":{}}`)
+			assert.ErrorContains(t, validateWorkflowRunInput(input), "agent workflow cannot include a service contract")
+		})
+	}
+}
 
 func TestDirectAgentOperationCompletesWithoutPublicationOrParent(t *testing.T) {
 	resolution := testNativeRegistryResolution("revision/1")

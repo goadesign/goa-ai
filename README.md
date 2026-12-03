@@ -403,15 +403,14 @@ including after a tool description changes. See [static tool binding](docs/tool_
 
 ### Independent service start records
 
-A host can check a registered start with `ValidateToolOperation` or
-`ValidateOneShotToolOperation` before it saves the request. These methods use the
-same request constructor and byte check as submission. An oversized request
-returns `engine.PayloadSizeError`.
-
-Service workers can read both the original `direct` binding and the selected
-`service_execution` binding. Hosts keep the original encoding unless they pass
-`WithServiceBinding(ServiceBindingCompactV1)`. Deploy all required readers before
-a host uses that option. See [the runtime guide](docs/runtime.md#independent-service-starts).
+A registered service start saves only the selected tool's execution contract,
+so a large catalog does not enlarge each start. Service workers also read the
+complete Registry binding saved by earlier versions. Upgrade workers before
+submitters. A host can check a start with `ValidateToolOperation` or
+`ValidateOneShotToolOperation` before it saves the request; an oversized request
+returns `engine.PayloadSizeError`. See
+[service start records](docs/runtime.md#service-start-records) and
+[validation before saving](docs/runtime.md#validate-a-registered-start-before-saving-it).
 
 ## Learn more
 

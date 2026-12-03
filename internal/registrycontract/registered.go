@@ -33,7 +33,7 @@ func ResolveRegistered(registry string, source *genregistry.CatalogSource, regis
 	selected, _ := copied.Selection.AsRegistered()
 	source = selected.Source
 	registered = selected.Resolved
-	kind := serviceKind
+	kind := "service"
 	if native, ok := source.Target.AsNative(); ok {
 		kind = "agent"
 		if native.Toolset != registered.Toolset.Name {

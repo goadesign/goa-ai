@@ -80,6 +80,34 @@ func (e *Engine) QueryRunCompletion(ctx context.Context, workflowID string) (eng
 	return completion, nil
 }
 
+// AttachWorkflow returns a handle for an already-accepted execution whose
+// recorded start digest matches expectedDigest without issuing a new start.
+func (e *Engine) AttachWorkflow(ctx context.Context, workflowID string, expectedDigest [32]byte) (engine.WorkflowHandle, error) {
+	if workflowID == "" {
+		return nil, fmt.Errorf("workflow id is required")
+	}
+	desc, err := e.client.DescribeWorkflowExecution(ctx, workflowID, "")
+	if err != nil {
+		return nil, mapDescribeWorkflowExecutionError(err)
+	}
+	info := desc.GetWorkflowExecutionInfo()
+	executionID := info.GetExecution().GetRunId()
+	if executionID == "" {
+		return nil, errors.New("workflow execution identity is missing")
+	}
+	digest, err := acceptedRequestDigest(info.GetMemo())
+	if err != nil {
+		return nil, err
+	}
+	if digest != expectedDigest {
+		return nil, &engine.WorkflowStartConflictError{ID: workflowID}
+	}
+	return &workflowHandle{
+		run:    e.client.GetWorkflow(ctx, workflowID, executionID),
+		client: e.client,
+	}, nil
+}
+
 // QueryAcceptedRun returns the immutable identity metadata and current engine
 // status of an accepted Temporal workflow execution.
 func (e *Engine) QueryAcceptedRun(ctx context.Context, workflowID string) (engine.AcceptedRun, error) {

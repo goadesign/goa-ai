@@ -490,12 +490,11 @@ func (u *ExecutionInvocationKind) UnmarshalJSON(data []byte) error {
 
 // RegistrySelectionKind holds exactly one of its branch values.
 type RegistrySelectionKind struct {
-	kind             RegistrySelectionKindKind
-	direct           *ResolvedToolset
-	registered       *RegisteredToolsetSelection
-	compiledService  *CompiledToolSelection
-	compiledAgent    *CompiledAgentToolSelection
-	serviceExecution *ServiceExecutionSelection
+	kind            RegistrySelectionKindKind
+	direct          *ResolvedToolset
+	registered      *RegisteredToolsetSelection
+	compiledService *CompiledToolSelection
+	compiledAgent   *CompiledAgentToolSelection
 }
 
 // RegistrySelectionKindKind records which RegistrySelectionKind branch is selected.
@@ -510,8 +509,6 @@ const (
 	RegistrySelectionKindKindCompiledService RegistrySelectionKindKind = "compiled_service"
 	// RegistrySelectionKindKindCompiledAgent identifies the compiled_agent branch.
 	RegistrySelectionKindKindCompiledAgent RegistrySelectionKindKind = "compiled_agent"
-	// RegistrySelectionKindKindServiceExecution identifies the service_execution branch.
-	RegistrySelectionKindKindServiceExecution RegistrySelectionKindKind = "service_execution"
 )
 
 // Kind returns the selected branch.
@@ -615,30 +612,6 @@ func (u *RegistrySelectionKind) SetCompiledAgent(v *CompiledAgentToolSelection) 
 	}
 }
 
-// NewRegistrySelectionKindServiceExecution constructs RegistrySelectionKind with the service_execution branch set.
-func NewRegistrySelectionKindServiceExecution(v *ServiceExecutionSelection) RegistrySelectionKind {
-	return RegistrySelectionKind{
-		kind:             RegistrySelectionKindKindServiceExecution,
-		serviceExecution: v,
-	}
-}
-
-// AsServiceExecution returns the value when the service_execution branch is selected.
-func (u RegistrySelectionKind) AsServiceExecution() (_ *ServiceExecutionSelection, ok bool) {
-	if u.kind != RegistrySelectionKindKindServiceExecution {
-		return
-	}
-	return u.serviceExecution, true
-}
-
-// SetServiceExecution selects the service_execution branch and stores v.
-func (u *RegistrySelectionKind) SetServiceExecution(v *ServiceExecutionSelection) {
-	*u = RegistrySelectionKind{
-		kind:             RegistrySelectionKindKindServiceExecution,
-		serviceExecution: v,
-	}
-}
-
 // Validate ensures exactly one valid branch is selected.
 func (u RegistrySelectionKind) Validate() error {
 	_, err := u.Value()
@@ -655,7 +628,6 @@ func (u RegistrySelectionKind) Value() (any, error) {
 			string(RegistrySelectionKindKindRegistered),
 			string(RegistrySelectionKindKindCompiledService),
 			string(RegistrySelectionKindKindCompiledAgent),
-			string(RegistrySelectionKindKindServiceExecution),
 		})
 	case RegistrySelectionKindKindDirect:
 		if u.direct == nil {
@@ -677,18 +649,12 @@ func (u RegistrySelectionKind) Value() (any, error) {
 			return nil, goa.MissingFieldError("value", "RegistrySelectionKind")
 		}
 		return u.compiledAgent, nil
-	case RegistrySelectionKindKindServiceExecution:
-		if u.serviceExecution == nil {
-			return nil, goa.MissingFieldError("value", "RegistrySelectionKind")
-		}
-		return u.serviceExecution, nil
 	default:
 		return nil, goa.InvalidEnumValueError("type", u.kind, []any{
 			string(RegistrySelectionKindKindDirect),
 			string(RegistrySelectionKindKindRegistered),
 			string(RegistrySelectionKindKindCompiledService),
 			string(RegistrySelectionKindKindCompiledAgent),
-			string(RegistrySelectionKindKindServiceExecution),
 		})
 	}
 }
@@ -748,12 +714,6 @@ func (u *RegistrySelectionKind) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		u.SetCompiledAgent(v)
-	case string(RegistrySelectionKindKindServiceExecution):
-		var v *ServiceExecutionSelection
-		if err := json.Unmarshal(raw.Value, &v); err != nil {
-			return err
-		}
-		u.SetServiceExecution(v)
 	default:
 		if raw.Type == "" {
 			return goa.MissingFieldError("type", "RegistrySelectionKind")
@@ -763,7 +723,6 @@ func (u *RegistrySelectionKind) UnmarshalJSON(data []byte) error {
 			string(RegistrySelectionKindKindRegistered),
 			string(RegistrySelectionKindKindCompiledService),
 			string(RegistrySelectionKindKindCompiledAgent),
-			string(RegistrySelectionKindKindServiceExecution),
 		})
 	}
 	return nil

@@ -13,6 +13,7 @@ import (
 	"goa.design/goa-ai/runtime/agent"
 	"goa.design/goa-ai/runtime/agent/api"
 	"goa.design/goa-ai/runtime/agent/engine"
+	"goa.design/goa-ai/runtime/agent/engine/contract"
 	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/run"
 	"goa.design/goa-ai/runtime/agent/tools"
@@ -42,6 +43,49 @@ func (r *Runtime) StartOneShotOperation(
 	arguments rawjson.Message, labels map[string]string, memo map[string]any, opts ...RunOption,
 ) (engine.WorkflowHandle, error) {
 	return r.startOperation(ctx, "", runID, operation, arguments, labels, memo, opts...)
+}
+
+// ValidateOperation checks the exact sessionful direct Agent operation start
+// request against contract rules and workflow/run-log byte limits. It performs
+// no storage, provider call, or engine submission.
+func (r *Runtime) ValidateOperation(
+	sessionID, runID string, operation *genregistry.ToolSchema,
+	arguments rawjson.Message, labels map[string]string, memo map[string]any, opts ...RunOption,
+) error {
+	if sessionID == "" {
+		return ErrMissingSessionID
+	}
+	return validateDirectOperationStart(sessionID, runID, operation, arguments, labels, memo, opts...)
+}
+
+// ValidateOneShotOperation checks the exact sessionless direct Agent operation
+// start request against contract rules and workflow/run-log byte limits. It
+// performs no storage, provider call, or engine submission.
+func (r *Runtime) ValidateOneShotOperation(
+	runID string, operation *genregistry.ToolSchema,
+	arguments rawjson.Message, labels map[string]string, memo map[string]any, opts ...RunOption,
+) error {
+	return validateDirectOperationStart("", runID, operation, arguments, labels, memo, opts...)
+}
+
+// validateDirectOperationStart checks the exact request and initial start
+// record limits that submission and completion repair enforce.
+func validateDirectOperationStart(
+	sessionID, runID string, operation *genregistry.ToolSchema,
+	arguments rawjson.Message, labels map[string]string, memo map[string]any, opts ...RunOption,
+) error {
+	request, err := prepareOperationRequest(sessionID, runID, operation, arguments, labels, memo, opts...)
+	if err != nil {
+		return err
+	}
+	if err := engine.ValidateWorkflowStartRequest(request); err != nil {
+		return err
+	}
+	normalized, err := contract.NormalizeRootRequest(request)
+	if err != nil {
+		return err
+	}
+	return validateRunStartRecordBounds(normalized.Request.Input, normalized.Digest)
 }
 
 // selectedRunTool returns the retained direct operation or delegated tool
@@ -121,9 +165,6 @@ func prepareOperationRequest(sessionID, runID string, operation *genregistry.Too
 	if err != nil {
 		return engine.WorkflowStartRequest{}, err
 	}
-	if settings.serviceBinding != "" {
-		return engine.WorkflowStartRequest{}, errors.New("native Agent operation cannot select a service binding format")
-	}
 	policy := settings.input.Policy
 	if runID == "" {
 		return engine.WorkflowStartRequest{}, errors.New("operation run id is required")
@@ -174,7 +215,7 @@ func validateDirectOperationInput(input *api.RunInput) error {
 	if input.Operation == nil {
 		return errors.New("direct Agent operation is required")
 	}
-	if input.Continuation != nil || input.ToolRegistry != nil || input.ParentRunID != "" || input.ParentAgentID != "" || input.ParentToolCallID != "" {
+	if input.Continuation != nil || input.ToolRegistry != nil || len(input.ServiceContract) != 0 || input.ParentRunID != "" || input.ParentAgentID != "" || input.ParentToolCallID != "" {
 		return errors.New("direct Agent operation cannot include continuation, publication or parent identity")
 	}
 	executor, isAgent := input.Subject.Executor.AsAgent()

@@ -1,4 +1,4 @@
-// Package contract restores service execution schemas from saved bindings.
+// Package contract restores service execution schemas from saved contracts.
 // Complete declarations and saved execution records use the same codec rules.
 package contract
 
@@ -8,8 +8,38 @@ import (
 	"slices"
 
 	genregistry "goa.design/goa-ai/registry/gen/registry"
+	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/tools"
 	"goa.design/goa-ai/runtime/toolregistry/schema"
+)
+
+type (
+	// ServiceExecutionContract carries the schemas and policies for a single
+	// service operation after the caller selects its execution mode.
+	ServiceExecutionContract struct {
+		// ArgumentsSchema validates the original arguments in the selected mode.
+		ArgumentsSchema rawjson.Message
+		// ResultSchema validates a result when the tool declares one.
+		ResultSchema rawjson.Message
+		// Confirmation supplies the declared approval and denial templates.
+		Confirmation *genregistry.ToolConfirmation
+		// Bounds declares the result envelope and any cursor fields.
+		Bounds *genregistry.ToolBounds
+		// ServerData declares the permitted server-only data kinds.
+		ServerData []ServiceExecutionData
+	}
+
+	// ServiceExecutionData describes one server-only result kind.
+	ServiceExecutionData struct {
+		// Kind identifies the declared item across provider results.
+		Kind string
+		// Audience determines which consumers may receive the item.
+		Audience string
+		// Schema validates the item payload.
+		Schema rawjson.Message
+		// NativeImage indicates an evidence item with a typed image source.
+		NativeImage bool
+	}
 )
 
 // SelectExecution applies the text-only restriction to a complete declaration.
@@ -26,25 +56,27 @@ func SelectExecution(spec tools.ToolSpec, textOnly bool) (tools.ToolSpec, error)
 
 // CompileServiceExecution restores one selected service execution contract.
 // The result has no model contract and cannot be used as a catalog declaration.
-func CompileServiceExecution(saved *genregistry.ServiceExecutionSelection) (tools.ToolSpec, error) {
-	if saved == nil {
-		return tools.ToolSpec{}, fmt.Errorf("service execution selection is required")
-	}
-	if err := genregistry.ValidateServiceExecutionSelectionValue(saved); err != nil {
-		return tools.ToolSpec{}, fmt.Errorf("service execution selection: %w", err)
-	}
-	name := tools.Ident(saved.Tool)
+func CompileServiceExecution(name tools.Ident, saved ServiceExecutionContract, textOnly bool) (tools.ToolSpec, error) {
 	if name.Toolset() == "" || name.Tool() == "" {
 		return tools.ToolSpec{}, fmt.Errorf("service operation %q must be qualified", name)
 	}
-	textOnly := saved.Mode == "text_only"
 	if textOnly && saved.Confirmation != nil {
-		return tools.ToolSpec{}, fmt.Errorf("text-only service execution cannot require confirmation")
+		return tools.ToolSpec{}, errors.New("text-only service execution cannot require confirmation")
 	}
-	if saved.Confirmation != nil && len(saved.ResultSchema) == 0 {
-		return tools.ToolSpec{}, errors.New("service execution confirmation requires a result schema")
+	if saved.Confirmation != nil {
+		if len(saved.ResultSchema) == 0 {
+			return tools.ToolSpec{}, errors.New("service execution confirmation requires a result schema")
+		}
+		if err := genregistry.ValidateToolConfirmationValue(saved.Confirmation); err != nil {
+			return tools.ToolSpec{}, fmt.Errorf("service execution confirmation: %w", err)
+		}
 	}
-	codec, err := compileExecutionCodec(saved.Tool, saved.ArgumentsSchema, saved.Bounds, textOnly)
+	if saved.Bounds != nil {
+		if err := genregistry.ValidateToolBoundsValue(saved.Bounds); err != nil {
+			return tools.ToolSpec{}, fmt.Errorf("service execution bounds: %w", err)
+		}
+	}
+	codec, err := compileExecutionCodec(string(name), saved.ArgumentsSchema, saved.Bounds, textOnly)
 	if err != nil {
 		return tools.ToolSpec{}, fmt.Errorf("service execution arguments: %w", err)
 	}
@@ -126,7 +158,16 @@ func compileResultType(document []byte, bounds *genregistry.ToolBounds) (tools.T
 
 // add validates one server data kind and records its codec and audience.
 func (contracts serverDataContracts) add(kind, audience string, nativeImage bool, document []byte) (tools.TypeSpec, error) {
-	if nativeImage && audience != "evidence" {
+	if kind == "" {
+		return tools.TypeSpec{}, errors.New("server data kind is required")
+	}
+	dataAudience := tools.ServerDataAudience(audience)
+	switch dataAudience {
+	case tools.AudienceTimeline, tools.AudienceInternal, tools.AudienceEvidence:
+	default:
+		return tools.TypeSpec{}, fmt.Errorf("invalid server data audience %q", audience)
+	}
+	if nativeImage && dataAudience != tools.AudienceEvidence {
 		return tools.TypeSpec{}, fmt.Errorf("native image %q requires evidence audience", kind)
 	}
 	if _, exists := contracts[kind]; exists {

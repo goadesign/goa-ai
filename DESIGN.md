@@ -331,27 +331,39 @@ Service("documents", func() {
 - **`StartOneShotOperation`**: Starts a stateless, sessionless operation workflow.
 - **`StartToolOperation` / `StartOneShotToolOperation` / `EnsureToolOperationCompletion` / `EnsureOneShotToolOperationCompletion`**: Executes a single registered tool directly through the runtime's durable workflow and activity machinery without invoking a planner model.
 
-Registered service starts can save a selected execution contract in the existing
-Registry binding. This record keeps the provider token, selected argument schema,
-optional result schema, result bounds, confirmation, required labels, server data
-schemas, and title. It omits catalog descriptions and model metadata. Catalog
-readers reject this record. Service workflow and activity readers use the same
-execution codec functions as complete declarations. A saved text-only mode must
-match the workflow policy. A registered confirmation template requires a result
-schema for its denial value. When a worker requests confirmation for a tool with
-no result schema, the saved denial has no result payload.
+A registered service start saves only its selected tool's execution contract in
+`api.RunInput.ServiceContract`: title, argument schema, result schema, bounds,
+confirmation, required labels, and server data schemas. The invocation's service
+target supplies the provider identity. `internal/registrycontract` owns the
+record's encoding and strict decoding, and `runtime/toolregistry/contract`
+compiles its codecs with the same functions it uses for complete declarations.
+Catalog readers never receive the record. Scheduled tool records use the saved
+title as their display hint, and service checkpoints do not repeat the start
+request's arguments. A tool that declares a confirmation must declare a result
+schema, because a denial is encoded as that result.
 
-`WithServiceBinding(ServiceBindingCompactV1)` selects this encoding. Absence keeps
-the original bytes. The host must retain the selected format through validation,
-submission, and completion repair. Service checkpoints keep their existing format.
-Deploy compatible readers before a host enables compact writes.
+Service workers also read the complete Registry binding in requests and
+checkpoints written by earlier versions, and such runs keep their original
+activity input, checkpoint, and scheduled record shapes so both worker versions
+can share a service queue. When the engine holds a service start
+accepted before the upgrade, start retries and completion repair rebuild that
+earlier request from the same arguments and accept its digest, so hosts need no
+format option. Recovery never writes a second start: the bundled engines attach
+read-only through `AttachWorkflow`, and other engines recover only a finished
+run. Workers deploy before submitters. This fallback and the earlier
+binding reader are deleted once every pre-upgrade service run and suspended
+checkpoint has finished.
 
-`ValidateToolOperation` and `ValidateOneShotToolOperation` use the same registered
-request constructor as submission. `startrecipe.SnapshotRequest` checks the exact
-input, route, target, memo, and engine metadata against the inclusive 1,048,576-byte
-allowance. The check performs no storage or engine write. A size rejection returns
-`engine.PayloadSizeError`. The 1,000,000-byte run-log payload allowance remains
-separate.
+`ValidateOperation`, `ValidateOneShotOperation`, `ValidateToolOperation`, and
+`ValidateOneShotToolOperation` build the request with the same constructor as
+submission. They check the encoded workflow start against the inclusive
+1,048,576-byte engine allowance, and the run-started record against the
+1,000,000-byte run-log allowance and its storage command against the engine
+allowance. Agent operation validation sizes that record with the caller's labels;
+labels added later by provider preparation are outside its reach. Registered service validation also checks the tool-call scheduled
+record and, for a declared confirmation, the suspended output and its storage
+command. Size rejections wrap `engine.PayloadSizeError`. Validation performs no
+provider call, engine start, or storage write.
 
 ### Service-Owned Typed Completions
 

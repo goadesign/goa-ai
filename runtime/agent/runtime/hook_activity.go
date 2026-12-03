@@ -942,7 +942,10 @@ func (r *Runtime) enrichToolCallScheduledHint(ctx context.Context, evt *hooks.To
 	}
 	call := ToolCall{Name: evt.ToolName, Registry: evt.Registry, Subject: evt.Subject()}
 	if subject, service := call.Subject.Executor.AsServiceTool(); service {
-		if call.Registry == nil || subject.Registry != call.Registry.Registry || subject.Tool != call.Name.String() {
+		if call.Registry == nil {
+			return false, nil
+		}
+		if subject.Registry != call.Registry.Registry || subject.Tool != call.Name.String() {
 			return false, fmt.Errorf("service call differs from its saved subject")
 		}
 		title, err := registrycontract.ServiceExecutionTitle(call.Registry, call.Name)
