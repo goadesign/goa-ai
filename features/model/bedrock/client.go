@@ -247,8 +247,8 @@ func (c *provider) Complete(ctx context.Context, req *model.Request) (*model.Res
 	return resp, nil
 }
 
-// CountTokens asks Bedrock to count the exact input that Converse would
-// receive, including prior reasoning blocks and their provider signatures.
+// CountTokens counts the prepared Converse input, including any replayed
+// reasoning. For Ergo, which has no native counter, it returns a local estimate.
 func (c *provider) CountTokens(ctx context.Context, req *model.Request) (model.TokenCount, error) {
 	if _, err := model.NewRequestContract(req); err != nil {
 		return model.TokenCount{}, err
@@ -256,6 +256,12 @@ func (c *provider) CountTokens(ctx context.Context, req *model.Request) (model.T
 	parts, err := c.prepareRequest(req)
 	if err != nil {
 		return model.TokenCount{}, err
+	}
+	if isErgoModel(parts.modelID) {
+		countReq := *req
+		countReq.Model = parts.modelID
+		countReq.Tools = parts.effectiveTools
+		return (model.TokenEstimator{}).CountTokens(ctx, &countReq)
 	}
 	if parts.outputConfig != nil {
 		return model.TokenCount{}, fmt.Errorf(
@@ -742,7 +748,8 @@ func reifyStructuredOutputTool(resp *model.Response, toolName string) error {
 // streaming requests. Legacy thinking always carries an explicit positive
 // budget; models on the adaptive contract never carry a legacy budget.
 func resolveThinking(thinking *model.ThinkingOptions, toolChoice *model.ToolChoice, modelID string) (thinkingConfig, error) {
-	if thinking == nil || !thinking.Enable {
+	// Ergo always reasons and returns replayable opaque reasoning by default.
+	if thinking == nil || !thinking.Enable || isErgoModel(modelID) {
 		return thinkingConfig{}, nil
 	}
 	// Use adaptive thinking whenever the selected model accepts it so the model
@@ -846,10 +853,8 @@ func (c *provider) inferenceConfig(
 		}
 		cfg.MaxTokens = aws.Int32(converted)
 	}
-	if claudecaps.TemperatureSupported(modelID) {
-		if effectiveTemperature > 0 {
-			cfg.Temperature = aws.Float32(effectiveTemperature)
-		}
+	if effectiveTemperature > 0 && !isErgoModel(modelID) && claudecaps.TemperatureSupported(modelID) {
+		cfg.Temperature = aws.Float32(effectiveTemperature)
 	}
 	if cfg.MaxTokens == nil && cfg.Temperature == nil {
 		return nil, nil
@@ -2040,6 +2045,15 @@ func isNovaModel(modelID string) bool {
 	}
 	// Bedrock Nova models are prefixed with "amazon.nova-".
 	return strings.HasPrefix(modelID, "amazon.nova-")
+}
+
+// isErgoModel matches an Ergo foundation ID or its geo-scoped inference profile.
+func isErgoModel(modelID string) bool {
+	scope, foundation, _ := strings.Cut(modelID, ".")
+	if slices.Contains(geoScopes, scope) {
+		modelID = foundation
+	}
+	return strings.HasPrefix(modelID, "amazon.ergo-")
 }
 
 func isAnthropicBedrockModel(modelID string) bool {

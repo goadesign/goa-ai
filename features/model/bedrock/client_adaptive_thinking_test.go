@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"testing"
 
+	brtypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/rawjson"
 )
@@ -119,6 +121,115 @@ func TestBuildConverseStreamInputSonnet5UsesVisibleAdaptiveThinking(t *testing.T
 		"type":    "adaptive",
 		"display": "summarized",
 	}, fields["thinking"])
+}
+
+// TestErgoConverseUsesManagedThinking checks that both Converse APIs keep
+// Ergo's opaque reasoning and allow tool choices without Claude controls.
+func TestErgoConverseUsesManagedThinking(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		modelID    string
+		thinking   *model.ThinkingOptions
+		choice     model.ToolChoiceMode
+		wantChoice brtypes.ToolChoice
+	}{
+		{name: "always on by default", modelID: "amazon.ergo-1.0"},
+		{name: "explicit disable", modelID: "us.amazon.ergo-1.0", thinking: &model.ThinkingOptions{}},
+		{
+			name:     "no budget required",
+			modelID:  "global.amazon.ergo-1.0",
+			thinking: &model.ThinkingOptions{Enable: true},
+			choice:   model.ToolChoiceModeAuto,
+		},
+		{
+			name:       "any tool without Claude controls",
+			modelID:    "us.amazon.ergo-1.0",
+			thinking:   &model.ThinkingOptions{Enable: true, Interleaved: true, BudgetTokens: 1024},
+			choice:     model.ToolChoiceModeAny,
+			wantChoice: &brtypes.ToolChoiceMemberAny{},
+		},
+		{
+			name:       "named tool without Claude controls",
+			modelID:    "global.amazon.ergo-1.0",
+			thinking:   &model.ThinkingOptions{Enable: true, Interleaved: true},
+			choice:     model.ToolChoiceModeTool,
+			wantChoice: &brtypes.ToolChoiceMemberTool{},
+		},
+		{
+			name:     "legacy options do not emit provider fields",
+			modelID:  "amazon.ergo-1.0",
+			thinking: &model.ThinkingOptions{Enable: true, Interleaved: true, BudgetTokens: 1024},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := &provider{defaultModel: test.modelID}
+			req := forcedChoiceRequest(t, test.choice)
+			req.Thinking = test.thinking
+
+			parts, err := client.prepareRequest(req)
+			require.NoError(t, err)
+
+			input, err := client.buildConverseInput(parts, req)
+			require.NoError(t, err)
+			streamInput, err := client.buildConverseStreamInput(parts, req)
+			require.NoError(t, err)
+
+			assert.Nil(t, input.AdditionalModelRequestFields)
+			assert.Nil(t, streamInput.AdditionalModelRequestFields)
+			assert.Nil(t, input.OutputConfig)
+			assert.Nil(t, streamInput.OutputConfig)
+			assert.Empty(t, client.requestOptions(parts.thinking))
+			require.NotNil(t, input.ToolConfig)
+			require.NotNil(t, streamInput.ToolConfig)
+			assert.IsType(t, test.wantChoice, input.ToolConfig.ToolChoice)
+			assert.Equal(t, input.ToolConfig.ToolChoice, streamInput.ToolConfig.ToolChoice)
+		})
+	}
+}
+
+// TestErgoConverseOmitsTemperature exercises both sources of sampling
+// configuration while keeping the caller's output token limit.
+func TestErgoConverseOmitsTemperature(t *testing.T) {
+	for _, test := range []struct {
+		name, modelID   string
+		option, request float32
+	}{
+		{
+			name:    "client temperature",
+			modelID: "us.amazon.ergo-1.0",
+			option:  0.25,
+		},
+		{
+			name:    "request temperature",
+			modelID: "global.amazon.ergo-1.0",
+			option:  0.25,
+			request: 0.5,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := &provider{defaultModel: test.modelID, temp: test.option}
+			req := &model.Request{
+				Temperature: test.request,
+				MaxTokens:   8192,
+				Messages: []*model.Message{{
+					Role:  model.ConversationRoleUser,
+					Parts: []model.Part{model.TextPart{Text: "hello"}},
+				}},
+			}
+			parts, err := client.prepareRequest(req)
+			require.NoError(t, err)
+
+			input, err := client.buildConverseInput(parts, req)
+			require.NoError(t, err)
+			streamInput, err := client.buildConverseStreamInput(parts, req)
+			require.NoError(t, err)
+			require.NotNil(t, input.InferenceConfig)
+			require.NotNil(t, input.InferenceConfig.MaxTokens)
+			assert.EqualValues(t, req.MaxTokens, *input.InferenceConfig.MaxTokens)
+			assert.Nil(t, input.InferenceConfig.Temperature)
+			assert.Equal(t, input.InferenceConfig, streamInput.InferenceConfig)
+		})
+	}
 }
 
 func TestPrepareRequestLegacyThinkingRequiresPositiveBudget(t *testing.T) {

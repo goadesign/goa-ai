@@ -267,6 +267,52 @@ func TestCountTokensUsesStrictStructuredOutputTool(t *testing.T) {
 	require.IsType(t, &brtypes.ToolChoiceMemberTool{}, converse.Value.ToolConfig.ToolChoice)
 }
 
+// TestErgoCountTokensEstimatesWithoutBedrock covers resolved model identity
+// and input contracts that the native CountTokens API cannot represent.
+func TestErgoCountTokensEstimatesWithoutBedrock(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		structured *model.StructuredOutput
+	}{
+		{name: "text"},
+		{
+			name: "native structured output",
+			structured: &model.StructuredOutput{
+				Name:   "answer",
+				Schema: rawjson.Message(`{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}`),
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			aws := &countTokensRuntimeClient{}
+			raw := &provider{
+				runtime:      aws,
+				defaultModel: "us.anthropic.claude-opus-4-6",
+				highModel:    "global.amazon.ergo-1.0",
+			}
+			client, err := model.NewClient(raw)
+			require.NoError(t, err)
+			req := &model.Request{
+				ModelClass: model.ModelClassHighReasoning,
+				Messages: []*model.Message{{
+					Role:  model.ConversationRoleUser,
+					Parts: []model.Part{model.TextPart{Text: "Return Seattle."}},
+				}},
+				StructuredOutput: test.structured,
+			}
+
+			count, err := client.CountTokens(t.Context(), req)
+
+			assert.Nil(t, aws.input)
+			require.NoError(t, err)
+			assert.False(t, count.Exact)
+			assert.Positive(t, count.InputTokens)
+			assert.Equal(t, raw.highModel, count.Model)
+			assert.Equal(t, req.ModelClass, count.ModelClass)
+		})
+	}
+}
+
 // TestCountTokensRejectsNativeStructuredOutput verifies that CountTokens fails
 // before the provider call when Bedrock's count request cannot carry the
 // OutputConfig used by Converse.

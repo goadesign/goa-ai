@@ -1043,6 +1043,39 @@ arguments remain model-authored input. `ToolDefinition.NoArguments` is
 stronger: it means tool selection is the complete model decision, so the
 adapter discards any provider-authored argument text and always emits `{}`.
 
+### Amazon Ergo on Bedrock Converse
+
+Use your AWS Bedrock Runtime client with `bedrock.New` or
+`Runtime.NewBedrockModelClient`. Set the default, high, or small model to an
+inference profile such as `us.amazon.ergo-1.0` or `global.amazon.ergo-1.0`.
+The bare foundation model ID `amazon.ergo-1.0` cannot be invoked directly.
+Ergo accepts text input only. Converse supports system prompts, client-side
+tools, and JSON Schema output. See the [AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html).
+
+Ergo manages its own reasoning on every request. The adapter keeps reasoning
+opaque on both completion and streaming calls and preserves it for replay
+alongside tool calls and results. A thinking budget or interleaved option has
+no effect. The adapter leaves summaries off because Converse returns a signed
+summary in a unary response, while ConverseStream returns unsigned summary
+text in a separate block from the replayable reasoning.
+
+Ergo spends part of the output allowance on reasoning. A low `MaxTokens` can
+produce a `max_tokens` stop with `OutputLimited` set and no answer text.
+AWS recommends allowing at least 8,192 output tokens. The adapter omits
+temperature from the request for Ergo. See the
+[AWS setup guide](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0-coding-tools.html).
+
+`CountTokens` estimates the request locally and reports `Exact=false`
+because Bedrock does not offer native counting for Ergo. History compression
+can use this estimate when `AllowEstimatedTokens` is enabled. It is an
+approximation of the input size and the provider reports actual usage after
+inference.
+
+The adapter forwards cache checkpoints and Bedrock decides which positions
+to accept. In live launch testing, system and message checkpoints wrote and
+read cache. Bedrock rejected tool-definition checkpoints, which callers
+receive as a provider validation error.
+
 ### Thinking on Gemini 3
 
 Gemini 3 uses thinking levels rather than numeric thinking-token budgets. When
