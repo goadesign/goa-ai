@@ -2047,8 +2047,11 @@ func isNovaModel(modelID string) bool {
 	return strings.HasPrefix(modelID, "amazon.nova-")
 }
 
-// isErgoModel matches an Ergo foundation ID or its geo-scoped inference profile.
+// isErgoModel matches Ergo by its foundation ID or system-defined profile ID or ARN.
 func isErgoModel(modelID string) bool {
+	if _, profile, ok := strings.Cut(modelID, ":inference-profile/"); ok {
+		modelID = profile
+	}
 	scope, foundation, _ := strings.Cut(modelID, ".")
 	if slices.Contains(geoScopes, scope) {
 		modelID = foundation

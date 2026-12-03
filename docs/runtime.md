@@ -1048,7 +1048,10 @@ adapter discards any provider-authored argument text and always emits `{}`.
 Use your AWS Bedrock Runtime client with `bedrock.New` or
 `Runtime.NewBedrockModelClient`. Set the default, high, or small model to an
 inference profile such as `us.amazon.ergo-1.0` or `global.amazon.ergo-1.0`.
-The bare foundation model ID `amazon.ergo-1.0` cannot be invoked directly.
+The adapter recognizes Ergo from a system-defined profile ID or ARN. An
+application inference profile ARN identifies the application profile and
+leaves the backing model unknown to the adapter. The bare foundation model ID
+`amazon.ergo-1.0` cannot be invoked directly.
 Ergo accepts text input only. Converse supports system prompts, client-side
 tools, and JSON Schema output. See the [AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html).
 
@@ -1071,10 +1074,9 @@ can use this estimate when `AllowEstimatedTokens` is enabled. It is an
 approximation of the input size and the provider reports actual usage after
 inference.
 
-The adapter forwards cache checkpoints and Bedrock decides which positions
-to accept. In live launch testing, system and message checkpoints wrote and
-read cache. Bedrock rejected tool-definition checkpoints, which callers
-receive as a provider validation error.
+The adapter forwards cache checkpoints and Bedrock decides which positions to
+accept. At launch, Bedrock accepts system and message checkpoints for Ergo and
+rejects tool-definition checkpoints with a provider validation error.
 
 ### Thinking on Gemini 3
 

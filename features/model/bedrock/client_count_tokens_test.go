@@ -271,12 +271,14 @@ func TestCountTokensUsesStrictStructuredOutputTool(t *testing.T) {
 // and input contracts that the native CountTokens API cannot represent.
 func TestErgoCountTokensEstimatesWithoutBedrock(t *testing.T) {
 	for _, test := range []struct {
-		name       string
-		structured *model.StructuredOutput
+		name, modelID string
+		structured    *model.StructuredOutput
 	}{
-		{name: "text"},
+		{name: "text", modelID: "global.amazon.ergo-1.0"},
+		{name: "system profile ARN", modelID: ergoInferenceProfileARN},
 		{
-			name: "native structured output",
+			name:    "native structured output",
+			modelID: "global.amazon.ergo-1.0",
 			structured: &model.StructuredOutput{
 				Name:   "answer",
 				Schema: rawjson.Message(`{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}`),
@@ -288,7 +290,7 @@ func TestErgoCountTokensEstimatesWithoutBedrock(t *testing.T) {
 			raw := &provider{
 				runtime:      aws,
 				defaultModel: "us.anthropic.claude-opus-4-6",
-				highModel:    "global.amazon.ergo-1.0",
+				highModel:    test.modelID,
 			}
 			client, err := model.NewClient(raw)
 			require.NoError(t, err)

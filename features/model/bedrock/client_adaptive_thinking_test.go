@@ -12,6 +12,9 @@ import (
 	"goa.design/goa-ai/runtime/agent/rawjson"
 )
 
+// ergoInferenceProfileARN uses the AWS documentation's example account ID.
+const ergoInferenceProfileARN = "arn:aws:bedrock:us-west-2:111122223333:inference-profile/us.amazon.ergo-1.0"
+
 // When the configured high-reasoning model is Opus 4.7 or later, the streaming input
 // must carry thinking: {type: "adaptive", display: "summarized"} — never the
 // legacy type:"enabled" + budget_tokens payload that returns a 400 on 4.7+ and
@@ -156,6 +159,13 @@ func TestErgoConverseUsesManagedThinking(t *testing.T) {
 			wantChoice: &brtypes.ToolChoiceMemberTool{},
 		},
 		{
+			name:       "system profile ARN allows named tool",
+			modelID:    ergoInferenceProfileARN,
+			thinking:   &model.ThinkingOptions{Enable: true},
+			choice:     model.ToolChoiceModeTool,
+			wantChoice: &brtypes.ToolChoiceMemberTool{},
+		},
+		{
 			name:     "legacy options do not emit provider fields",
 			modelID:  "amazon.ergo-1.0",
 			thinking: &model.ThinkingOptions{Enable: true, Interleaved: true, BudgetTokens: 1024},
@@ -188,11 +198,12 @@ func TestErgoConverseUsesManagedThinking(t *testing.T) {
 }
 
 // TestErgoConverseOmitsTemperature exercises both sources of sampling
-// configuration while keeping the caller's output token limit.
+// configuration and the profile forms that identify Ergo.
 func TestErgoConverseOmitsTemperature(t *testing.T) {
 	for _, test := range []struct {
 		name, modelID   string
 		option, request float32
+		wantTemperature *float32
 	}{
 		{
 			name:    "client temperature",
@@ -204,6 +215,17 @@ func TestErgoConverseOmitsTemperature(t *testing.T) {
 			modelID: "global.amazon.ergo-1.0",
 			option:  0.25,
 			request: 0.5,
+		},
+		{
+			name:    "system profile ARN",
+			modelID: ergoInferenceProfileARN,
+			option:  0.25,
+		},
+		{
+			name:            "application profile ARN keeps caller temperature",
+			modelID:         "arn:aws:bedrock:us-west-2:111122223333:application-inference-profile/k1c3lwu20lem",
+			request:         0.5,
+			wantTemperature: new(float32(0.5)),
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -226,7 +248,7 @@ func TestErgoConverseOmitsTemperature(t *testing.T) {
 			require.NotNil(t, input.InferenceConfig)
 			require.NotNil(t, input.InferenceConfig.MaxTokens)
 			assert.EqualValues(t, req.MaxTokens, *input.InferenceConfig.MaxTokens)
-			assert.Nil(t, input.InferenceConfig.Temperature)
+			assert.Equal(t, test.wantTemperature, input.InferenceConfig.Temperature)
 			assert.Equal(t, input.InferenceConfig, streamInput.InferenceConfig)
 		})
 	}
