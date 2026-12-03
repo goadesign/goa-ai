@@ -60,7 +60,7 @@ type (
 
 		// ThinkingEffort configures the OpenAI reasoning effort used when
 		// Request.Thinking.Enable is true. Supported values are "low", "medium",
-		// and "high".
+		// "high", "xhigh", and "max".
 		ThinkingEffort string
 
 		// DisabledThinkingEffort configures the reasoning effort sent when
@@ -128,9 +128,11 @@ type (
 const (
 	openAIProviderName   = "openai"
 	openAIServerError    = "server_error"
-	thinkingEffortLow    = "low"
-	thinkingEffortMedium = "medium"
-	thinkingEffortHigh   = "high"
+	thinkingEffortLow    = string(shared.ReasoningEffortLow)
+	thinkingEffortMedium = string(shared.ReasoningEffortMedium)
+	thinkingEffortHigh   = string(shared.ReasoningEffortHigh)
+	thinkingEffortXhigh  = string(shared.ReasoningEffortXhigh)
+	thinkingEffortMax    = string(shared.ReasoningEffortMax)
 )
 
 // New builds a validated OpenAI-backed model client.
@@ -514,7 +516,7 @@ func (c *provider) effectiveThinkingRequest(opts *model.ThinkingOptions) (shared
 
 func validateThinkingEffort(effort string) error {
 	switch effort {
-	case "", thinkingEffortLow, thinkingEffortMedium, thinkingEffortHigh:
+	case "", thinkingEffortLow, thinkingEffortMedium, thinkingEffortHigh, thinkingEffortXhigh, thinkingEffortMax:
 		return nil
 	default:
 		return fmt.Errorf("openai: unsupported thinking effort %q", effort)

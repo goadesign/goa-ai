@@ -1,5 +1,6 @@
-// These tests prove that disabled reasoning is explicit provider configuration,
-// while absent thinking and unconfigured clients preserve their old requests.
+// These tests prove that enabled and disabled reasoning efforts are explicit
+// provider configuration, while absent thinking and unconfigured clients
+// preserve their existing requests.
 package openai
 
 import (
@@ -14,6 +15,33 @@ import (
 
 	"goa.design/goa-ai/runtime/agent/model"
 )
+
+func TestResponsesSDKThinkingEffort(t *testing.T) {
+	for _, bedrock := range []bool{false, true} {
+		for _, streaming := range []bool{false, true} {
+			for _, effort := range []string{"low", "medium", "high", "xhigh", "max"} {
+				t.Run(fmt.Sprintf("bedrock_%t/stream_%t/%s", bedrock, streaming, effort), func(t *testing.T) {
+					var body []byte
+					client := newReplayTestClient(t, bedrock, Options{ThinkingEffort: effort}, bedrockRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+						var err error
+						body, err = io.ReadAll(req.Body)
+						if err != nil {
+							return nil, err
+						}
+						return replayTestResponse(bedrockReasoning, streaming), nil
+					}))
+					_, err := completeReplayTest(t, client, replayTestRequest("on"), streaming)
+					require.NoError(t, err)
+					var wire struct {
+						Reasoning json.RawMessage `json:"reasoning"`
+					}
+					require.NoError(t, json.Unmarshal(body, &wire))
+					assert.JSONEq(t, fmt.Sprintf(`{"effort":%q,"summary":"auto"}`, effort), string(wire.Reasoning))
+				})
+			}
+		}
+	}
+}
 
 func TestResponsesSDKDisabledThinkingEffort(t *testing.T) {
 	for _, bedrock := range []bool{false, true} {
@@ -75,7 +103,7 @@ func TestResponsesSDKDisabledThinkingEffort(t *testing.T) {
 }
 
 func TestNewRejectsUnknownDisabledThinkingEffort(t *testing.T) {
-	for _, effort := range []string{"low", "medium", "high", "NONE", " none"} {
+	for _, effort := range []string{"low", "medium", "high", "xhigh", "max", "NONE", " none"} {
 		t.Run(effort, func(t *testing.T) {
 			_, err := New(Options{DefaultModel: "gpt-4o", DisabledThinkingEffort: effort, transport: &mockTransport{}})
 			require.EqualError(t, err, fmt.Sprintf("openai: unsupported disabled thinking effort %q", effort))
