@@ -331,6 +331,40 @@ Service("documents", func() {
 - **`StartOneShotOperation`**: Starts a stateless, sessionless operation workflow.
 - **`StartToolOperation` / `StartOneShotToolOperation` / `EnsureToolOperationCompletion` / `EnsureOneShotToolOperationCompletion`**: Executes a single registered tool directly through the runtime's durable workflow and activity machinery without invoking a planner model.
 
+A registered service start saves only its selected tool's execution contract in
+`api.RunInput.ServiceContract`: title, argument schema, result schema, bounds,
+confirmation, required labels, and server data schemas. The invocation's service
+target supplies the provider identity. `internal/registrycontract` owns the
+record's encoding and strict decoding, and `runtime/toolregistry/contract`
+compiles its codecs with the same functions it uses for complete declarations.
+Catalog readers never receive the record. Scheduled tool records use the saved
+title as their display hint, and service checkpoints do not repeat the start
+request's arguments. A tool that declares a confirmation must declare a result
+schema, because a denial is encoded as that result.
+
+Service workers also read the complete Registry binding in requests and
+checkpoints written by earlier versions, and such runs keep their original
+activity input, checkpoint, and scheduled record shapes so both worker versions
+can share a service queue. When the engine holds a service start
+accepted before the upgrade, start retries and completion repair rebuild that
+earlier request from the same arguments and accept its digest, so hosts need no
+format option. Recovery never writes a second start: the bundled engines attach
+read-only through `AttachWorkflow`, and other engines recover only a finished
+run. Workers deploy before submitters. This fallback and the earlier
+binding reader are deleted once every pre-upgrade service run and suspended
+checkpoint has finished.
+
+`ValidateOperation`, `ValidateOneShotOperation`, `ValidateToolOperation`, and
+`ValidateOneShotToolOperation` build the request with the same constructor as
+submission. They check the encoded workflow start against the inclusive
+1,048,576-byte engine allowance, and the run-started record against the
+1,000,000-byte run-log allowance and its storage command against the engine
+allowance. Agent operation validation sizes that record with the caller's labels;
+labels added later by provider preparation are outside its reach. Registered service validation also checks the tool-call scheduled
+record and, for a declared confirmation, the suspended output and its storage
+command. Size rejections wrap `engine.PayloadSizeError`. Validation performs no
+provider call, engine start, or storage write.
+
 ### Service-Owned Typed Completions
 
 When a service needs a single, schema-constrained structured output from a model without any tool calls or workflow persistence (for example, generating a concise session title or parsing a natural-language filter into a struct), it declares a `Completion(name, description, func() { Return(ResultType) })` in the DSL (`dsl/completion.go`):

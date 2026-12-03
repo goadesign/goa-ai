@@ -13,6 +13,7 @@ import (
 	"goa.design/goa-ai/runtime/agent"
 	"goa.design/goa-ai/runtime/agent/api"
 	"goa.design/goa-ai/runtime/agent/tools"
+	toolcontract "goa.design/goa-ai/runtime/toolregistry/contract"
 )
 
 // registeredAgentDeclaration checks the retained native selection against the
@@ -41,7 +42,7 @@ func registeredAgentDeclaration(input *api.RunInput) (*genregistry.ToolSchema, e
 	if resolution.Registered.Toolset.Name != target.Toolset {
 		return nil, errors.New("native target differs from retained revision")
 	}
-	if input.Operation != nil || input.ParentRunID != "" || input.ParentAgentID != "" || input.ParentToolCallID != "" || input.Continuation != nil {
+	if input.Operation != nil || len(input.ServiceContract) != 0 || input.ParentRunID != "" || input.ParentAgentID != "" || input.ParentToolCallID != "" || input.Continuation != nil {
 		return nil, errors.New("registered native root cannot include direct operation or parent identity")
 	}
 	for _, declaration := range resolution.Registered.Toolset.Tools {
@@ -52,7 +53,7 @@ func registeredAgentDeclaration(input *api.RunInput) (*genregistry.ToolSchema, e
 		if err != nil {
 			return nil, err
 		}
-		spec, err = exactOperationSpec(spec, input.Policy)
+		spec, err = toolcontract.SelectExecution(spec, input.Policy != nil && input.Policy.TextOnly)
 		if err != nil {
 			return nil, err
 		}

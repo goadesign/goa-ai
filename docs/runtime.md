@@ -3982,12 +3982,14 @@ helpers separately.
 `RegisteredInvocation` together with its exact `ResolvedToolset`. The invocation
 retains the root run identity, selected target and original arguments.
 The resolved toolset supplies the executable schema and provider route; the
-runtime checks that they match the selected target. Pass `WithTextOnly(true)`
-after the memo argument to use the generated text-only argument contract and
-prohibit UI output or host-input requests. This is the only supported run option;
-other run options fail before submission. Service calls retain the restriction in
-their saved request and provider metadata. Native calls preserve it through
-provider preparation, children and continuation.
+runtime checks that they match the selected target. After the memo argument, these
+methods accept `WithTextOnly` and `WithRootExecutionTarget`; other run options
+fail before submission. `WithTextOnly(true)` selects the generated text-only
+argument contract and prohibits UI output or host-input requests.
+`WithRootExecutionTarget` binds the root to one worker build, as described for
+[direct Agent operations](#direct-agent-operations). Service calls retain the
+text-only restriction in their saved request and provider metadata. Native calls
+preserve it through provider preparation, children and continuation.
 
 The host checks the caller's access before submitting work. The engine owns the
 request before a provider starts. Native Agent operations use their
@@ -4062,6 +4064,88 @@ continuation source. Other existing seed kinds retain an empty predecessor.
 Do not infer missing lifecycle identity from labels or timestamps. Service
 continuation seeds are a new format; they cannot be executed by older workers.
 
+### Validate a Registered Start Before Saving It
+
+A host that saves an obligation to start a registered operation can check the
+start first. Call `ValidateToolOperation` for a Session request or
+`ValidateOneShotToolOperation` for a request without a Session. Pass the Registry
+name, resolved toolset, invocation, labels, Memo, and run options that submission
+will use. Validation builds the request with the same constructor as
+`StartToolOperation` and encodes it with the engine's request encoder. It makes
+no provider call, engine start, or storage write.
+
+```go
+err := rt.ValidateToolOperation(sessionID, "catalog", resolved, invocation, labels, memo)
+var tooLarge *engine.PayloadSizeError
+if errors.As(err, &tooLarge) {
+    return fmt.Errorf("request exceeds the %d-byte limit: %w", tooLarge.Limit, err)
+}
+if err != nil {
+    return err
+}
+// Save the accepted request, then submit it with the same arguments.
+```
+
+Validation also rejects records that the workflow would fail to save after the
+engine accepted the start. Each limit is inclusive and applies to one record, and
+every size rejection wraps `*engine.PayloadSizeError`:
+
+| Record | Limit |
+| --- | --- |
+| Encoded workflow start: input, route, worker target, Memo, and engine metadata | 1,048,576 bytes |
+| Each run-started and tool-call-scheduled run-log record | 1,000,000 bytes |
+| Each storage command that saves one of those records | 1,048,576 bytes |
+| For a tool with a declared confirmation, the suspended output and the storage command that saves it | 1,048,576 bytes |
+
+### Service Start Records
+
+A registered service start saves the execution contract of its selected tool in
+`api.RunInput.ServiceContract`. The record holds the tool title, the argument
+schema that the request uses, the result schema, result bounds, confirmation,
+required labels, and server data schemas. A start that passes `WithTextOnly(true)`
+saves the generated text-only argument schema. The record omits descriptions,
+the toolset's other tools, and model-facing metadata, so a large catalog does
+not enlarge each start. The provider registration token, toolset, and tool name
+come from the invocation's service target.
+
+The service worker compiles the argument, result, and server data codecs from
+the saved record with the same functions it uses for complete declarations. It
+reads the record under the text-only policy saved in the same start request and
+rejects a text-only record that requires confirmation. A tool that declares a
+confirmation must also declare a result schema, because the runtime encodes a
+denial as that tool's result. Registration and toolset resolution reject a tool
+that declares a confirmation without a result schema.
+
+The tool-call scheduled record and the `ToolStart` stream event use the saved
+title as the display hint and carry no Registry binding. Service checkpoints do
+not repeat the arguments that the start request already holds. Runtime
+confirmation callbacks registered with `WithToolConfirmation` receive a
+`ToolCall` whose `Registry` is nil; read the Registry and tool names from
+`call.Subject`.
+
+Service workers also read start requests and checkpoints written by earlier
+versions, which carry the complete Registry binding. A run started that way keeps
+its original activity input, checkpoint, and scheduled record shapes, so earlier
+and upgraded workers can share a service queue while workers roll out. Older
+workers cannot read a service contract. Upgrade every worker that calls
+`RegisterToolWorkflow` before any submitter. To roll back, revert submitters
+first. Keep workers that read service contracts until every service run started
+with one has finished. A run that suspended for an answer has not finished,
+even though its first workflow has completed in the engine; its continuation
+still reads the saved contract.
+
+A host can retry or repair a service start that an earlier version accepted
+without any new option. When the engine reports a start conflict, the start
+methods rebuild the earlier request from the same arguments. If it matches, they
+return the accepted workflow without another start. The bundled Temporal and
+in-memory engines attach to it whether it is open or finished. An engine without
+`AttachWorkflow` returns the result of a finished workflow and the original
+conflict for an open one; use `Ensure*ToolOperationCompletion` once it finishes.
+The completion methods likewise accept an engine
+result whose start digest matches the earlier request. The runtime keeps this
+recognition and the earlier binding reader until every service run and suspended
+checkpoint that an earlier version wrote has finished.
+
 ## Direct Agent Operations
 
 Call an exported operation without first publishing it as a tool. The caller
@@ -4106,6 +4190,17 @@ Omitting options preserves unrestricted caller behavior and existing saved
 requests. Update submitters and the selected operation workers before enabling
 this option; older workers reject the new caller policy. No schema regeneration
 or stored-data migration is required.
+
+To check a direct start before saving it, call `ValidateOperation` or
+`ValidateOneShotOperation` with the arguments of the matching start method,
+without the context. Validation builds the same engine request and applies the
+workflow start, run-started record, and storage command limits listed for
+[registered starts](#validate-a-registered-start-before-saving-it). It sizes the
+run-started record with the caller's labels and the `runtime.text_only` label
+that `WithTextOnly(true)` adds. Provider preparation runs later and can add
+provider-owned labels before the record is saved, so validation cannot account
+for them. A size rejection wraps `*engine.PayloadSizeError`. Validation makes no
+provider call, engine start, or storage write.
 
 The final required argument is the existing engine memo map; pass `nil` when
 there is no memo. Its values belong to the accepted launch request and are part

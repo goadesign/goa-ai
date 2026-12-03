@@ -25,6 +25,54 @@ import (
 	streamopts "goa.design/pulse/streaming/options"
 )
 
+// A service tool without a result schema completes with an empty result.
+func TestResultlessServiceWorkflow(t *testing.T) {
+	resolution, invocation := registeredRootFixture()
+	resolution.Toolset.Tools[0].ConsumerContract.Result = nil
+	const useID = "resultless-use"
+	registration := resolution.RegistrationToken
+	result, err := json.Marshal(toolregistry.NewToolResultMessage(registration, useID, nil))
+	require.NoError(t, err)
+	pulse := mockpulse.NewClient(t)
+	pulse.SetStream(func(name string, _ ...streamopts.Stream) (pulsec.Stream, error) {
+		assert.Equal(t, toolregistry.ResultStreamID(useID), name)
+		stream := mockpulse.NewStream(t)
+		stream.SetNewReader(func(context.Context, ...streamopts.Reader) (pulsec.Reader, error) {
+			reader := mockpulse.NewReader(t)
+			events := make(chan *streaming.Event, 1)
+			events <- &streaming.Event{ID: "1-0", EventName: toolregistry.ResultEventKey, Payload: result}
+			reader.SetSubscribe(func() <-chan *streaming.Event { return events })
+			reader.SetClose(func() {})
+			return reader, nil
+		})
+		return stream, nil
+	})
+	calls := 0
+	client := &genregistry.Client{CallResolvedToolEndpoint: func(_ context.Context, payload any) (any, error) {
+		calls++
+		request := payload.(*genregistry.CallResolvedToolPayload)
+		assert.Equal(t, invocation.Arguments, request.PayloadJSON)
+		assert.Equal(t, registration, request.ExpectedRegistrationToken)
+		now := time.Now().Truncate(time.Millisecond)
+		return &genregistry.CallToolResult{
+			ToolUseID: useID, RegistrationToken: registration,
+			ExecutionDeadline:     now.Add(toolregistry.MaxToolCallWait).Format(time.RFC3339Nano),
+			ResultStreamExpiresAt: now.Add(toolregistry.DefaultResultStreamTTL).Format(time.RFC3339Nano),
+		}, nil
+	}}
+	rt := New(newTestStore(), WithEngine(engineinmem.New()), WithToolWorkflowQueue("service-worker"))
+	require.NoError(t, rt.RegisterRegistry("registry", client, pulse))
+	require.NoError(t, rt.RegisterToolWorkflow(t.Context()))
+	handle, err := rt.StartOneShotToolOperation(t.Context(), "registry", resolution, invocation, nil, nil)
+	require.NoError(t, err)
+	output, err := handle.Wait(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, output.FinalToolResult)
+	assert.Nil(t, output.FinalToolResult.Failure)
+	assert.Empty(t, output.FinalToolResult.Result)
+	assert.Equal(t, 1, calls)
+}
+
 func TestRegisteredRootUsesServiceExecutionInput(t *testing.T) {
 	resolved, invocation := registeredPagingFixture()
 	compiled, err := registrycontract.Resolve(resolved)

@@ -190,8 +190,9 @@ service wiring, and connecting a model. For MCP, follow the
   [identifier and worker upgrade contract](docs/runtime.md#child-run-identifiers-and-worker-upgrades).
 - **Human input and approvals.** Save a pending question or confirmation and
   continue from the host's answer. Direct and registered operations share durable
-  continuation submission and completion. Hosts supply each successor workflow's
-  Memo explicitly; recovery preserves it and rejects changed answers or metadata.
+  continuation submission and completion. A registered confirmation template
+  uses the tool's result schema to encode a denial. Hosts supply each successor
+  workflow's Memo. Recovery preserves it and rejects changes to answers or metadata.
   Canceling a root question with no saved child or remote work closes its
   continuation while preserving the original
   suspended result. Text-only runs exclude interactive tools. Hosts can apply the
@@ -399,6 +400,17 @@ malformed binding still stops planning. Every member of a page chain is checked
 before an unavailable chain is omitted. The returned declarations let new pages
 verify their saved declarations while using current input and paging rules,
 including after a tool description changes. See [static tool binding](docs/tool_search.md#bind-generated-service-tools).
+
+### Independent service start records
+
+A registered service start saves only the selected tool's execution contract,
+so a large catalog does not enlarge each start. Service workers also read the
+complete Registry binding saved by earlier versions. Upgrade workers before
+submitters. A host can check a start with `ValidateToolOperation` or
+`ValidateOneShotToolOperation` before it saves the request; an oversized request
+returns `engine.PayloadSizeError`. See
+[service start records](docs/runtime.md#service-start-records) and
+[validation before saving](docs/runtime.md#validate-a-registered-start-before-saving-it).
 
 ## Learn more
 

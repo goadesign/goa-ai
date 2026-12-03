@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"text/template"
@@ -194,13 +195,10 @@ func TestScheduledCallHintRejectsEmptyOverride(t *testing.T) {
 }
 
 func TestScheduledCallHintStoredAndStreamedOnce(t *testing.T) {
-	for _, dynamic := range []bool{false, true} {
-		name := "static"
-		if dynamic {
-			name = "registry"
-		}
+	for _, name := range []string{"static", "registry", "service"} {
 		t.Run(name, func(t *testing.T) {
 			toolID := tools.Ident("runtime.hints.test.stored." + name)
+			dynamic := name != "static"
 			sink := &hintRecordingStreamSink{}
 			overrideCalls := 0
 			rt := New(newTestStore(), WithStream(sink, stream.AgentDebugProfile()),
@@ -211,7 +209,12 @@ func TestScheduledCallHintStoredAndStreamedOnce(t *testing.T) {
 					},
 				}))
 			rt.toolSpecs[toolID] = newTypedHintSpec(toolID)
-			event := hooks.NewToolCallScheduledEvent("run", genrunidentity.RunSubject{Executor: genrunidentity.NewRunExecutorAgent(genrunidentity.RunExecutorBranchAgent("svc.agent"))}, "session", toolID,
+			subject := genrunidentity.RunSubject{Executor: genrunidentity.NewRunExecutorAgent(genrunidentity.RunExecutorBranchAgent("svc.agent"))}
+			if name == "service" {
+				// A service run started before ServiceContract keeps its direct binding.
+				subject.Executor = genrunidentity.NewRunExecutorServiceTool(&genrunidentity.ServiceToolSubject{Registry: "company", Tool: toolID.String()})
+			}
+			event := hooks.NewToolCallScheduledEvent("run", subject, "session", toolID,
 				"call", rawjson.Message(`{"resolution":"hourly"}`), "queue", "", 0)
 			want := "Stored override"
 			if dynamic {
@@ -243,6 +246,49 @@ func TestScheduledCallHintStoredAndStreamedOnce(t *testing.T) {
 			} else {
 				assert.Equal(t, 1, overrideCalls)
 			}
+		})
+	}
+}
+
+// A producer-set hint is saved and streamed unchanged, with or without the
+// direct binding of a service run started before ServiceContract.
+func TestScheduledCallPreservesProducerHint(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			tool := tools.Ident("records.find")
+			subject := genrunidentity.RunSubject{
+				Executor: genrunidentity.NewRunExecutorServiceTool(&genrunidentity.ServiceToolSubject{Registry: "registry", Tool: string(tool)}),
+			}
+			event := hooks.NewToolCallScheduledEvent("run", subject, "session", tool,
+				"call", rawjson.Message(`{"value":1}`), "queue", "", 0)
+			if legacy {
+				resolved, err := registrycontract.Resolve(testRuntimeRegistryResolution(string(tool), strings.Repeat("a", 64)))
+				require.NoError(t, err)
+				event.Registry, err = resolved.Select("registry", tool)
+				require.NoError(t, err)
+			}
+			event.DisplayHint = "Read the selected records"
+			record, err := hooks.EncodeToRecordInput(event, hooks.EncodeOptions{EventKey: "call", TimestampMS: 1})
+			require.NoError(t, err)
+
+			sink := &hintRecordingStreamSink{}
+			rt := New(newTestStore(), WithStream(sink, stream.AgentDebugProfile()))
+			_, err = rt.recordResult(t.Context(), record)
+			require.NoError(t, err)
+			require.Len(t, sink.events, 1)
+			streamed, ok := sink.events[0].(stream.ToolStart)
+			require.True(t, ok)
+			assert.Equal(t, event.DisplayHint, streamed.Data.DisplayHint)
+
+			page, err := rt.Store.ListRunRecords(t.Context(), "run", "", 10)
+			require.NoError(t, err)
+			require.Len(t, page.Events, 2)
+			saved, err := hooks.DecodeRunlogEvent(page.Events[1])
+			require.NoError(t, err)
+			scheduled, ok := saved.(*hooks.ToolCallScheduledEvent)
+			require.True(t, ok)
+			assert.Equal(t, event.DisplayHint, scheduled.DisplayHint)
+			assert.Equal(t, legacy, scheduled.Registry != nil)
 		})
 	}
 }

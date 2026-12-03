@@ -6,6 +6,7 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 
@@ -15,7 +16,9 @@ import (
 	"goa.design/goa-ai/internal/registrycall"
 	"goa.design/goa-ai/runtime/agent/api"
 	"goa.design/goa-ai/runtime/agent/engine"
+	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/storage"
+	"goa.design/goa-ai/runtime/agent/tools"
 	"goa.design/goa-ai/runtime/toolregistry"
 )
 
@@ -62,8 +65,27 @@ func (r *Runtime) executeRegisteredRootActivity(ctx context.Context, input *api.
 	}
 	request := accepted.RegisteredInvocation
 	subject, _ := accepted.Subject.Executor.AsServiceTool()
-	if input.TextOnly != (accepted.Policy != nil && accepted.Policy.TextOnly) || input.RunID != root.RunID || input.ToolName.String() != subject.Tool || input.SessionID != accepted.SessionID || !reflect.DeepEqual(input.Subject, accepted.Subject) || !reflect.DeepEqual(input.Invocation, *request.Invocation) || !reflect.DeepEqual(input.Registry, accepted.ToolRegistry) || !reflect.DeepEqual(input.Labels, accepted.Labels) || !bytes.Equal(input.OriginalArguments, request.Arguments) || !bytes.Equal(input.Payload, request.Arguments) {
+	if input.TextOnly != (accepted.Policy != nil && accepted.Policy.TextOnly) ||
+		input.RunID != root.RunID ||
+		input.ToolName.String() != subject.Tool ||
+		input.SessionID != accepted.SessionID ||
+		!reflect.DeepEqual(input.Subject, accepted.Subject) ||
+		!reflect.DeepEqual(input.Invocation, *request.Invocation) ||
+		!reflect.DeepEqual(input.Labels, accepted.Labels) {
 		return nil, engine.MarkActivityErrorNonRetryable(errors.New("registered activity changed original execution identity or input"))
+	}
+	if accepted.ToolRegistry != nil {
+		canonicalArgs, marshalErr := json.Marshal(rawjson.Message(request.Arguments))
+		if marshalErr != nil {
+			return nil, engine.MarkActivityErrorNonRetryable(marshalErr)
+		}
+		if !reflect.DeepEqual(input.Registry, accepted.ToolRegistry) ||
+			(!bytes.Equal(input.OriginalArguments, canonicalArgs) && !bytes.Equal(input.OriginalArguments, request.Arguments)) ||
+			(!bytes.Equal(input.Payload, canonicalArgs) && !bytes.Equal(input.Payload, request.Arguments)) {
+			return nil, engine.MarkActivityErrorNonRetryable(errors.New("registered activity changed original execution identity or input"))
+		}
+	} else if input.Registry != nil || len(input.OriginalArguments) != 0 || len(input.Payload) != 0 {
+		return nil, engine.MarkActivityErrorNonRetryable(errors.New("registered activity cannot duplicate saved contract or arguments"))
 	}
 	if err := toolregistry.ValidateExecution(input.ExecutionSequence, input.ExecutionContinuation, input.TextOnly); err != nil {
 		return nil, engine.MarkActivityErrorNonRetryable(err)
@@ -72,11 +94,11 @@ func (r *Runtime) executeRegisteredRootActivity(ctx context.Context, input *api.
 	if err != nil {
 		return nil, err
 	}
-	executor, err := registrycall.New(registrycall.NewResolvedClient(connection.client, resolution.Registered.RegistrationToken, subject.Tool), connection.pulse, resolution.Registered.Toolset.Name, registryExecutionSpecs(resolution.Specs), r.registryCallOptions...)
+	executor, err := registrycall.New(registrycall.NewResolvedClient(connection.client, resolution.RegistrationToken, subject.Tool), connection.pulse, resolution.Toolset, registryExecutionSpecs{tools.Ident(subject.Tool): resolution.Spec}, r.registryCallOptions...)
 	if err != nil {
 		return nil, err
 	}
-	call := &ToolCall{TextOnly: input.TextOnly, Name: input.ToolName, Payload: input.Payload, ModelPayload: input.OriginalArguments, Registry: input.Registry, RunID: root.RunID, Subject: input.Subject, SessionID: input.SessionID, ToolCallID: input.ToolCallID, Labels: input.Labels, ExecutionSequence: input.ExecutionSequence, ExecutionContinuation: input.ExecutionContinuation}
+	call := &ToolCall{TextOnly: input.TextOnly, Name: input.ToolName, Payload: request.Arguments, ModelPayload: request.Arguments, Registry: accepted.ToolRegistry, RunID: root.RunID, Subject: input.Subject, SessionID: input.SessionID, ToolCallID: input.ToolCallID, Labels: input.Labels, ExecutionSequence: input.ExecutionSequence, ExecutionContinuation: input.ExecutionContinuation}
 	meta := &toolregistry.ToolCallMeta{TextOnly: input.TextOnly, RunID: root.RunID, SessionID: input.SessionID, ToolCallID: input.ToolCallID, Labels: cloneLabels(input.Labels)}
 	output, err := executor.Execute(ctx, meta, call)
 	if err != nil {
@@ -93,7 +115,7 @@ func (r *Runtime) executeRegisteredRootActivity(ctx context.Context, input *api.
 	// The shared decoder validates final result and server-only data against the
 	// retained declaration before the workflow observes a final tool result.
 	decoded := executor.DecodeCompletedResult(call, meta, output)
-	event, err := encodeToolEvent(decoded, *call, r.callSpecLookup(*call))
+	event, err := encodeToolEventForSpec(decoded, resolution.Spec)
 	if err != nil {
 		return nil, err
 	}

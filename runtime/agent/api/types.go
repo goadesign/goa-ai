@@ -85,9 +85,13 @@ type (
 		// Delegated calls retain ToolRegistry instead; callers cannot supply both.
 		Operation *genregistry.ToolSchema `json:",omitempty"` //nolint:tagliatelle // Saved records retain Go field names.
 
-		// ToolRegistry retains the exact registered declaration for an independent
-		// registered operation or delegated call. Direct Agent operations omit it.
+		// ToolRegistry retains the exact registered declaration for a registered
+		// Agent operation, delegated call, or legacy independent service run.
 		ToolRegistry *tools.RegistryBinding `json:",omitempty"` //nolint:tagliatelle // Persisted records retain Go field names.
+
+		// ServiceContract retains the selected execution contract for an independent
+		// service operation. It excludes ToolRegistry, Operation, and Continuation.
+		ServiceContract rawjson.Message `json:",omitempty"` //nolint:tagliatelle // Persisted records retain Go field names.
 
 		// SeedEndID identifies this run's exact published initial history.
 		SeedEndID string
@@ -611,8 +615,9 @@ type (
 		ExecutionSequence uint64
 		// TextOnly is derived from the accepted run policy and disables UI interaction.
 		TextOnly bool `json:",omitempty"` //nolint:tagliatelle // Saved execution records retain Go field names.
-		// Registry retains the exact registered contract selected for this call.
-		// It is runtime-owned and absent for statically compiled tools.
+		// Registry retains the binding for an Agent registry call or a legacy
+		// service root. Local tools and service roots using RunInput.ServiceContract
+		// leave it nil. The Subject identifies the registry and tool of a service root.
 		Registry *tools.RegistryBinding
 		// Name is the fully-qualified tool identifier the runtime will execute.
 		Name tools.Ident
@@ -1055,8 +1060,9 @@ type (
 		ExecutionSequence uint64
 		// TextOnly is derived from the accepted run policy and disables UI interaction.
 		TextOnly bool `json:",omitempty"` //nolint:tagliatelle // Saved execution records retain Go field names.
-		// Registry carries the selected registration into the execution activity.
-		// Static tool calls leave it absent.
+		// Registry carries the binding for an Agent registry call or a legacy
+		// service root. It is nil for local tools and service roots whose activity
+		// loads RunInput.ServiceContract from the saved start.
 		Registry *tools.RegistryBinding
 		// RunID identifies the run that first issued this invocation. Later Task
 		// and input operations retain it; the workflow owns new result records.
