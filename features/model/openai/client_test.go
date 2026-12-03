@@ -137,7 +137,7 @@ func TestOpenAIOutputLimited(t *testing.T) {
 		})
 		require.NoError(t, err)
 		defer func() {
-			_ = streamer.Close()
+			assert.NoError(t, streamer.Close())
 		}()
 		var chunks []model.Chunk
 		for {

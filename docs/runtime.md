@@ -973,7 +973,8 @@ documented model contract:
 - **Local `CountTokens` estimate**: Ergo uses the adapter's local byte-based
   estimator (`Exact=false`). Because multi-turn requests serialize opaque
   replayed `encrypted_content` into the request payload, `CountTokens` counts
-  those envelope bytes and overestimates actual provider input tokens.
+  those envelope bytes and can overestimate actual provider input tokens, while
+  still providing no guaranteed upper bound.
 
 ### Upgrading injected OpenAI clients
 
