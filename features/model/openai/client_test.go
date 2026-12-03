@@ -69,6 +69,102 @@ func TestOpenAIOutputLimited(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.False(t, translated.OutputLimited)
+
+	// An incomplete response whose output budget was exhausted during reasoning
+	// emits only the reasoning item without assistant text.
+	reasoningOnlyJSON := `{
+		"id":"resp_reasoning_limited",
+		"model":"us.amazon.ergo-1.0",
+		"status":"incomplete",
+		"incomplete_details":{"reason":"max_output_tokens"},
+		"usage":{
+			"input_tokens":114,
+			"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},
+			"output_tokens":256,
+			"output_tokens_details":{"reasoning_tokens":256},
+			"total_tokens":370
+		},
+		"output":[` + bedrockReasoning + `]
+	}`
+	t.Run("reasoning_only_unary", func(t *testing.T) {
+		client, err := New(Options{
+			DefaultModel: "us.amazon.ergo-1.0",
+			transport:    &mockTransport{completeResponse: mustResponse(t, reasoningOnlyJSON)},
+		})
+		require.NoError(t, err)
+		got, err := client.Complete(context.Background(), &model.Request{
+			Messages: []*model.Message{{
+				Role:  model.ConversationRoleUser,
+				Parts: []model.Part{model.TextPart{Text: "Solve step by step."}},
+			}},
+			MaxTokens: 256,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "max_output_tokens", got.StopReason)
+		assert.True(t, got.OutputLimited)
+		assert.Equal(t, 256, got.Usage.OutputTokens)
+		assert.Empty(t, got.ToolCalls())
+		require.Len(t, got.Content, 1)
+		assert.Equal(t, model.ConversationRoleAssistant, got.Content[0].Role)
+		require.Len(t, got.Content[0].Parts, 1)
+		thinking, ok := got.Content[0].Parts[0].(model.ThinkingPart)
+		require.True(t, ok)
+		assert.True(t, thinking.Final)
+		assert.Equal(t, []byte(`opaque+/=\unchanged`), thinking.Redacted)
+		assert.Equal(t, []string{bedrockReasoning}, got.Content[0].Meta[openAIReasoningItemsMetaKey])
+	})
+	t.Run("reasoning_only_stream", func(t *testing.T) {
+		stream := &mockStream{
+			events: []responses.ResponseStreamEventUnion{
+				mustStreamEvent(t, `{
+					"type":"response.incomplete",
+					"sequence_number":1,
+					"response":`+reasoningOnlyJSON+`
+				}`),
+			},
+		}
+		client, err := New(Options{
+			DefaultModel: "us.amazon.ergo-1.0",
+			transport:    &mockTransport{stream: stream},
+		})
+		require.NoError(t, err)
+		streamer, err := client.Stream(context.Background(), &model.Request{
+			Messages: []*model.Message{{
+				Role:  model.ConversationRoleUser,
+				Parts: []model.Part{model.TextPart{Text: "Solve step by step."}},
+			}},
+			MaxTokens: 256,
+		})
+		require.NoError(t, err)
+		defer func() {
+			_ = streamer.Close()
+		}()
+		var chunks []model.Chunk
+		for {
+			chunk, recvErr := streamer.Recv()
+			if errors.Is(recvErr, io.EOF) {
+				break
+			}
+			require.NoError(t, recvErr)
+			chunks = append(chunks, chunk)
+		}
+		require.Len(t, chunks, 3)
+		thinkingChunk, ok := chunks[0].(model.ThinkingChunk)
+		require.True(t, ok)
+		require.Len(t, thinkingChunk.Message.Parts, 1)
+		assert.Equal(t, []byte(`opaque+/=\unchanged`), thinkingChunk.Message.Parts[0].(model.ThinkingPart).Redacted)
+		assert.Equal(t, 370, chunks[1].(model.UsageChunk).Usage.TotalTokens)
+		stop := chunks[2].(model.StopChunk)
+		assert.Equal(t, "max_output_tokens", stop.Reason)
+		assert.True(t, stop.OutputLimited)
+		got := streamer.Response()
+		require.NotNil(t, got)
+		assert.True(t, got.OutputLimited)
+		assert.Equal(t, "max_output_tokens", got.StopReason)
+		require.Len(t, got.Content, 1)
+		require.Len(t, got.Content[0].Parts, 1)
+		assert.Equal(t, []string{bedrockReasoning}, got.Content[0].Meta[openAIReasoningItemsMetaKey])
+	})
 }
 
 // mustOpenAIToolInput compiles a static test schema.

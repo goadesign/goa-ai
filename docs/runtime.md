@@ -869,12 +869,13 @@ after a failure.
 These constructors share full ordered transcript encoding, text and tool-call
 streaming, provider-issued tool IDs, reversible tool names, encrypted reasoning
 replay and the existing logical model classes. Enabling thinking uses the
-configured `low`, `medium` or `high` effort, requests a reasoning summary,
-and rejects budgeted or interleaved thinking. Every stateless request explicitly
-includes `reasoning.encrypted_content`, even with absent or disabled thinking;
-returned encrypted content is preserved for replay without selecting an effort.
-The model ID remains caller-owned; for example, use
-`global.openai.gpt-5.6-terra` where that Bedrock inference profile is available.
+configured `low`, `medium`, `high`, `xhigh`, or `max` effort, requests a
+reasoning summary, and rejects budgeted or interleaved thinking. Every stateless
+request explicitly includes `reasoning.encrypted_content`, even with absent or
+disabled thinking; returned encrypted content is preserved for replay without
+selecting an effort. The model ID remains caller-owned; for example, use
+`global.openai.gpt-5.6-terra` or `us.amazon.ergo-1.0` where those Bedrock
+inference profiles are available.
 
 `Options.DisabledThinkingEffort` optionally maps an explicit
 `Thinking: &model.ThinkingOptions{Enable: false}` to `reasoning.effort:"none"`.
@@ -939,7 +940,40 @@ be resolved separately before switching its production model.
 The provider contract follows the [official Go SDK Bedrock
 configuration](https://github.com/openai/openai-go/blob/v3.56.0/bedrock/bedrock.go),
 the [AWS Terra model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-terra.html),
+the [AWS Amazon Ergo 1.0 model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html),
 and [AWS explicit prompt caching](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html).
+
+#### Amazon Ergo 1.0 on Bedrock Responses
+
+Amazon Ergo 1.0 runs through `openai.NewBedrock*` without model-specific
+branches in the adapter. Configure clients routing to Ergo for the provider's
+documented model contract:
+
+- **Inference profile IDs**: invoke Ergo with an inference profile such as
+  `us.amazon.ergo-1.0` or `global.amazon.ergo-1.0`. Bedrock rejects direct
+  on-demand invocation of the bare foundation model ID (`amazon.ergo-1.0`).
+- **Always-on reasoning and effort**: Ergo always performs reasoning and returns
+  encrypted reasoning content that the adapter preserves for replay. Enabled
+  thinking (`Request.Thinking.Enable: true`) accepts `low`, `medium`, `high`,
+  `xhigh`, and `max` through `Options.ThinkingEffort` and returns reasoning
+  summaries alongside encrypted content. Bedrock rejects
+  `reasoning.effort:"none"` with HTTP 400 (`unsupported_value`), so leave
+  `Options.DisabledThinkingEffort` unset on any client that routes to Ergo.
+- **Temperature**: Ergo accepts `temperature` only with the value `1` and
+  rejects other values with HTTP 400 (`invalid_value`). Leave
+  `Options.Temperature` and `Request.Temperature` unset.
+- **Output limit and `OutputLimited`**: reasoning shares the `max_output_tokens`
+  budget. When a small output cap is exhausted during reasoning before visible
+  text is emitted, Bedrock returns `status:"incomplete"` with
+  `incomplete_details.reason:"max_output_tokens"` and a reasoning-only output
+  item. The adapter reports `StopReason:"max_output_tokens"`,
+  `OutputLimited:true`, and no visible text for ordinary calls, and
+  `OutputValidationOutputLimited` for unary `StructuredOutput`. AWS recommends
+  configuring an output limit of at least `8,192` tokens for Ergo.
+- **Local `CountTokens` estimate**: Ergo uses the adapter's local byte-based
+  estimator (`Exact=false`). Because multi-turn requests serialize opaque
+  replayed `encrypted_content` into the request payload, `CountTokens` counts
+  those envelope bytes and overestimates actual provider input tokens.
 
 ### Upgrading injected OpenAI clients
 
