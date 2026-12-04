@@ -146,7 +146,7 @@ func TestCompressCountsCompleteRequestAtEveryRetentionBoundary(t *testing.T) {
 		Tools:       fitTools(),
 		MaxTokens:   500,
 		Temperature: 0.4,
-		Thinking:    &model.ThinkingOptions{Enable: true, BudgetTokens: 80},
+		Thinking:    &model.ThinkingOptions{Effort: model.ThinkingEffortMedium},
 		Cache:       &model.CacheOptions{AfterSystem: true, AfterTools: true},
 	}
 	before := canonicalHistory(t, req.Messages)

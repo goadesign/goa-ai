@@ -43,7 +43,7 @@ func TestThinkingOptionsValidate(t *testing.T) {
 		{
 			name:    "unknown effort",
 			options: ThinkingOptions{Effort: "extreme"},
-			wantErr: `unknown thinking effort "extreme"`,
+			wantErr: `unknown thinking effort "extreme"; use one of "default", "none", "minimal", "low", "medium", "high", "xhigh", "max"`,
 		},
 		{
 			name:    "case differs",

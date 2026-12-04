@@ -222,7 +222,7 @@ func TestRuntimeModelWrappersCloseStreamsReturnedWithErrors(t *testing.T) {
 		{
 			name: "cache policy",
 			wrap: func(inner model.Client) model.Client {
-				return newRequestConfiguredClient(inner, CachePolicy{AfterSystem: true}, nil, "service.agent", nil, nil)
+				return newRequestConfiguredClient(inner, nil, CachePolicy{AfterSystem: true}, nil, "service.agent", nil, nil)
 			},
 		},
 		{
@@ -1857,7 +1857,7 @@ func TestPlannerAndCacheClientsDropResponsesReturnedWithErrors(t *testing.T) {
 	require.Nil(t, response)
 	require.ErrorIs(t, err, providerErr)
 
-	cacheClient := newRequestConfiguredClient(inner, CachePolicy{AfterSystem: true}, nil, "service.agent", nil, nil)
+	cacheClient := newRequestConfiguredClient(inner, nil, CachePolicy{AfterSystem: true}, nil, "service.agent", nil, nil)
 	response, err = cacheClient.Complete(t.Context(), &model.Request{})
 	require.Nil(t, response)
 	require.ErrorIs(t, err, providerErr)

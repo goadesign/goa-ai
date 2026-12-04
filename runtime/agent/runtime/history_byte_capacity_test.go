@@ -246,7 +246,7 @@ func TestCompressRequestByteCapacityFinalCallIsIndependent(t *testing.T) {
 				counts: []fitCount{{err: model.ErrRequestByteCapacity}, {tokens: 50}, {tokens: 100}, {tokens: 150}, {tokens: 180}},
 			}}
 			base := historyTestClient(t, provider)
-			client := newRequestConfiguredClient(base, CachePolicy{}, Compress(historyTestClient(t, summary), HistoryCompressionConfig{CompressAtMaxInputTokens: 200, KeepMaxTurns: 3}), "synthetic.agent", request.Messages, nil)
+			client := newRequestConfiguredClient(base, nil, CachePolicy{}, Compress(historyTestClient(t, summary), HistoryCompressionConfig{CompressAtMaxInputTokens: 200, KeepMaxTurns: 3}), "synthetic.agent", request.Messages, nil)
 			var err error
 			if stream {
 				var result model.Streamer
@@ -282,7 +282,7 @@ func capacityHistoryRequest() *model.Request {
 	return &model.Request{
 		Model: "synthetic-history", ModelClass: model.ModelClassSmall,
 		Messages: messages, Tools: fitTools(), MaxTokens: 777, Temperature: 0.25,
-		Thinking:   &model.ThinkingOptions{Enable: true, BudgetTokens: 400},
+		Thinking:   &model.ThinkingOptions{Effort: model.ThinkingEffortHigh, Summaries: true},
 		Cache:      &model.CacheOptions{AfterSystem: true, AfterTools: true},
 		ToolChoice: &model.ToolChoice{Mode: "auto"},
 	}

@@ -106,7 +106,18 @@ func (o ThinkingOptions) Validate() error {
 			ThinkingEffortDefault,
 		)
 	default:
-		return fmt.Errorf("unknown thinking effort %q", o.Effort)
+		return fmt.Errorf(
+			"unknown thinking effort %q; use one of %q, %q, %q, %q, %q, %q, %q, %q",
+			o.Effort,
+			ThinkingEffortDefault,
+			ThinkingEffortNone,
+			ThinkingEffortMinimal,
+			ThinkingEffortLow,
+			ThinkingEffortMedium,
+			ThinkingEffortHigh,
+			ThinkingEffortXHigh,
+			ThinkingEffortMax,
+		)
 	}
 }
 
