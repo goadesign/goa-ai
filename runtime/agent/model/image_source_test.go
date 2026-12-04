@@ -76,7 +76,7 @@ func TestImageSourceCountCompleteStreamUseSameOwnedInput(t *testing.T) {
 	require.NoError(t, err)
 	request := &Request{
 		Model: "fixture", MaxTokens: 41, Temperature: 0.2,
-		Thinking: &ThinkingOptions{Enable: true, BudgetTokens: 9},
+		Thinking: &ThinkingOptions{Effort: ThinkingEffortHigh, Summaries: true},
 		Cache:    &CacheOptions{AfterSystem: true},
 		Messages: []*Message{{Role: ConversationRoleUser, Parts: []Part{
 			TextPart{Text: "Inspect this exact image."},

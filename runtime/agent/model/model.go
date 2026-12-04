@@ -614,7 +614,8 @@ type (
 		// Stream requests streaming responses when true and supported.
 		Stream bool
 
-		// Thinking configures provider-specific reasoning behavior.
+		// Thinking is the caller's reasoning choice. Nil means no choice was
+		// made; see ThinkingOptions.
 		Thinking *ThinkingOptions
 
 		// StructuredOutput constrains the final assistant JSON when supported.
@@ -722,19 +723,6 @@ type (
 		// OutputLimited reports that the provider stopped because generated
 		// output reached its configured token or context limit.
 		OutputLimited bool
-	}
-
-	// ThinkingOptions configures provider thinking behavior.
-	ThinkingOptions struct {
-		// Enable turns provider thinking features on when supported.
-		Enable bool
-
-		// Interleaved requests interleaved thinking and assistant content when
-		// supported.
-		Interleaved bool
-
-		// BudgetTokens caps the number of thinking tokens when supported.
-		BudgetTokens int
 	}
 
 	// CacheOptions configures prompt caching behavior for a request. Provider
