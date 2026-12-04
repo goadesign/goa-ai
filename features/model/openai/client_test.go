@@ -1852,6 +1852,46 @@ func TestOpenAIStreamerRejectsSchemaInvalidStructuredOutput(t *testing.T) {
 	require.Nil(t, streamer.Response())
 }
 
+func TestOpenAIStreamerRetainsFailedResponseUsage(t *testing.T) {
+	stream := &mockStream{events: []responses.ResponseStreamEventUnion{mustStreamEvent(t, `{
+		"type":"response.failed",
+		"response":{
+			"status":"failed",
+			"model":"gpt-5.4",
+			"output":[],
+			"error":{"code":"server_error","message":"provider stopped"},
+			"usage":{"input_tokens":7,"output_tokens":2,"total_tokens":9}
+		}
+	}`)}}
+	client, err := New(Options{
+		DefaultModel: "gpt-5.4",
+		transport:    &mockTransport{stream: stream},
+	})
+	require.NoError(t, err)
+	streamer, err := client.Stream(t.Context(), &model.Request{
+		Messages: []*model.Message{{
+			Role:  model.ConversationRoleUser,
+			Parts: []model.Part{model.TextPart{Text: "Ping"}},
+		}},
+	})
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, streamer.Close()) }()
+
+	chunk, err := streamer.Recv()
+
+	assert.Nil(t, chunk)
+	require.ErrorContains(t, err, "provider stopped")
+	_, providerFailure := model.AsProviderError(err)
+	assert.True(t, providerFailure)
+	usage := model.UsageFromError(err)
+	require.NotNil(t, usage)
+	assert.Equal(t, 7, usage.InputTokens)
+	assert.Equal(t, 2, usage.OutputTokens)
+	assert.Equal(t, 9, usage.TotalTokens)
+	assert.False(t, model.UsageIncompleteFromError(err))
+	assert.Nil(t, streamer.Response())
+}
+
 func TestOpenAIStreamerClosesProviderStreamOnce(t *testing.T) {
 	cleanupErr := errors.New("openai cleanup failed")
 	providerStream := &mockStream{
