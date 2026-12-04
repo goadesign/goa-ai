@@ -314,49 +314,6 @@ func TestEncodeMessagesToolUseIDMappingIsBijective(t *testing.T) {
 	require.Equal(t, "t1", aws.ToString(second.Value.ToolUseId))
 }
 
-func TestClientPrepareRequestFailsOnMissingThinkingInToolLoop(t *testing.T) {
-	client := &provider{
-		defaultModel: "anthropic.claude-3-7-sonnet",
-		maxTok:       32,
-		temp:         0.0,
-	}
-
-	_, err := client.prepareRequest(&model.Request{
-		Messages: []*model.Message{
-			{
-				Role: model.ConversationRoleAssistant,
-				Parts: []model.Part{
-					model.TextPart{Text: "Need the sales data first."},
-					model.ToolUsePart{
-						ID:    "call_1",
-						Name:  "reports.summarize",
-						Input: rawjson.Message(`{"query":"sales"}`),
-					},
-				},
-			},
-			{
-				Role: model.ConversationRoleUser,
-				Parts: []model.Part{
-					model.ToolResultPart{
-						ToolUseID: "call_1",
-						Content:   map[string]any{"status": "ok"},
-					},
-				},
-			},
-		},
-		Tools: []*model.ToolDefinition{{
-			Name:        "reports.summarize",
-			Description: "Run an analysis.",
-			Input:       mustBedrockToolInput(t, rawjson.Message(`{"type":"object"}`)),
-		}},
-		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			BudgetTokens: 4096,
-		},
-	})
-	require.ErrorContains(t, err, "must start with thinking")
-}
-
 func TestClientPrepareRequestSanitizesHistoryOnlyToolName(t *testing.T) {
 	client := &provider{
 		defaultModel: "test-model",
@@ -662,50 +619,36 @@ func TestEncodeMessages_AppendsSystemCacheCheckpoint(t *testing.T) {
 	}
 }
 
-func TestPrepareRequestPreservesMixedCallThinkingRestrictions(t *testing.T) {
-	for _, test := range []struct {
-		name    string
-		modelID string
-		wantErr string
-	}{
-		{name: "adaptive", modelID: "us.anthropic.claude-opus-4-7"},
-		{name: "manual", modelID: "anthropic.claude-3-7-sonnet", wantErr: "must start with thinking"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			messages := []*model.Message{
-				{Role: model.ConversationRoleAssistant, Parts: []model.Part{
-					model.ThinkingPart{Text: "Read the requested record.", Signature: "synthetic-signature", Final: true},
-					model.ToolUsePart{ID: "provider-call", Name: "records.lookup", Input: rawjson.Message(`{"query":"requested"}`)},
-				}},
-				{Role: model.ConversationRoleAssistant, Parts: []model.Part{
-					model.ToolUsePart{ID: "execution-call", Name: "records.lookup", Input: rawjson.Message(`{"query":"additional"}`)},
-				}},
-				{Role: model.ConversationRoleUser, Parts: []model.Part{
-					model.ToolResultPart{ToolUseID: "provider-call", Content: "first result"},
-					model.ToolResultPart{ToolUseID: "execution-call", Content: "second result"},
-				}},
-			}
-			require.NoError(t, transcript.ValidatePlannerTranscript(messages))
-			before, err := transcript.EncodeRunLogDelta(messages)
-			require.NoError(t, err)
-			client := &provider{defaultModel: test.modelID, maxTok: 8192}
-			parts, err := client.prepareRequest(&model.Request{
-				Messages: messages,
-				Tools: []*model.ToolDefinition{{
-					Name: "records.lookup", Description: "Look up a record.",
-					Input: mustBedrockToolInput(t, rawjson.Message(`{"type":"object"}`)),
-				}},
-				Thinking: &model.ThinkingOptions{Enable: true, BudgetTokens: 4096},
-			})
-			if test.wantErr != "" {
-				require.ErrorContains(t, err, test.wantErr)
-			} else {
-				require.NoError(t, err)
-				require.True(t, parts.thinking.adaptive)
-			}
-			after, err := transcript.EncodeRunLogDelta(messages)
-			require.NoError(t, err)
-			assert.Equal(t, before, after)
-		})
+// TestPrepareRequestPreservesMixedCallTranscript keeps saved reasoning and
+// provider or execution tool calls intact across turns.
+func TestPrepareRequestPreservesMixedCallTranscript(t *testing.T) {
+	messages := []*model.Message{
+		{Role: model.ConversationRoleAssistant, Parts: []model.Part{
+			model.ThinkingPart{Text: "Read the requested record.", Signature: "synthetic-signature", Final: true},
+			model.ToolUsePart{ID: "provider-call", Name: "records.lookup", Input: rawjson.Message(`{"query":"requested"}`)},
+		}},
+		{Role: model.ConversationRoleAssistant, Parts: []model.Part{
+			model.ToolUsePart{ID: "execution-call", Name: "records.lookup", Input: rawjson.Message(`{"query":"additional"}`)},
+		}},
+		{Role: model.ConversationRoleUser, Parts: []model.Part{
+			model.ToolResultPart{ToolUseID: "provider-call", Content: "first result"},
+			model.ToolResultPart{ToolUseID: "execution-call", Content: "second result"},
+		}},
 	}
+	require.NoError(t, transcript.ValidatePlannerTranscript(messages))
+	before, err := transcript.EncodeRunLogDelta(messages)
+	require.NoError(t, err)
+	client := &provider{defaultModel: "us.anthropic.claude-opus-4-7", maxTok: 8192}
+	_, err = client.prepareRequest(&model.Request{
+		Messages: messages,
+		Tools: []*model.ToolDefinition{{
+			Name: "records.lookup", Description: "Look up a record.",
+			Input: mustBedrockToolInput(t, rawjson.Message(`{"type":"object"}`)),
+		}},
+		Thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortHigh},
+	})
+	require.NoError(t, err)
+	after, err := transcript.EncodeRunLogDelta(messages)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
 }

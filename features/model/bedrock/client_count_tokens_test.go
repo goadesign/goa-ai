@@ -199,7 +199,7 @@ func TestCountTokens_UsesConverseRequestPreparation(t *testing.T) {
 				)),
 			},
 		},
-		Thinking: &model.ThinkingOptions{Enable: true},
+		Thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortHigh},
 	}
 
 	count, err := client.CountTokens(context.Background(), req)
@@ -221,8 +221,7 @@ func TestCountTokens_UsesConverseRequestPreparation(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{
 		"thinking": {
-			"type": "adaptive",
-			"display": "summarized"
+			"type": "adaptive"
 		}
 	}`, string(fields))
 }
@@ -241,7 +240,7 @@ func TestCountTokensUsesStrictStructuredOutputTool(t *testing.T) {
 			Role:  model.ConversationRoleUser,
 			Parts: []model.Part{model.TextPart{Text: "judge this claim"}},
 		}},
-		Thinking: &model.ThinkingOptions{Enable: true},
+		Thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortHigh},
 		StructuredOutput: &model.StructuredOutput{
 			Name:        "eval_judgments",
 			Description: "One judgment for each supplied claim.",

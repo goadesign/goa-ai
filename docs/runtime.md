@@ -1035,27 +1035,30 @@ unchanged.
 
 ### Thinking and tool choice on Claude
 
-Adaptive thinking and forced tool choice are separate model capabilities.
-Models with older manual thinking accept tools selected with `auto` or `none`,
-but reject forced choices (`any` or one named tool) while thinking is enabled.
-Mythos Preview also rejects forced tool choice. On Bedrock, Fable 5.1 rejects
-`any` and `tool` with or without an explicit thinking configuration, as documented
-in the [AWS tool-use contract](https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-anthropic-claude-messages-tool-use.html).
-Both Bedrock adapters return `model.RequestValidationError` before inference or
-delegated counting for that combination. This local rejection carries no remote
-status, request ID, or usage and does not change the authored tool choice.
-Other Fable versions, direct Anthropic, and Vertex retain their existing checks.
-The Anthropic and Bedrock adapters resolve the model and the
-effective tool choice, including a private structured-output tool when needed,
-before sending the request. Unsupported combinations fail locally.
+Use `Request.Thinking` to choose how much Claude reasons and whether it
+returns a readable summary. On models that support adaptive thinking, an
+effort from `low` through `max` or a summary request enables adaptive mode.
+Choose `default` to use the provider's effort, or `none` to request the
+model's off setting. Converse sends explicit effort in Bedrock's output
+configuration. Token counting sends the thinking mode only. Claude models
+that require a manual budget return `model.ErrThinkingUnsupported` for
+requests to reason. Explicit thinking controls for bare `amazon.nova-…`
+model IDs also return this error.
+
+Forced tool choice is a separate capability. Mythos Preview rejects it. On
+Bedrock, Fable 5.1 rejects `any` and `tool` for every thinking setting. Both
+Bedrock adapters return `model.RequestValidationError` before inference or
+delegated counting for those choices. The adapters check the resolved model
+and the effective tool choice, including a private structured-output tool
+when needed. See the [AWS tool-use contract](https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-anthropic-claude-messages-tool-use.html).
 
 The direct Anthropic Messages adapter uses native structured output on Claude
 Sonnet, Opus, and Haiku 4.5 or later. On Bedrock, Claude 4.6 uses one private
 forced tool with `strict: true`, so Converse and Runtime `CountTokens` receive
-the same provider-enforced schema. Claude 4.5 retains native `OutputConfig`
-because its manual thinking mode cannot use forced tools. Other Claude model
-and transport combinations return `model.ErrStructuredOutputUnsupported`
-before inference when Bedrock cannot enforce the requested schema.
+the same provider-enforced schema. Claude 4.5 uses Bedrock's native JSON Schema
+output format. When Bedrock cannot enforce the requested schema for the
+selected Claude model and transport, the adapter returns
+`model.ErrStructuredOutputUnsupported` before inference.
 `bedrock.NewAnthropic` likewise accepts only native structured output that its
 Bedrock Messages endpoint can enforce. Sonnet 5 and Opus 5 are rejected instead
 of being converted to ordinary non-strict tools. Counting applies to the same
@@ -1090,12 +1093,14 @@ leaves the backing model unknown to the adapter. The bare foundation model ID
 Ergo accepts text input only. Converse supports system prompts, client-side
 tools, and JSON Schema output. See the [AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html).
 
-Ergo manages its own reasoning on every request. The adapter keeps reasoning
-opaque on both completion and streaming calls and preserves it for replay
-alongside tool calls and results. A thinking budget or interleaved option has
-no effect. The adapter leaves summaries off because Converse returns a signed
-summary in a unary response, while ConverseStream returns unsigned summary
-text in a separate block from the replayable reasoning.
+Ergo reasons on every request. Converse supports the provider's default
+effort and explicit `low`, `medium`, `high`, `xhigh`, and `max` effort.
+The adapter preserves opaque reasoning on both completion and streaming
+calls for replay alongside tool calls and results. Requests for `none`,
+`minimal`, or readable reasoning summaries return
+`model.ErrThinkingUnsupported`. ConverseStream emits unsigned summary
+text separately from the replayable reasoning, which the adapter cannot
+replay as a signed thinking block.
 
 Ergo spends part of the output allowance on reasoning. A low `MaxTokens` can
 produce a `max_tokens` stop with `OutputLimited` set and no answer text.
