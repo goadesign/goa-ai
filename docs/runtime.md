@@ -776,15 +776,23 @@ policy for calls through `PlannerModelClient`.
 | --- | --- |
 | `ThinkingOptions.Enable` | For `true`, select an effort the model supports. To leave the amount to the provider and request readable reasoning, use `default` with `Summaries: true`. For `false`, use `none` if the previous configuration explicitly disabled reasoning, or leave the choice open if it used the provider default. |
 | `ThinkingOptions.Interleaved` | Remove the flag. The provider manages reasoning during tool use. |
-| `ThinkingOptions.BudgetTokens`, `anthropic.Options.ThinkingBudget`, `vertex.AnthropicOptions.ThinkingBudget`, `vertex.Options.ThinkingBudget`, and `runtime.VertexConfig.ThinkingBudget` | Choose a supported effort. Effort values do not translate to a fixed token budget. |
+| `ThinkingOptions.BudgetTokens` and the `ThinkingBudget` fields on `anthropic.Options`, `bedrock.AnthropicOptions`, `vertex.AnthropicOptions`, `vertex.Options`, and `runtime.VertexConfig` | Choose a supported effort. Effort values do not translate to a fixed token budget. |
 | `openai.Options.ThinkingEffort` and `runtime.OpenAIConfig.ThinkingEffort` | Use `ThinkingOptions.Effort` for the request or policy. Set `Summaries` if the caller needs the readable summary. |
 | `openai.Options.DisabledThinkingEffort` and `vertex.Options.DisabledThinkingLevel` | Use `none` to request off on a model that supports it. To request the least reasoning a model offers, choose its lowest supported effort. |
 | `transcript.ValidateBedrock` | Remove the call. Bedrock Converse handles thinking with the provider's adaptive mode and allows tool turns without a leading thinking block. |
 
-Claude models that require manual budgets reject requests to reason. These
-include Claude 3, Opus and Sonnet before 4.6, and Haiku before 5. Use an adaptive
-Claude model for explicit reasoning with effort or summaries. The `none`
-setting still requests the selected model's off behavior where supported.
+The old enabled setting asked the provider for readable reasoning
+automatically. If your application displays or stores that text, set
+`Summaries: true` on the request or policy. Signed and encrypted reasoning
+returned by the provider can still be replayed with summaries disabled.
+
+The Anthropic Messages and Bedrock Converse adapters return
+`model.ErrThinkingUnsupported` before issuing a provider request when a
+recognized Claude model requires a manual budget and the caller asks it to
+reason. This includes Claude 3, Opus and Sonnet before 4.6, and Haiku before 5.
+Goa-AI no longer sends reasoning token budgets. Use an adaptive Claude model
+for explicit reasoning with effort or summaries. The `none` setting still
+requests the selected model's off behavior where supported.
 
 Upgrade model gateway clients and servers together. The gRPC
 `ThinkingOptions` message replaces `enable`, `interleaved`, and
