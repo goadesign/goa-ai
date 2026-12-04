@@ -370,7 +370,7 @@ provider call, engine start, or storage write.
 When a service needs a single, schema-constrained structured output from a model without any tool calls or workflow persistence (for example, generating a concise session title or parsing a natural-language filter into a struct), it declares a `Completion(name, description, func() { Return(ResultType) })` in the DSL (`dsl/completion.go`):
 
 - `codegen/agent` emits `gen/<svc>/completions/` with a canonical JSON Schema and typed `JSONCodec` for `ResultType`.
-- At runtime, `completion.Complete` / `completion.Stream` invokes the model with constrained decoding (`StructuredOutput` schema enforcement) and validates the response through the generated codec before returning the Go struct to the caller. These helpers preserve the caller's thinking choice: absent `Request.Thinking` leaves provider defaults unchanged, while an explicit choice passes through to the provider.
+- At runtime, `completion.Complete` / `completion.Stream` invokes the model with constrained decoding (`StructuredOutput` schema enforcement) and validates the response through the generated codec before returning the Go struct to the caller. These helpers preserve the caller's [per-request thinking choice](docs/runtime.md#thinking-effort).
 - Completion names must be 1–64 ASCII characters matching `^[A-Za-z0-9_-]+$` so they satisfy every model provider's structured-output schema name rules.
 
 ### Composable Prompt Management and Template Registry
@@ -479,10 +479,10 @@ Every event emitted during an agent turn flows through the in-process `hooks.Bus
 
 ### Provider Stream Integrity Contract
 
-Streaming model adapters (`features/model/bedrock`, `anthropic`, `openai`, `gemini`, `ollama`) enforce a strict state-machine contract over provider token streams before emitting `model.Chunk` values to the planner (`planner.ConsumeStream` / `PlannerModelClient`):
+Streaming adapters for Anthropic, Bedrock, OpenAI Responses, and Vertex enforce a strict state-machine contract over provider token streams before emitting `model.Chunk` values to the planner (`planner.ConsumeStream` / `PlannerModelClient`):
 
 1. **Complete Tool Call Assembly**: Provider adapters accumulate streamed JSON fragments for `ToolUse` blocks internally and emit a `ChunkTypeToolCall` only when the provider signals block completion and the JSON payload is syntactically complete. Truncated or malformed JSON tool deltas fail the stream immediately rather than reaching the tool decoder.
-2. **Cryptographic Thought Signatures**: When reasoning models (such as Claude 3.7+/4 with extended thinking or Gemini 2.5+ thinking) emit signed thinking blocks, the adapter preserves the exact `ThinkingPart.Signature` and `RedactedThinkingPart` byte payloads. `runtime/agent/transcript` replays these blocks unmodified in subsequent assistant turns so multi-turn tool loops never trigger provider signature-verification errors.
+2. **Cryptographic Thought Signatures**: When a reasoning model returns signed or redacted thinking, the adapter preserves the exact signature and opaque bytes in `ThinkingPart`. Subsequent requests to the same provider replay those blocks so the provider can verify them across tool turns.
 3. **Explicit Stop Reason and Usage Accounting**: Every valid model stream must close with an explicit `ChunkTypeStop` carrying the canonical stop reason (`end_turn`, `tool_use`, `max_tokens`, `content_filtered`) and reconciled token `Usage` (input, output, cache read, and cache write tokens). Premature EOF without a stop chunk is classified as a transport error.
 
 ### Model Clients, Adaptive Rate Limiting, and Capability Gates
@@ -490,7 +490,20 @@ Streaming model adapters (`features/model/bedrock`, `anthropic`, `openai`, `gemi
 - **Adaptive Token-Bucket Rate Limiter (`features/model/middleware`)**: `AdaptiveRateLimiter` wraps any `model.Client` with cluster-coordinated (Pulse `rmap`) or process-local AIMD (Additive Increase / Multiplicative Decrease) token budgeting:
   - Before invoking the model, `Reserve` estimates input token cost and acquires capacity from the shared token bucket.
   - When the stream finishes, `Settle` reconciles actual provider-reported token usage against the reservation and adjusts the target TPM (tokens per minute) rate—increasing linearly on sustained throughput and backing off multiplicatively when a provider returns `429 TooManyRequests` / throttling exceptions.
-- **Claude Capability Gates (`features/model/internal/claudecaps`)**: Centralizes model-family capability detection across Anthropic and AWS Bedrock Converse (such as whether the target Claude model version supports interleaved thinking, adaptive thinking budgets, tool-result image blocks, or `AfterTools` prompt cache breakpoints) so adapters fail fast or specialize requests deterministically at construction time.
+- **Claude Capability Gates (`features/model/internal/claudecaps`)**: Anthropic Messages and Bedrock Converse share model detection and thinking translation. The selected model determines the thinking mode, its off setting, and whether the adapter can ask it to reason. Each adapter encodes the result with its provider SDK. The same package owns model checks for capabilities such as structured output and forced tool choice.
+
+### Planner thinking policy
+
+An agent can declare its reasoning choice through `Thinking` in the run policy.
+Code generation carries that choice into registration, where the generated
+configuration can replace it for a deployment. The runtime validates and
+copies the registered policy. When a planner calls `PlannerModelClient`, the
+runtime fills in a nil `Request.Thinking` before history selection so the token
+counter can use the thinking mode for the destination request. The adapter omits
+effort from its counting request and translates the full choice for inference.
+Calls through `ModelClient`, typed completions, and history summaries use the
+thinking choice supplied on their own request. See [thinking effort](docs/runtime.md#thinking-effort)
+for the caller and upgrade contracts.
 
 ### GenAI Observability Contract
 
