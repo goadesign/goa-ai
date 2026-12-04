@@ -24,10 +24,10 @@ import (
 func TestResponsesSDKStatelessReplay(t *testing.T) {
 	for _, bedrock := range []bool{false, true} {
 		for _, streaming := range []bool{false, true} {
-			for _, thinking := range []string{"nil", "on", "off"} {
+			for _, thinking := range []string{"nil", "default", "on", "off"} {
 				t.Run(fmt.Sprintf("bedrock_%t/stream_%t/%s", bedrock, streaming, thinking), func(t *testing.T) {
 					var bodies [][]byte
-					client := newReplayTestClient(t, bedrock, Options{ThinkingEffort: "medium"}, bedrockRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					client := newReplayTestClient(t, bedrock, Options{}, bedrockRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 						body, err := io.ReadAll(req.Body)
 						if err != nil {
 							return nil, err
@@ -61,9 +61,12 @@ func TestResponsesSDKStatelessReplay(t *testing.T) {
 						require.NotNil(t, wire.Store)
 						assert.False(t, *wire.Store)
 						assert.Equal(t, []string{"reasoning.encrypted_content"}, wire.Include)
-						if thinking == "on" {
+						switch thinking {
+						case "on":
 							assert.JSONEq(t, `{"effort":"medium","summary":"auto"}`, string(wire.Reasoning))
-						} else {
+						case "off":
+							assert.JSONEq(t, `{"effort":"none"}`, string(wire.Reasoning))
+						default:
 							assert.Empty(t, wire.Reasoning)
 						}
 						if i == 1 {
@@ -123,10 +126,12 @@ func newReplayTestClient(t *testing.T, bedrock bool, opts Options, transport htt
 func replayTestRequest(thinking string) *model.Request {
 	req := &model.Request{Messages: []*model.Message{{Role: model.ConversationRoleUser, Parts: []model.Part{model.TextPart{Text: "Answer briefly."}}}}}
 	switch thinking {
+	case "default":
+		req.Thinking = &model.ThinkingOptions{Effort: model.ThinkingEffortDefault}
 	case "on":
-		req.Thinking = &model.ThinkingOptions{Enable: true}
+		req.Thinking = &model.ThinkingOptions{Effort: model.ThinkingEffortMedium, Summaries: true}
 	case "off":
-		req.Thinking = &model.ThinkingOptions{Enable: false}
+		req.Thinking = &model.ThinkingOptions{Effort: model.ThinkingEffortNone}
 	}
 	return req
 }

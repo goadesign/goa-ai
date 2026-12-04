@@ -47,8 +47,6 @@ type AnthropicOptions struct {
 	// features/model/internal/claudecaps.TemperatureSupported for the exact
 	// rule.
 	Temperature float64
-	// ThinkingBudget is the default thinking token budget.
-	ThinkingBudget int64
 }
 
 // NewAnthropicClient builds a validated Claude-on-Vertex model client using
@@ -87,12 +85,11 @@ func NewAnthropicProvider(ctx context.Context, opts AnthropicOptions) (model.Pro
 	// attaches for the direct API is accepted and ignored (live-verified
 	// via rawPredict usage.input_tokens, 2026-07-18).
 	inner, err := anthropicprovider.NewProvider(&client.Messages, anthropicprovider.Options{
-		DefaultModel:   opts.DefaultModel,
-		HighModel:      opts.HighModel,
-		SmallModel:     opts.SmallModel,
-		MaxTokens:      opts.MaxTokens,
-		Temperature:    opts.Temperature,
-		ThinkingBudget: opts.ThinkingBudget,
+		DefaultModel: opts.DefaultModel,
+		HighModel:    opts.HighModel,
+		SmallModel:   opts.SmallModel,
+		MaxTokens:    opts.MaxTokens,
+		Temperature:  opts.Temperature,
 	})
 	if err != nil {
 		return nil, err

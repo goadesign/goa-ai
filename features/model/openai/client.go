@@ -55,19 +55,8 @@ type (
 		MaxCompletionTokens int
 
 		// Temperature is the default sampling temperature used when
-		// Request.Temperature is zero.
+		// Request.Temperature is zero and reasoning is not requested.
 		Temperature float32
-
-		// ThinkingEffort configures the OpenAI reasoning effort used when
-		// Request.Thinking.Enable is true. Supported values are "low", "medium",
-		// "high", "xhigh", and "max".
-		ThinkingEffort string
-
-		// DisabledThinkingEffort configures the reasoning effort sent when
-		// Request.Thinking is present with Enable false. Set "none" only when
-		// the configured models support it. Empty preserves provider defaults;
-		// absent Request.Thinking always leaves the effort unspecified.
-		DisabledThinkingEffort string
 
 		transport transport
 	}
@@ -81,10 +70,8 @@ type (
 		highModel    string
 		smallModel   string
 
-		maxCompletionTokens    int
-		temperature            float32
-		thinkingEffort         string
-		disabledThinkingEffort string
+		maxCompletionTokens int
+		temperature         float32
 		// bedrock selects Bedrock's request and capability restrictions.
 		// The constructor separately selects the fixed tool-schema encoder.
 		bedrock bool
@@ -126,13 +113,8 @@ type (
 )
 
 const (
-	openAIProviderName   = "openai"
-	openAIServerError    = "server_error"
-	thinkingEffortLow    = string(shared.ReasoningEffortLow)
-	thinkingEffortMedium = string(shared.ReasoningEffortMedium)
-	thinkingEffortHigh   = string(shared.ReasoningEffortHigh)
-	thinkingEffortXhigh  = string(shared.ReasoningEffortXhigh)
-	thinkingEffortMax    = string(shared.ReasoningEffortMax)
+	openAIProviderName = "openai"
+	openAIServerError  = "server_error"
 )
 
 // New builds a validated OpenAI-backed model client.
@@ -307,12 +289,6 @@ func newProvider(opts Options, bedrock bool) (*provider, error) {
 	if err := validateOpenAITemperature(opts.Temperature); err != nil {
 		return nil, fmt.Errorf("openai: default %w", err)
 	}
-	if err := validateThinkingEffort(opts.ThinkingEffort); err != nil {
-		return nil, err
-	}
-	if opts.DisabledThinkingEffort != "" && opts.DisabledThinkingEffort != string(shared.ReasoningEffortNone) {
-		return nil, fmt.Errorf("openai: unsupported disabled thinking effort %q", opts.DisabledThinkingEffort)
-	}
 	tr := opts.transport
 	if tr == nil {
 		if opts.Client == nil {
@@ -321,16 +297,14 @@ func newProvider(opts Options, bedrock bool) (*provider, error) {
 		tr = sdkTransport{client: opts.Client}
 	}
 	return &provider{
-		transport:              tr,
-		exactTools:             bedrock,
-		defaultModel:           opts.DefaultModel,
-		highModel:              opts.HighModel,
-		smallModel:             opts.SmallModel,
-		maxCompletionTokens:    opts.MaxCompletionTokens,
-		temperature:            opts.Temperature,
-		thinkingEffort:         opts.ThinkingEffort,
-		disabledThinkingEffort: opts.DisabledThinkingEffort,
-		bedrock:                bedrock,
+		transport:           tr,
+		exactTools:          bedrock,
+		defaultModel:        opts.DefaultModel,
+		highModel:           opts.HighModel,
+		smallModel:          opts.SmallModel,
+		maxCompletionTokens: opts.MaxCompletionTokens,
+		temperature:         opts.Temperature,
+		bedrock:             bedrock,
 	}, nil
 }
 
@@ -378,22 +352,19 @@ func (c *provider) prepareRequest(req *model.Request) (*preparedRequest, error) 
 	if maxTokens := c.effectiveMaxCompletionTokens(req.MaxTokens); maxTokens > 0 {
 		request.MaxOutputTokens = param.NewOpt(int64(maxTokens))
 	}
-	if req.Thinking != nil && req.Thinking.Enable {
+	if req.Thinking.ReasoningRequested() {
 		if req.Temperature > 0 {
-			return nil, errors.New("openai: temperature is not supported when thinking is enabled")
+			return nil, errors.New("openai: temperature is not supported when reasoning is requested")
 		}
-		reasoning, err := c.effectiveThinkingRequest(req.Thinking)
+	} else if temperature := c.effectiveTemperature(req.Temperature); temperature > 0 {
+		request.Temperature = param.NewOpt(float64(temperature))
+	}
+	if req.Thinking != nil {
+		reasoning, err := encodeThinking(req.Thinking, modelID)
 		if err != nil {
 			return nil, err
 		}
 		request.Reasoning = reasoning
-	} else {
-		if req.Thinking != nil && c.disabledThinkingEffort != "" {
-			request.Reasoning.Effort = shared.ReasoningEffort(c.disabledThinkingEffort)
-		}
-		if temperature := c.effectiveTemperature(req.Temperature); temperature > 0 {
-			request.Temperature = param.NewOpt(float64(temperature))
-		}
 	}
 	var outputProjection *strictSchemaProjection
 	if req.StructuredOutput != nil {
@@ -493,34 +464,43 @@ func (c *provider) effectiveTemperature(requested float32) float32 {
 	return c.temperature
 }
 
-// effectiveThinkingRequest maps the provider-neutral thinking request onto the
-// OpenAI reasoning controls when the requested shape is representable.
-func (c *provider) effectiveThinkingRequest(opts *model.ThinkingOptions) (shared.ReasoningParam, error) {
-	if opts == nil || !opts.Enable {
+// encodeThinking translates a validated provider-neutral ThinkingOptions value
+// into OpenAI Responses reasoning parameters without remapping or dropping any
+// requested setting.
+func encodeThinking(opts *model.ThinkingOptions, modelID string) (shared.ReasoningParam, error) {
+	if opts == nil {
 		return shared.ReasoningParam{}, nil
 	}
-	if opts.BudgetTokens > 0 {
-		return shared.ReasoningParam{}, fmt.Errorf("openai: thinking budgets are not supported")
-	}
-	if opts.Interleaved {
-		return shared.ReasoningParam{}, fmt.Errorf("openai: interleaved thinking is not supported")
-	}
-	if c.thinkingEffort == "" {
-		return shared.ReasoningParam{}, fmt.Errorf("openai: thinking requires ThinkingEffort configuration")
-	}
-	return shared.ReasoningParam{
-		Effort:  shared.ReasoningEffort(c.thinkingEffort),
-		Summary: shared.ReasoningSummaryAuto,
-	}, nil
-}
-
-func validateThinkingEffort(effort string) error {
-	switch effort {
-	case "", thinkingEffortLow, thinkingEffortMedium, thinkingEffortHigh, thinkingEffortXhigh, thinkingEffortMax:
-		return nil
+	var reasoning shared.ReasoningParam
+	switch opts.Effort {
+	case model.ThinkingEffortDefault:
+		// Omit effort so the provider applies its own default.
+	case model.ThinkingEffortNone:
+		reasoning.Effort = shared.ReasoningEffortNone
+	case model.ThinkingEffortMinimal:
+		reasoning.Effort = shared.ReasoningEffortMinimal
+	case model.ThinkingEffortLow:
+		reasoning.Effort = shared.ReasoningEffortLow
+	case model.ThinkingEffortMedium:
+		reasoning.Effort = shared.ReasoningEffortMedium
+	case model.ThinkingEffortHigh:
+		reasoning.Effort = shared.ReasoningEffortHigh
+	case model.ThinkingEffortXHigh:
+		reasoning.Effort = shared.ReasoningEffortXhigh
+	case model.ThinkingEffortMax:
+		reasoning.Effort = shared.ReasoningEffortMax
 	default:
-		return fmt.Errorf("openai: unsupported thinking effort %q", effort)
+		return shared.ReasoningParam{}, fmt.Errorf(
+			"openai: model %q does not support thinking effort %q: %w",
+			modelID,
+			opts.Effort,
+			model.ErrThinkingUnsupported,
+		)
 	}
+	if opts.Summaries {
+		reasoning.Summary = shared.ReasoningSummaryAuto
+	}
+	return reasoning, nil
 }
 
 func (t sdkTransport) Complete(ctx context.Context, request responses.ResponseNewParams) (*responses.Response, error) {
