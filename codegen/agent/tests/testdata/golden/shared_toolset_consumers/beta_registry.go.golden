@@ -56,7 +56,9 @@ func NewBetaWorkerAgentRegistration(rt *agentsruntime.Runtime, cfg BetaWorkerAge
 				BackoffCoefficient: 2,
 			},
 		},
-		Policy: agentsruntime.RunPolicy{},
+		Policy: agentsruntime.RunPolicy{
+			Thinking: cfg.Thinking,
+		},
 	}, nil
 }
 

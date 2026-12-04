@@ -60,6 +60,7 @@ func NewScribeAgentRegistration(rt *agentsruntime.Runtime, cfg ScribeAgentConfig
 			MaxToolCalls:     5,
 			MaxRecoveryTurns: 2,
 			TimeBudget:       time.Duration(30000000000),
+			Thinking:         cfg.Thinking,
 		},
 	}, nil
 }

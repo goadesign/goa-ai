@@ -1,10 +1,10 @@
-// This file defines the provider-neutral reasoning contract carried by
-// Request.Thinking. A caller states how much reasoning it wants as one effort
-// level and, separately, whether it wants readable reasoning text. Provider
-// adapters translate that choice to their own controls. They never substitute
-// a different level or drop a setting: a value the selected model cannot
-// represent fails with ErrThinkingUnsupported, and every other value is sent
-// so the provider's own answer reaches the caller.
+// Package model defines, in this file, the provider-neutral reasoning contract
+// carried by Request.Thinking. A caller states how much reasoning it wants as
+// one effort level and, separately, whether it wants readable reasoning text.
+// Provider adapters translate that choice to their own controls. They never
+// substitute a different level or drop a setting: a value the selected model
+// cannot represent fails with ErrThinkingUnsupported, and every other value is
+// sent so the provider's own answer reaches the caller.
 package model
 
 import (

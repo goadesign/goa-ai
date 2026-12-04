@@ -122,8 +122,7 @@ func TestThinkingRejectsIncompleteOrInvalidChoices(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			err := runDSLWithError(t, thinkingDesign(tc.thinking))
 
-			require.Error(t, err)
-			assert.ErrorContains(t, err, tc.want)
+			require.ErrorContains(t, err, tc.want)
 			assert.NotContains(t, strings.TrimSpace(err.Error()), "\n", "one mistake is reported once")
 		})
 	}
@@ -148,8 +147,7 @@ func TestThinkingFunctionsRejectOtherContexts(t *testing.T) {
 				})
 			})
 
-			require.Error(t, err)
-			assert.ErrorContains(t, err, "invalid use of")
+			require.ErrorContains(t, err, "invalid use of")
 		})
 	}
 }

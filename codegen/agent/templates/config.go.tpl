@@ -20,10 +20,15 @@ type {{ .ConfigType }} struct {
     HistoryCompression *{{ .RuntimeAlias }}.HistoryCompressionConfig
     {{- end }}
 {{- end }}
-    // Thinking sets the reasoning choice for this agent's planner model calls
-    // in this deployment{{ if .RunPolicy.Thinking }} and replaces the design's Thinking policy{{ end }}. Leave nil to
-    // {{ if .RunPolicy.Thinking }}use the design's policy{{ else }}leave the choice to each request and then to the provider{{ end }}. A request that
-    // names its own Thinking is always sent unchanged.
+{{- if .RunPolicy.Thinking }}
+    // Thinking replaces the design's Thinking policy for this agent's planner
+    // model calls in this deployment. Leave nil to use the design's policy. A
+    // request that names its own Thinking is sent unchanged.
+{{- else }}
+    // Thinking is this agent's reasoning choice for planner model calls in
+    // this deployment. Leave nil to let each request, and then the provider,
+    // decide. A request that names its own Thinking is sent unchanged.
+{{- end }}
     Thinking *{{ .ModelAlias }}.ThinkingOptions
 }
 
