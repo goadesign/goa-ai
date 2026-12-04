@@ -806,8 +806,9 @@ type (
 		Chunk Chunk
 		// RejectedUsageDelta contains valid counts from one rejected usage chunk.
 		RejectedUsageDelta *TokenUsage
-		// RejectedUsageTotal contains the invocation total copied from a rejected
-		// complete response.
+		// RejectedUsageTotal replaces previously delivered usage deltas for the
+		// invocation. It carries the provider's terminal total when available,
+		// or the incomplete usage observed before rejection.
 		RejectedUsageTotal *TokenUsage
 		// Response is a safe copy of the complete response at EOF or rejection.
 		Response *Response
