@@ -231,13 +231,10 @@ On success, `completion.Response.ModelResponse` contains the exact model
 response and its token usage. On failure, the response is nil, matching the
 `model.Client` contract.
 
-Typed completion helpers preserve `Request.Thinking`. When it is absent, the
-provider chooses its default reasoning behavior. To disable thinking, explicitly
-set `Thinking: &model.ThinkingOptions{Enable: false}` and configure any required
-provider-specific disabled-thinking setting. For example, OpenAI clients send
-`reasoning.effort:"none"` only when `Options.DisabledThinkingEffort` is `"none"`.
-Helpers previously supplied this explicit disabled choice when thinking was
-absent. Callers that relied on that behavior must now supply it themselves.
+Typed completion helpers use the caller's `Request.Thinking`. Leave it nil
+for provider defaults, or set `Effort: model.ThinkingEffortNone` in
+`model.ThinkingOptions` to request that a model turn reasoning off.
+See [thinking effort](#thinking-effort) for the request contract and model support.
 
 ### Forced typed tool output
 
@@ -716,6 +713,92 @@ cap and does not broaden validation of other hook kinds.
 
 ---
 
+## Thinking effort
+
+Set `model.Request.Thinking` to choose how much the model reasons and whether
+it returns a readable summary. For example, this request asks for high effort
+and a summary.
+
+```go
+req.Thinking = &model.ThinkingOptions{
+    Effort:    model.ThinkingEffortHigh,
+    Summaries: true,
+}
+```
+
+A nil `Thinking` means the caller leaves the choice open. A non-nil
+`Thinking` requires an `Effort` value. Use `default` for the provider's
+own effort or `none` to request that the model turn reasoning off. The other
+values are `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`, in
+increasing order of effort. `Summaries: true` asks the provider for readable
+reasoning text and is invalid with `none`. The stream profile controls who
+receives thinking events.
+
+### Choosing a default for an agent
+
+For calls through `PlannerContext.PlannerModelClient`, the runtime fills in a
+nil `Request.Thinking` from the registered `RunPolicy.Thinking`. Set that
+policy in the [agent design](dsl.md#thinking-policy) or in the generated
+`<Agent>Config.Thinking` at registration. A non-nil config value replaces the
+whole design value, including the summary setting. The runtime validates and
+copies the resulting policy when it registers the agent. An explicit request
+value takes precedence over the whole policy. For example,
+`Effort: model.ThinkingEffortDefault` with `Summaries: false` overrides a
+high-effort policy and leaves the provider's reasoning behavior in effect.
+When both the request and the registered policy leave the choice open, the
+provider uses its default.
+
+The runtime applies the choice before measuring the destination request for
+history selection. Calls through `ModelClient`, typed completions, and calls
+that write history summaries use their own requests. Provider token-counting
+requests omit the effort field. A counting endpoint can still receive
+provider-specific thinking mode or summary settings.
+
+Adapters translate the choice for the selected model. Known unsupported
+settings fail with `model.ErrThinkingUnsupported`. For other rejections, the
+adapter returns the provider's error. See the adapter details for
+[OpenAI Responses](#openai-adapter-matrix),
+[OpenAI Responses on Bedrock](#openai-responses-on-amazon-bedrock),
+[Claude](#thinking-and-tool-choice-on-claude), and
+[Gemini on Vertex](#thinking-on-gemini-3).
+
+When a traced model call carries a thinking choice, its span records
+`goa_ai.request.thinking.effort`, `goa_ai.request.thinking.summaries`, and
+`goa_ai.request.thinking.source`. The source is `request` for an explicit
+request value or `run_policy` when the runtime supplied the registered policy.
+
+### Upgrading thinking settings
+
+Move each old setting to the request that uses it, or to the agent's thinking
+policy for calls through `PlannerModelClient`.
+
+| Removed setting | How to migrate |
+| --- | --- |
+| `ThinkingOptions.Enable` | For `true`, select an effort the model supports. To leave the amount to the provider and request readable reasoning, use `default` with `Summaries: true`. For `false`, use `none` if the previous configuration explicitly disabled reasoning, or leave the choice open if it used the provider default. |
+| `ThinkingOptions.Interleaved` | Remove the flag. The provider manages reasoning during tool use. |
+| `ThinkingOptions.BudgetTokens` and the `ThinkingBudget` fields on `anthropic.Options`, `bedrock.AnthropicOptions`, `vertex.AnthropicOptions`, `vertex.Options`, and `runtime.VertexConfig` | Choose a supported effort. Effort values do not translate to a fixed token budget. |
+| `openai.Options.ThinkingEffort` and `runtime.OpenAIConfig.ThinkingEffort` | Use `ThinkingOptions.Effort` for the request or policy. Set `Summaries` if the caller needs the readable summary. |
+| `openai.Options.DisabledThinkingEffort` and `vertex.Options.DisabledThinkingLevel` | Use `none` to request off on a model that supports it. To request the least reasoning a model offers, choose its lowest supported effort. |
+| `transcript.ValidateBedrock` | Remove the call. Bedrock Converse handles thinking with the provider's adaptive mode and allows tool turns without a leading thinking block. |
+
+The old enabled setting asked the provider for readable reasoning
+automatically. If your application displays or stores that text, set
+`Summaries: true` on the request or policy. Signed and encrypted reasoning
+returned by the provider can still be replayed with summaries disabled.
+
+The Anthropic Messages and Bedrock Converse adapters return
+`model.ErrThinkingUnsupported` before issuing a provider request when a
+recognized Claude model requires a manual budget and the caller asks it to
+reason. This includes Claude 3, Opus and Sonnet before 4.6, and Haiku before 5.
+Goa-AI no longer sends reasoning token budgets. Use an adaptive Claude model
+for explicit reasoning with effort or summaries. The `none` setting still
+requests the selected model's off behavior where supported.
+
+Upgrade model gateway clients and servers together. The gRPC
+`ThinkingOptions` message replaces `enable`, `interleaved`, and
+`budget_tokens` with required `effort` and `summaries` fields at new field
+numbers. Mixed versions reject requests carrying thinking options.
+
 ## OpenAI Adapter Matrix
 
 The `features/model/openai` adapter uses the official `openai-go/v3` Responses
@@ -868,25 +951,14 @@ after a failure.
 
 These constructors share full ordered transcript encoding, text and tool-call
 streaming, provider-issued tool IDs, reversible tool names, encrypted reasoning
-replay and the existing logical model classes. Enabling thinking uses the
-configured `low`, `medium`, `high`, `xhigh`, or `max` effort, requests a
-reasoning summary, and rejects budgeted or interleaved thinking. Every stateless
-request explicitly includes `reasoning.encrypted_content`, even with absent or
-disabled thinking; returned encrypted content is preserved for replay without
-selecting an effort. The model ID remains caller-owned; for example, use
+replay and the existing logical model classes. They use the
+[Responses reasoning fields](#openai-adapter-matrix) for the request's effort and
+summary choice. Every stateless request includes `reasoning.encrypted_content`
+so returned encrypted content is available for replay at any effort. Choose the
+model ID for your deployment. For example, use
 `global.openai.gpt-5.6-terra` or `us.amazon.ergo-1.0` where those Bedrock
-inference profiles are available.
-
-`Options.DisabledThinkingEffort` optionally maps an explicit
-`Thinking: &model.ThinkingOptions{Enable: false}` to `reasoning.effort:"none"`.
-The only accepted values are empty (omit the effort, preserving existing
-behavior) and `"none"`. Absent `Request.Thinking` always leaves the provider
-default unchanged; enabled thinking still uses `ThinkingEffort`. Configure
-`"none"` only when the models routed through that client support it, including
-explicit `Request.Model` overrides. The adapter does not guess capabilities
-from model names or retry with a different effort: unsupported settings return
-the provider's error. Disabled thinking retains ordinary temperature and output
-limit handling and does not request a reasoning summary.
+inference profiles are available. See [Amazon Ergo](#amazon-ergo-10-on-bedrock-responses)
+for its supported efforts.
 
 Bedrock requests explicitly set `store:false`, `background:false`, disabled
 input truncation, and explicit prompt caching without checkpoints. They do not
@@ -2370,14 +2442,16 @@ func (p *MyPlanner) PlanResume(ctx context.Context, input *PlanResumeInput) (*Pl
 }
 ```
 
-This is the safest integration style because the planner-scoped client drains
-the validated model stream and returns only the planner summary.
+The planner-scoped client drains the validated model stream and returns the
+planner summary. It applies the agent's [thinking policy](#choosing-a-default-for-an-agent)
+when the request leaves the choice open.
 
 ### Option 2: ConsumeStream with an Opaque Client
 
 When you want direct control over the validated stream, fetch the opaque
-`model.Client`
-from `PlannerContext.ModelClient` and pair it with `planner.ConsumeStream`:
+`model.Client` from `PlannerContext.ModelClient` and pair it with
+`planner.ConsumeStream`. Set any reasoning choice for this call on
+`Request.Thinking`.
 
 ```go
 mc, ok := input.Agent.ModelClient("bedrock")
@@ -7041,11 +7115,10 @@ err := rt.RegisterModel("bedrock", bedrockClient)
 
 // Create Bedrock client via runtime helper
 client, err := rt.NewBedrockModelClient(awsClient, runtime.BedrockConfig{
-    DefaultModel:   "us.anthropic.claude-3-5-sonnet-20240620-v1:0",
-    HighModel:      "us.anthropic.claude-3-opus-20240229-v1:0",
-    SmallModel:     "us.anthropic.claude-3-haiku-20240307-v1:0",
-    MaxTokens:      4096,
-    ThinkingBudget: 10000,
+    DefaultModel: "us.anthropic.claude-3-5-sonnet-20240620-v1:0",
+    HighModel:    "us.anthropic.claude-3-opus-20240229-v1:0",
+    SmallModel:   "us.anthropic.claude-3-haiku-20240307-v1:0",
+    MaxTokens:    4096,
 })
 
 // Create OpenAI client via runtime helper
@@ -7082,13 +7155,6 @@ Runtime-owned model factories are transcript-stateless. Callers must pass the
 complete provider-ready transcript in `model.Request.Messages`, and the runtime
 persists canonical transcript deltas so they can be replayed from the durable
 runlog when needed.
-
-When `model.Request.Thinking.Enable` is true for a Bedrock adaptive Claude
-model, the Bedrock adapter requests summarized reasoning output explicitly so
-trusted hosts can receive text when their profile enables thinking. This
-includes Claude Sonnet 5, whose
-always-on adaptive thinking otherwise defaults to a signature-only block, as
-well as Claude Opus 4.7 and later adaptive revisions.
 
 Gemini 3-class models attach an opaque thought signature to `functionCall`
 parts (not just to thought parts). The `features/model/vertex` adapter

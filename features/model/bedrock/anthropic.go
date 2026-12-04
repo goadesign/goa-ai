@@ -24,7 +24,7 @@ import (
 
 type (
 	// AnthropicOptions configures Claude model selection, output limits, and
-	// thinking defaults for Anthropic Messages over Amazon Bedrock.
+	// sampling defaults for Anthropic Messages over Amazon Bedrock.
 	AnthropicOptions = anthropicprovider.Options
 
 	// anthropicBedrockProvider sends inference through Anthropic Messages and
