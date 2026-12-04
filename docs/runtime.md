@@ -814,6 +814,102 @@ Upgrade model gateway clients and servers together. The gRPC
 `budget_tokens` with required `effort` and `summaries` fields at new field
 numbers. Mixed versions reject requests carrying thinking options.
 
+## Token usage
+
+`model.TokenUsage` reports the tokens one model call was billed for. Each
+field means the same thing on every provider, so a cost is the sum of each
+count times its price, with no provider-specific arithmetic.
+
+| Field | Meaning |
+| --- | --- |
+| `InputTokens` | Input billed at the model's standard input price. It excludes cached input. |
+| `CacheReadTokens` | Input the provider read from a prompt cache. |
+| `CacheWriteTokens` | Input the provider wrote to a prompt cache. |
+| `OutputTokens` | Everything the model generated, including reasoning that was not returned as text. |
+| `ReasoningTokens` | The part of `OutputTokens` spent reasoning. It is a breakdown and is never added to a total. |
+| `TotalTokens` | `InputTokens + CacheReadTokens + CacheWriteTokens + OutputTokens`. |
+
+The first four counts are disjoint: every billed token is in exactly one of
+them. For example, a request whose 19,687-token system prompt is read from the
+cache, followed by a 31-token question and a 504-token answer of which 363
+tokens were reasoning, reports:
+
+```go
+model.TokenUsage{
+    InputTokens:     31,
+    CacheReadTokens: 19687,
+    OutputTokens:    504,
+    ReasoningTokens: 363,
+    TotalTokens:     20222,
+}
+```
+
+`ReasoningTokens` is zero when the provider reports no split. That does not
+mean the model did not reason: the reasoning is still counted in
+`OutputTokens`. Models that reason by default bill reasoning tokens even when
+`Summaries` is off and no reasoning text is returned.
+
+The model client computes `TotalTokens` for every usage it returns, including
+stream deltas and usage retained on a failed call. Code that reads usage from a
+raw `model.Provider`, such as middleware below the client, calls
+`usage.BilledTokens()` instead of reading the field.
+
+### How adapters map provider usage
+
+Providers report overlapping counts in different ways. Each adapter converts
+them:
+
+| Adapter | Input | Cache read and write | Reasoning |
+| --- | --- | --- | --- |
+| Anthropic Messages | `input_tokens`, which already excludes cached input | `cache_read_input_tokens`, `cache_creation_input_tokens` | `output_tokens_details.thinking_tokens` |
+| Bedrock Converse | `inputTokens`, which already excludes cached input | `cacheReadInputTokens`, `cacheWriteInputTokens` | The model's native output token details, which the adapter asks Bedrock to return |
+| OpenAI Responses | `input_tokens` minus `cached_tokens` and `cache_write_tokens` | `cached_tokens`, `cache_write_tokens` | `output_tokens_details.reasoning_tokens` |
+| Vertex Gemini | `promptTokenCount` minus `cachedContentTokenCount`, plus `toolUsePromptTokenCount` | `cachedContentTokenCount`; Gemini bills no cache write | `thoughtsTokenCount`, which the adapter also adds to output |
+
+Bedrock returns the native details for Claude on unary and streaming calls and
+for Amazon Ergo on unary calls. Ergo streams carry no reasoning split.
+
+### Where usage is reported
+
+- `model.Response.Usage` and `model.UsageChunk` carry usage for one call.
+  Stream deltas add up to the final response usage.
+- The runtime publishes one usage event per model call, with the model that
+  produced it, and reports the run's sum in `RunOutput.Usage`. A run that
+  continues a suspended run includes the usage of the run it continues. An
+  agent called as a tool reports usage on its own run, not on its caller's.
+- Model-call spans record usage with the OpenTelemetry GenAI attributes.
+  Those attributes define input differently: `gen_ai.usage.input_tokens`
+  counts all input, so the runtime records
+  `InputTokens + CacheReadTokens + CacheWriteTokens` there, beside
+  `gen_ai.usage.cache_read.input_tokens` and
+  `gen_ai.usage.cache_creation.input_tokens`.
+  `gen_ai.usage.reasoning.output_tokens` is recorded when a provider reports
+  the split.
+
+Per-request fees that are not tokens, such as a provider's web search or
+grounding charge, are not part of `TokenUsage`.
+
+### Upgrading usage consumers
+
+- **OpenAI Responses and Vertex Gemini.** `InputTokens` used to include cached
+  input. It now excludes it. Add `CacheReadTokens` and `CacheWriteTokens` to
+  get the old value.
+- **Anthropic Messages, including Claude on Vertex and
+  `bedrock.NewAnthropic`.** `TotalTokens` used to be input plus output only.
+  It now includes cache reads and cache writes.
+- **Vertex Gemini.** Tool-use prompt tokens are now counted in `InputTokens`.
+- **Spans.** `gen_ai.usage.input_tokens` on Claude spans now includes cached
+  input, as it already did for OpenAI and Gemini.
+- **Rate limiting.** The adaptive rate limiter charges `BilledTokens()`, which
+  includes cached input on every provider.
+- **Stored records.** Usage in hook events, run results, and checkpoints keeps
+  its field names and gains `ReasoningTokens`, written only when it is not
+  zero. Records written before the upgrade keep the values they had, including
+  the old provider-specific meanings. Upgrade all workers together: a worker on
+  the previous version cannot decode a record that carries `ReasoningTokens`.
+- **Model gateway.** The usage message gains a required `reasoning_tokens`
+  field. Upgrade gateway servers and clients together.
+
 ## OpenAI Adapter Matrix
 
 The `features/model/openai` adapter uses the official `openai-go/v3` Responses
@@ -5756,7 +5852,7 @@ type Sink interface {
 | `planner_thought` | `PlannerThoughtPayload` (live planner notes and provider thinking for a trusted host to translate) |
 | `await_clarification` | `AwaitClarificationPayload` |
 | `await_external_tools` | `AwaitExternalToolsPayload` |
-| `usage` | `UsagePayload` (input_tokens, output_tokens) |
+| `usage` | `UsagePayload` (one model call's [token usage](#token-usage) with its model) |
 | `workflow` | `WorkflowPayload` (phase, status, error_kind, retryable, error, debug_error) |
 | `child_run_linked` | `ChildRunLinkedPayload` (child run link) |
 
