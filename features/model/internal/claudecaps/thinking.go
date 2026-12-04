@@ -1,7 +1,8 @@
-// This file translates the provider-neutral reasoning choice into the two
-// Claude request fields that carry it: `thinking` and `output_config.effort`.
-// The Anthropic Messages adapter and the Bedrock Converse adapter encode the
-// result with their own SDK types, so both send the same decision.
+// Package claudecaps translates, in this file, the provider-neutral reasoning
+// choice into the two Claude request fields that carry it: `thinking` and
+// `output_config.effort`. The Anthropic Messages adapter and the Bedrock
+// Converse adapter encode the result with their own SDK types, so both send
+// the same decision.
 package claudecaps
 
 import (

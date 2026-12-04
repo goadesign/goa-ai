@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"goa.design/goa-ai/runtime/agent/model"
 )
@@ -106,12 +107,12 @@ func TestResolveThinking(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			got, err := ResolveThinking(test.modelID, test.options)
 			if test.wantErr != "" {
-				assert.ErrorContains(t, err, test.wantErr)
-				assert.ErrorIs(t, err, model.ErrThinkingUnsupported)
+				require.ErrorContains(t, err, test.wantErr)
+				require.ErrorIs(t, err, model.ErrThinkingUnsupported)
 				assert.Equal(t, Thinking{}, got)
 				return
 			}
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, test.want, got)
 		})
 	}
