@@ -2277,9 +2277,12 @@ func (r *Runtime) ToolSchema(name tools.Ident) (map[string]any, bool) {
 	return out, true
 }
 
-// OverridePolicy applies a best-effort in-process override of the registered agent policy.
-// Only non-zero fields are applied. Overrides affect
-// subsequent runs and are local to this runtime instance.
+// OverridePolicy applies a best-effort in-process override of the registered
+// agent policy. It applies MaxToolCalls, MaxRecoveryTurns, TimeBudget, and
+// FinalizerGrace when they are positive and ignores every other field of
+// delta, including OnMissingFields, History, Cache, and Thinking: those are
+// fixed at registration. Overrides affect subsequent runs and are local to
+// this runtime instance.
 func (r *Runtime) OverridePolicy(agentID agent.Ident, delta RunPolicy) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

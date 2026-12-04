@@ -145,37 +145,19 @@ func TestRunPolicyThinkingReachesOnlyPlannerModelCalls(t *testing.T) {
 }
 
 // TestValidateRunPolicyChecksThinking verifies that registration applies the
-// model package's one rule for a complete thinking choice.
+// model package's rule for a complete thinking choice. That package owns the
+// rule's table; this layer checks one accepted and one refused value.
 func TestValidateRunPolicyChecksThinking(t *testing.T) {
 	t.Parallel()
 
-	for _, valid := range []*model.ThinkingOptions{
-		nil,
-		{Effort: model.ThinkingEffortDefault},
-		{Effort: model.ThinkingEffortNone},
-		{Effort: model.ThinkingEffortMax, Summaries: true},
-	} {
-		require.NoError(t, validateRunPolicy(RunPolicy{Thinking: valid}))
-	}
-	for _, tc := range []struct {
-		name     string
-		thinking model.ThinkingOptions
-		want     string
-	}{
-		{name: "missing effort", want: "thinking effort is required"},
-		{name: "unknown effort", thinking: model.ThinkingOptions{Effort: "extreme"}, want: `unknown thinking effort "extreme"`},
-		{
-			name:     "summaries without reasoning",
-			thinking: model.ThinkingOptions{Effort: model.ThinkingEffortNone, Summaries: true},
-			want:     "thinking summaries cannot be requested",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := validateRunPolicy(RunPolicy{Thinking: &tc.thinking})
-			require.ErrorIs(t, err, ErrInvalidConfig)
-			assert.ErrorContains(t, err, tc.want)
-		})
-	}
+	require.NoError(t, validateRunPolicy(RunPolicy{}))
+	require.NoError(t, validateRunPolicy(RunPolicy{
+		Thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortMax, Summaries: true},
+	}))
+
+	err := validateRunPolicy(RunPolicy{Thinking: &model.ThinkingOptions{}})
+	require.ErrorIs(t, err, ErrInvalidConfig)
+	assert.ErrorContains(t, err, "thinking effort is required")
 }
 
 // TestRegisterAgentKeepsItsOwnThinkingPolicy verifies that a caller cannot

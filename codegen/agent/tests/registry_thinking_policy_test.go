@@ -95,21 +95,15 @@ func TestRegistrationThinkingPolicy(t *testing.T) {
     assert.Equal(t, model.ThinkingOptions{Effort: model.ThinkingEffortLow}, *clerk.Policy.Thinking)
 }
 
+// The model package owns the validation table; each generated Config checks
+// one refused and one accepted value.
 func TestConfigRejectsInvalidThinking(t *testing.T) {
-    for name, thinking := range map[string]*model.ThinkingOptions{
-        "missing effort":              {},
-        "unknown effort":              {Effort: "extreme"},
-        "summaries without reasoning": {Effort: model.ThinkingEffortNone, Summaries: true},
+    incomplete := &model.ThinkingOptions{}
+    for _, err := range []error{
+        genanalyst.AnalystAgentConfig{Planner: idlePlanner{}, Thinking: incomplete}.Validate(),
+        genclerk.ClerkAgentConfig{Planner: idlePlanner{}, Thinking: incomplete}.Validate(),
     } {
-        t.Run(name, func(t *testing.T) {
-            for _, err := range []error{
-                genanalyst.AnalystAgentConfig{Planner: idlePlanner{}, Thinking: thinking}.Validate(),
-                genclerk.ClerkAgentConfig{Planner: idlePlanner{}, Thinking: thinking}.Validate(),
-            } {
-                require.Error(t, err)
-                assert.ErrorContains(t, err, "thinking: ")
-            }
-        })
+        require.ErrorContains(t, err, "thinking: thinking effort is required")
     }
     require.NoError(t, genanalyst.AnalystAgentConfig{Planner: idlePlanner{}}.Validate())
     require.NoError(t, genclerk.ClerkAgentConfig{

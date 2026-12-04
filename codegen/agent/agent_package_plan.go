@@ -359,7 +359,7 @@ func (p *agentPackagePlan) declareFileImports(agent *agentir.Agent) error {
 
 	if agent.Expr.RunPolicy != nil && agent.Expr.RunPolicy.History != nil &&
 		agent.Expr.RunPolicy.History.Mode == agentexpr.HistoryModeCompress {
-		p.configPaths = append(p.configPaths, modelImportPath, runtimeImportPath)
+		p.configPaths = append(p.configPaths, runtimeImportPath)
 	}
 	if agent.Expr.RunPolicy != nil && agent.Expr.RunPolicy.Thinking != nil {
 		p.registryPaths = append(p.registryPaths, modelImportPath)

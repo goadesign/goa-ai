@@ -139,8 +139,8 @@ func newRequestConfiguredClient(
 			req.Messages = messages
 		}
 		if fromPolicy {
-			// Mark only this call. History summaries above run on the context
-			// from before the mark and state their own thinking choice.
+			// Mark only this call's context. History preparation above keeps
+			// the unmarked context for the summary calls it makes.
 			ctx = context.WithValue(ctx, thinkingFromPolicyKey{}, struct{}{})
 		}
 		return ctx, req, nil
