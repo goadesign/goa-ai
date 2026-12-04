@@ -128,9 +128,9 @@ func TestGRPCGatewayCompleteRoundTripPreservesRequestPartsAndUsageState(t *testi
 					ModelClass:       model.ModelClassHighReasoning,
 					InputTokens:      120,
 					OutputTokens:     30,
-					TotalTokens:      150,
 					CacheReadTokens:  10,
 					CacheWriteTokens: 20,
+					ReasoningTokens:  12,
 				},
 				UsageReported: true,
 				StopReason:    "tool_use",
@@ -219,7 +219,9 @@ func TestGRPCGatewayCompleteRoundTripPreservesRequestPartsAndUsageState(t *testi
 	require.Equal(t, req.Thinking, captured.Thinking)
 	require.Equal(t, req.Cache, captured.Cache)
 	require.True(t, resp.HasUsage())
-	require.Equal(t, 150, resp.Usage.TotalTokens)
+	// The total is the sum of the four disjoint counts on both sides of the wire.
+	require.Equal(t, 180, resp.Usage.TotalTokens)
+	require.Equal(t, 12, resp.Usage.ReasoningTokens)
 	require.Equal(t, "tool_use", resp.StopReason)
 	require.Len(t, resp.ToolCalls(), 1)
 	require.Equal(t, tools.Ident("svc.lookup"), resp.ToolCalls()[0].Name)

@@ -98,7 +98,7 @@ func TestRequestContractRejectsMalformedProviderUsageModel(t *testing.T) {
 	contract, err := NewRequestContract(&Request{ModelClass: ModelClassSmall})
 	require.NoError(t, err)
 	response := canonicalTextResponse()
-	response.Usage = TokenUsage{Model: string([]byte{0xff}), TotalTokens: 3}
+	response.Usage = TokenUsage{Model: string([]byte{0xff}), InputTokens: 3}
 
 	_, err = contract.ValidateResponse(response)
 

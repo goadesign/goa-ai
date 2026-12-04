@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"unicode/utf8"
 
@@ -289,10 +290,17 @@ func ValidateCitationsPart(part CitationsPart) error {
 	return nil
 }
 
+// validateTokenUsage checks that counts are nonnegative and addable and that
+// the identity fields are well formed. It accepts usage restored from durable
+// records written before TotalTokens had one meaning, so it does not compare
+// TotalTokens with the other counts.
 func validateTokenUsage(usage TokenUsage) error {
 	if usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.TotalTokens < 0 ||
-		usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 {
+		usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.ReasoningTokens < 0 {
 		return errors.New("model: token usage cannot be negative")
+	}
+	if usage.BilledTokens() == math.MaxInt {
+		return errors.New("model: token usage exceeds the supported integer range")
 	}
 	if err := validateTokenUsageModel(usage.Model); err != nil {
 		return err
@@ -301,6 +309,24 @@ func validateTokenUsage(usage TokenUsage) error {
 	case "", ModelClassDefault, ModelClassHighReasoning, ModelClassSmall:
 	default:
 		return fmt.Errorf("model: token usage has unsupported model class %q", usage.ModelClass)
+	}
+	return nil
+}
+
+// validateReportedTokenUsage checks usage an adapter reports for one complete
+// provider invocation. Beyond validateTokenUsage it requires ReasoningTokens
+// to be a part of OutputTokens, which holds for a total but not for every
+// stream delta.
+func validateReportedTokenUsage(usage TokenUsage) error {
+	if err := validateTokenUsage(usage); err != nil {
+		return err
+	}
+	if usage.ReasoningTokens > usage.OutputTokens {
+		return fmt.Errorf(
+			"model: token usage reports %d reasoning tokens but only %d output tokens",
+			usage.ReasoningTokens,
+			usage.OutputTokens,
+		)
 	}
 	return nil
 }

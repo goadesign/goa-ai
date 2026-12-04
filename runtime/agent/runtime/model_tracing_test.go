@@ -464,6 +464,7 @@ func TestTracedClientCompleteEmitsGenAIAttrs(t *testing.T) {
 					OutputTokens:     5,
 					CacheReadTokens:  3,
 					CacheWriteTokens: 2,
+					ReasoningTokens:  4,
 				},
 				StopReason: "stop",
 			}, nil
@@ -491,10 +492,13 @@ func TestTracedClientCompleteEmitsGenAIAttrs(t *testing.T) {
 	assert.Equal(t, "high-reasoning", attrs[telemetry.AttrGenAIRequestModel].AsString())
 	assert.EqualValues(t, 512, attrs[telemetry.AttrGenAIRequestMaxTokens].AsInt64())
 	assert.Equal(t, "us.anthropic.claude-sonnet-4", attrs[telemetry.AttrGenAIResponseModel].AsString())
-	assert.EqualValues(t, 12, attrs[telemetry.AttrGenAIUsageInputTokens].AsInt64())
+	// The GenAI conventions count cached input inside input_tokens, while
+	// TokenUsage keeps the three input counts apart: 12 + 3 + 2.
+	assert.EqualValues(t, 17, attrs[telemetry.AttrGenAIUsageInputTokens].AsInt64())
 	assert.EqualValues(t, 5, attrs[telemetry.AttrGenAIUsageOutputTokens].AsInt64())
 	assert.EqualValues(t, 3, attrs[telemetry.AttrGenAIUsageCacheReadTokens].AsInt64())
 	assert.EqualValues(t, 2, attrs[telemetry.AttrGenAIUsageCacheCreationToken].AsInt64())
+	assert.EqualValues(t, 4, attrs[telemetry.AttrGenAIUsageReasoningTokens].AsInt64())
 	assert.Equal(t, []string{"stop"}, attrs[telemetry.AttrGenAIResponseFinishReasons].AsStringSlice())
 }
 
@@ -521,6 +525,8 @@ func TestTracedStreamUsesResponseUsageWhenNoUsageChunk(t *testing.T) {
 	assert.Equal(t, "us.anthropic.claude-sonnet-4", attrs[telemetry.AttrGenAIResponseModel].AsString())
 	assert.EqualValues(t, 7, attrs[telemetry.AttrGenAIUsageInputTokens].AsInt64())
 	assert.EqualValues(t, 3, attrs[telemetry.AttrGenAIUsageOutputTokens].AsInt64())
+	// No reasoning split was reported, which is not a report of zero reasoning.
+	assert.NotContains(t, attrs, telemetry.AttrGenAIUsageReasoningTokens)
 }
 
 func TestTracedStreamDoesNotReplaceUsageChunkWithResponseUsage(t *testing.T) {
@@ -542,9 +548,10 @@ func TestTracedStreamDoesNotReplaceUsageChunkWithResponseUsage(t *testing.T) {
 	err := stream.ObserveStreamRecv(model.StreamObservation{
 		Chunk: model.UsageChunk{
 			Usage: model.TokenUsage{
-				Model:        "delta-model",
-				InputTokens:  2,
-				OutputTokens: 4,
+				Model:           "delta-model",
+				InputTokens:     2,
+				OutputTokens:    4,
+				ReasoningTokens: 3,
 			},
 		},
 	})
@@ -556,6 +563,7 @@ func TestTracedStreamDoesNotReplaceUsageChunkWithResponseUsage(t *testing.T) {
 	assert.Equal(t, "delta-model", attrs[telemetry.AttrGenAIResponseModel].AsString())
 	assert.EqualValues(t, 2, attrs[telemetry.AttrGenAIUsageInputTokens].AsInt64())
 	assert.EqualValues(t, 4, attrs[telemetry.AttrGenAIUsageOutputTokens].AsInt64())
+	assert.EqualValues(t, 3, attrs[telemetry.AttrGenAIUsageReasoningTokens].AsInt64())
 }
 
 func TestTracedClientCompleteRecordsGenAIMessagesWhenEnabled(t *testing.T) {

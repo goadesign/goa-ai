@@ -156,7 +156,7 @@ func (c *RequestContract) ValidateResponse(response *Response) (*Response, error
 		return validationErr
 	}
 	if response != nil {
-		if err := validateTokenUsage(response.Usage); err != nil {
+		if err := validateReportedTokenUsage(response.Usage); err != nil {
 			return nil, reject(OutputValidationUsage, err, nil)
 		}
 	}
@@ -169,7 +169,7 @@ func (c *RequestContract) ValidateResponse(response *Response) (*Response, error
 		return nil, reject(OutputValidationResponseShape, err, nil)
 	}
 	if owned != nil {
-		c.stampUsageIdentity(&owned.Usage)
+		c.stampUsage(&owned.Usage)
 	}
 	if kind, err := c.validateOwnedResponse(owned); err != nil {
 		return nil, reject(kind, err, owned)
@@ -470,12 +470,15 @@ func (c *RequestContract) validateOwnedResponse(response *Response) (OutputValid
 	return "", nil
 }
 
-// stampUsageIdentity applies the logical model class copied from the request.
-// Provider model identity remains empty when the provider did not report it.
-func (c *RequestContract) stampUsageIdentity(usage *TokenUsage) {
+// stampUsage sets the fields the model boundary owns on usage an adapter
+// reported: the logical model class copied from the request and the stored
+// total. Provider model identity remains empty when the provider did not
+// report it. Callers validate the counts first.
+func (c *RequestContract) stampUsage(usage *TokenUsage) {
 	if c.stream.modelClass != "" {
 		usage.ModelClass = c.stream.modelClass
 	}
+	usage.TotalTokens = usage.BilledTokens()
 }
 
 // validatedUsageEvidence snapshots nonnegative counts before response
@@ -500,7 +503,8 @@ func (c *RequestContract) validatedUsageValue(providerUsage *TokenUsage) *TokenU
 		usage.OutputTokens < 0 ||
 		usage.TotalTokens < 0 ||
 		usage.CacheReadTokens < 0 ||
-		usage.CacheWriteTokens < 0 {
+		usage.CacheWriteTokens < 0 ||
+		usage.ReasoningTokens < 0 {
 		return nil
 	}
 	if len(usage.Model) > maxTokenUsageModelBytes ||
@@ -508,7 +512,8 @@ func (c *RequestContract) validatedUsageValue(providerUsage *TokenUsage) *TokenU
 		usage.Model = ""
 	}
 	usage.ModelClass = c.stream.modelClass
-	if err := validateTokenUsage(usage); err != nil {
+	usage.TotalTokens = usage.BilledTokens()
+	if err := validateReportedTokenUsage(usage); err != nil {
 		return nil
 	}
 	return &usage

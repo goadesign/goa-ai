@@ -210,7 +210,9 @@ func (w *responseFingerprintWriter) writeCitationLocation(location CitationLocat
 	}
 }
 
-// writeTokenUsage records all provider and logical model usage fields.
+// writeTokenUsage records the usage fields of the stable v2 encoding.
+// ReasoningTokens was added after v2 and is a breakdown of OutputTokens, so it
+// is not part of a response's identity.
 func (w *responseFingerprintWriter) writeTokenUsage(usage TokenUsage) {
 	w.writeString(usage.Model)
 	w.writeString(string(usage.ModelClass))

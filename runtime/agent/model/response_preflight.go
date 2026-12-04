@@ -470,7 +470,7 @@ func (v *streamValidator) preflightTerminalResponse(response *Response) error {
 		}
 	}
 	responseUsage := response.Usage
-	v.stampUsageIdentity(&responseUsage)
+	v.stampUsage(&responseUsage)
 	if !v.usageSeen || responseUsage != v.usage {
 		if err := chargeString(walk, response.Usage.Model); err != nil {
 			return err

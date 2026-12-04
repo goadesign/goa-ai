@@ -498,9 +498,18 @@ type (
 		Description string
 	}
 
-	// TokenUsage tracks token counts and model attribution for a single model
-	// invocation. The counts are additive; the identity fields (Model,
-	// ModelClass) describe the source of the delta and are not aggregated by
+	// TokenUsage reports the tokens one model invocation was billed for, with
+	// the same meaning on every provider.
+	//
+	// InputTokens, CacheReadTokens, CacheWriteTokens, and OutputTokens are
+	// disjoint: every billed token is counted in exactly one of them, the one
+	// whose price the provider charges for it. ReasoningTokens is a breakdown
+	// of OutputTokens and is never added to a total. Adapters convert provider
+	// counts that overlap, such as an input count that includes cached tokens,
+	// into this shape and leave TotalTokens to the model client.
+	//
+	// The counts are additive across invocations. The identity fields (Model,
+	// ModelClass) describe the source of one report and are not aggregated by
 	// AddTokenUsage.
 	TokenUsage struct {
 		// Model is the provider-resolved model identifier that produced this
@@ -514,20 +523,33 @@ type (
 		// from the original request.
 		ModelClass ModelClass
 
-		// InputTokens is the number of tokens consumed by inputs.
+		// InputTokens counts input tokens billed at the model's standard input
+		// price: tokens that were neither read from a prompt cache nor written
+		// to one. It includes tokens a provider adds to the prompt on the
+		// caller's behalf, such as built-in tool prompts.
 		InputTokens int
 
-		// OutputTokens is the number of tokens produced by outputs.
+		// OutputTokens counts every token the model generated, including
+		// reasoning tokens that were not returned as text.
 		OutputTokens int
 
-		// TotalTokens is the total number of tokens consumed by the call.
+		// TotalTokens is BilledTokens stored as a field so durable usage
+		// records keep their shape. The model client sets it on every usage it
+		// returns; a value set by an adapter is replaced.
 		TotalTokens int
 
-		// CacheReadTokens is tokens read from cache (reduced cost).
+		// CacheReadTokens counts input tokens the provider read from a prompt
+		// cache. They are not part of InputTokens.
 		CacheReadTokens int
 
-		// CacheWriteTokens is tokens written to cache.
+		// CacheWriteTokens counts input tokens the provider wrote to a prompt
+		// cache. They are not part of InputTokens.
 		CacheWriteTokens int
+
+		// ReasoningTokens counts the part of OutputTokens the model spent
+		// reasoning. It is zero when the provider reports no such split, which
+		// does not mean the model did not reason.
+		ReasoningTokens int `json:",omitempty"` //nolint:tagliatelle // Durable usage JSON retains Go field names.
 	}
 
 	// TokenCount reports preflight input-token usage for a model request.
@@ -1166,7 +1188,8 @@ func HasObservedTokenCounts(usage TokenUsage) bool {
 		usage.OutputTokens != 0 ||
 		usage.TotalTokens != 0 ||
 		usage.CacheReadTokens != 0 ||
-		usage.CacheWriteTokens != 0
+		usage.CacheWriteTokens != 0 ||
+		usage.ReasoningTokens != 0
 }
 
 // NewToolDefinitionFromSpec converts a Goa tool specification into the contract

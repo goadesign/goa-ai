@@ -513,7 +513,7 @@ func (s *validatedStreamer) Recv() (Chunk, error) {
 			return nil, s.failValidation(OutputValidationResponseShape, cloneErr)
 		}
 		if usage, ok := owned.(UsageChunk); ok {
-			s.validator.stampUsageIdentity(&usage.Usage)
+			s.validator.stampUsage(&usage.Usage)
 			owned = usage
 		}
 		if kind, validateErr := validateCanonicalChunkOutput(owned); validateErr != nil {
@@ -572,7 +572,7 @@ func (s *validatedStreamer) finishReceive(err error) (Chunk, error) {
 		return nil, s.failValidation(OutputValidationResponseShape, cloneErr)
 	}
 	if response != nil {
-		s.validator.stampUsageIdentity(&response.Usage)
+		s.validator.stampUsage(&response.Usage)
 	}
 	if finishErr := s.validator.finish(response); finishErr != nil {
 		s.rejected = response
@@ -873,16 +873,19 @@ func rejectedUsageEvidence(chunk Chunk) *TokenUsage {
 		usage.Usage.OutputTokens < 0 ||
 		usage.Usage.TotalTokens < 0 ||
 		usage.Usage.CacheReadTokens < 0 ||
-		usage.Usage.CacheWriteTokens < 0 {
+		usage.Usage.CacheWriteTokens < 0 ||
+		usage.Usage.ReasoningTokens < 0 {
 		return nil
 	}
-	return &TokenUsage{
+	evidence := TokenUsage{
 		InputTokens:      usage.Usage.InputTokens,
 		OutputTokens:     usage.Usage.OutputTokens,
-		TotalTokens:      usage.Usage.TotalTokens,
 		CacheReadTokens:  usage.Usage.CacheReadTokens,
 		CacheWriteTokens: usage.Usage.CacheWriteTokens,
+		ReasoningTokens:  usage.Usage.ReasoningTokens,
 	}
+	evidence.TotalTokens = evidence.BilledTokens()
+	return &evidence
 }
 
 // observeClose invokes one close callback with the unchanged provider result.

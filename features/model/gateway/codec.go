@@ -826,6 +826,7 @@ func toGenUsage(u model.TokenUsage) *genmodelgateway.TokenUsage {
 		TotalTokens:      int64(u.TotalTokens),
 		CacheReadTokens:  int64(u.CacheReadTokens),
 		CacheWriteTokens: int64(u.CacheWriteTokens),
+		ReasoningTokens:  int64(u.ReasoningTokens),
 	}
 }
 
@@ -854,6 +855,10 @@ func fromGenUsage(in *genmodelgateway.TokenUsage) (model.TokenUsage, error) {
 	if err != nil {
 		return model.TokenUsage{}, err
 	}
+	reasoning, err := int64ToInt(in.ReasoningTokens, "usage.reasoning_tokens")
+	if err != nil {
+		return model.TokenUsage{}, err
+	}
 	return model.TokenUsage{
 		Model:            in.Model,
 		ModelClass:       model.ModelClass(in.ModelClass),
@@ -862,6 +867,7 @@ func fromGenUsage(in *genmodelgateway.TokenUsage) (model.TokenUsage, error) {
 		TotalTokens:      totalTokens,
 		CacheReadTokens:  cacheRead,
 		CacheWriteTokens: cacheWrite,
+		ReasoningTokens:  reasoning,
 	}, nil
 }
 

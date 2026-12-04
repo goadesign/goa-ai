@@ -269,15 +269,16 @@ var ModelRequest = Type("ModelRequest", func() {
 
 // TokenUsage reports token consumption for a model invocation.
 var TokenUsage = Type("TokenUsage", func() {
-	Description("Token usage counters and model attribution.")
+	Description("Tokens one model invocation was billed for. The input, cache read, cache write, and output counts are disjoint.")
 	Field(1, "model", String, "Resolved provider model identifier.")
 	Field(2, "model_class", String, "Logical model family.")
-	Field(3, "input_tokens", Int64, "Prompt/input tokens consumed.")
-	Field(4, "output_tokens", Int64, "Completion/output tokens generated.")
-	Field(5, "total_tokens", Int64, "Total tokens consumed.")
-	Field(6, "cache_read_tokens", Int64, "Tokens read from prompt cache.")
-	Field(7, "cache_write_tokens", Int64, "Tokens written to prompt cache.")
-	Required("model", "model_class", "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "cache_write_tokens")
+	Field(3, "input_tokens", Int64, "Input tokens billed at the standard input price: neither read from a prompt cache nor written to one.")
+	Field(4, "output_tokens", Int64, "All generated tokens, including reasoning.")
+	Field(5, "total_tokens", Int64, "Sum of input_tokens, cache_read_tokens, cache_write_tokens, and output_tokens.")
+	Field(6, "cache_read_tokens", Int64, "Input tokens read from a prompt cache.")
+	Field(7, "cache_write_tokens", Int64, "Input tokens written to a prompt cache.")
+	Field(8, "reasoning_tokens", Int64, "Part of output_tokens spent reasoning. Zero when the provider reports no split.")
+	Required("model", "model_class", "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens")
 })
 
 // ModelResponse is the typed wire representation of model.Response.

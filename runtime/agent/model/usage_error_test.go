@@ -40,11 +40,12 @@ func TestRetainUsagePreservesFailureAndOwnsCounts(t *testing.T) {
 
 func TestRetainUsageKeepsExactOutputRejection(t *testing.T) {
 	originalUsage := TokenUsage{InputTokens: 3}
-	total := TokenUsage{InputTokens: 10, OutputTokens: 2}
+	// Adapters report the billing counts; retaining them sets the total.
+	total := TokenUsage{InputTokens: 10, OutputTokens: 2, TotalTokens: 12}
 	cause := errors.New("malformed native output")
 	rejected, err := RestoreOutputValidationError(OutputValidationResponseShape, cause, ResponseEvidence{}, &originalUsage)
 	require.NoError(t, err)
-	retained := RetainUsage(rejected, total)
+	retained := RetainUsage(rejected, TokenUsage{InputTokens: 10, OutputTokens: 2})
 	exact, ok := retained.(*OutputValidationError) //nolint:errorlint // The transport requires the exact root category.
 	require.True(t, ok)
 	assert.Equal(t, OutputValidationResponseShape, exact.Kind())
@@ -54,7 +55,7 @@ func TestRetainUsageKeepsExactOutputRejection(t *testing.T) {
 	require.ErrorIs(t, retained, cause)
 	assert.Equal(t, &total, UsageFromError(fmt.Errorf("transport: %w", retained)))
 
-	mixed := RetainUsage(errors.Join(rejected, context.Canceled), total)
+	mixed := RetainUsage(errors.Join(rejected, context.Canceled), TokenUsage{InputTokens: 10, OutputTokens: 2})
 	_, exactRoot := mixed.(*OutputValidationError) //nolint:errorlint // Mixed operation failures must not become exact output rejections.
 	assert.False(t, exactRoot)
 	require.ErrorIs(t, mixed, context.Canceled)
@@ -77,10 +78,9 @@ func TestAddTokenUsageRejectsOverflowAndInvalidCounts(t *testing.T) {
 }
 
 func TestRetainIncompleteUsageAndOmittedResponseUsageEvidence(t *testing.T) {
-	partial := TokenUsage{InputTokens: 15}
-	err := RetainIncompleteUsage(context.DeadlineExceeded, partial)
+	err := RetainIncompleteUsage(context.DeadlineExceeded, TokenUsage{InputTokens: 15})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.Equal(t, &partial, UsageFromError(err))
+	require.Equal(t, &TokenUsage{InputTokens: 15, TotalTokens: 15}, UsageFromError(err))
 	require.True(t, UsageIncompleteFromError(err))
 
 	// A rejected response that omitted usage counters entirely (even when

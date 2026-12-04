@@ -2092,25 +2092,31 @@ func (x *ModelResponse) GetOutputLimited() bool {
 	return false
 }
 
-// Token usage counters and model attribution.
+// Tokens one model invocation was billed for. The input, cache read, cache
+// write, and output counts are disjoint.
 type TokenUsage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Resolved provider model identifier.
 	Model *string `protobuf:"bytes,1,opt,name=model,proto3,oneof" json:"model,omitempty"`
 	// Logical model family.
 	ModelClass *string `protobuf:"bytes,2,opt,name=model_class,json=modelClass,proto3,oneof" json:"model_class,omitempty"`
-	// Prompt/input tokens consumed.
+	// Input tokens billed at the standard input price: neither read from a prompt
+	// cache nor written to one.
 	InputTokens *int64 `protobuf:"zigzag64,3,opt,name=input_tokens,json=inputTokens,proto3,oneof" json:"input_tokens,omitempty"`
-	// Completion/output tokens generated.
+	// All generated tokens, including reasoning.
 	OutputTokens *int64 `protobuf:"zigzag64,4,opt,name=output_tokens,json=outputTokens,proto3,oneof" json:"output_tokens,omitempty"`
-	// Total tokens consumed.
+	// Sum of input_tokens, cache_read_tokens, cache_write_tokens, and
+	// output_tokens.
 	TotalTokens *int64 `protobuf:"zigzag64,5,opt,name=total_tokens,json=totalTokens,proto3,oneof" json:"total_tokens,omitempty"`
-	// Tokens read from prompt cache.
+	// Input tokens read from a prompt cache.
 	CacheReadTokens *int64 `protobuf:"zigzag64,6,opt,name=cache_read_tokens,json=cacheReadTokens,proto3,oneof" json:"cache_read_tokens,omitempty"`
-	// Tokens written to prompt cache.
+	// Input tokens written to a prompt cache.
 	CacheWriteTokens *int64 `protobuf:"zigzag64,7,opt,name=cache_write_tokens,json=cacheWriteTokens,proto3,oneof" json:"cache_write_tokens,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Part of output_tokens spent reasoning. Zero when the provider reports no
+	// split.
+	ReasoningTokens *int64 `protobuf:"zigzag64,8,opt,name=reasoning_tokens,json=reasoningTokens,proto3,oneof" json:"reasoning_tokens,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *TokenUsage) Reset() {
@@ -2188,6 +2194,13 @@ func (x *TokenUsage) GetCacheReadTokens() int64 {
 func (x *TokenUsage) GetCacheWriteTokens() int64 {
 	if x != nil && x.CacheWriteTokens != nil {
 		return *x.CacheWriteTokens
+	}
+	return 0
+}
+
+func (x *TokenUsage) GetReasoningTokens() int64 {
+	if x != nil && x.ReasoningTokens != nil {
+		return *x.ReasoningTokens
 	}
 	return 0
 }
@@ -4196,7 +4209,7 @@ const file_goagen_gateway_model_gateway_proto_rawDesc = "" +
 	"\x0f_usage_reportedB\x13\n" +
 	"\x11_usage_incompleteB\x0e\n" +
 	"\f_stop_reasonB\x11\n" +
-	"\x0f_output_limited\"\xa6\x03\n" +
+	"\x0f_output_limited\"\xeb\x03\n" +
 	"\n" +
 	"TokenUsage\x12\x19\n" +
 	"\x05model\x18\x01 \x01(\tH\x00R\x05model\x88\x01\x01\x12$\n" +
@@ -4206,14 +4219,16 @@ const file_goagen_gateway_model_gateway_proto_rawDesc = "" +
 	"\routput_tokens\x18\x04 \x01(\x12H\x03R\foutputTokens\x88\x01\x01\x12&\n" +
 	"\ftotal_tokens\x18\x05 \x01(\x12H\x04R\vtotalTokens\x88\x01\x01\x12/\n" +
 	"\x11cache_read_tokens\x18\x06 \x01(\x12H\x05R\x0fcacheReadTokens\x88\x01\x01\x121\n" +
-	"\x12cache_write_tokens\x18\a \x01(\x12H\x06R\x10cacheWriteTokens\x88\x01\x01B\b\n" +
+	"\x12cache_write_tokens\x18\a \x01(\x12H\x06R\x10cacheWriteTokens\x88\x01\x01\x12.\n" +
+	"\x10reasoning_tokens\x18\b \x01(\x12H\aR\x0freasoningTokens\x88\x01\x01B\b\n" +
 	"\x06_modelB\x0e\n" +
 	"\f_model_classB\x0f\n" +
 	"\r_input_tokensB\x10\n" +
 	"\x0e_output_tokensB\x0f\n" +
 	"\r_total_tokensB\x14\n" +
 	"\x12_cache_read_tokensB\x15\n" +
-	"\x13_cache_write_tokens\"\xf4\x01\n" +
+	"\x13_cache_write_tokensB\x13\n" +
+	"\x11_reasoning_tokens\"\xf4\x01\n" +
 	"\fGatewayError\x12<\n" +
 	"\x05nodes\x18\x01 \x03(\v2&.goa_ai_model_gateway.GatewayErrorNodeR\x05nodes\x12G\n" +
 	"\x0eretained_usage\x18\x02 \x01(\v2 .goa_ai_model_gateway.TokenUsageR\rretainedUsage\x12?\n" +

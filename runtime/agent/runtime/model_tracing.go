@@ -282,6 +282,7 @@ func (s *tracedStream) ObserveStreamRecv(observation model.StreamObservation) er
 		s.usage.TotalTokens += usage.Usage.TotalTokens
 		s.usage.CacheReadTokens += usage.Usage.CacheReadTokens
 		s.usage.CacheWriteTokens += usage.Usage.CacheWriteTokens
+		s.usage.ReasoningTokens += usage.Usage.ReasoningTokens
 		s.mu.Unlock()
 	}
 	if isFirstGenAIOutputChunk(observation.Chunk.Kind()) {
@@ -384,12 +385,15 @@ func modelUsageAttrs(usage model.TokenUsage) []attribute.KeyValue {
 	if usage.Model != "" {
 		attrs = append(attrs, telemetry.AttrGenAIResponseModel.String(usage.Model))
 	}
-	if hasTokenUsageCounts(usage) {
+	if model.HasObservedTokenCounts(usage) {
+		// TokenUsage keeps cached input out of InputTokens; the span attribute
+		// counts all input, so the three input counts are added back together.
 		attrs = append(attrs, telemetry.GenAIUsageAttrs(
-			usage.InputTokens,
+			usage.InputTokens+usage.CacheReadTokens+usage.CacheWriteTokens,
 			usage.OutputTokens,
 			usage.CacheReadTokens,
 			usage.CacheWriteTokens,
+			usage.ReasoningTokens,
 		)...)
 	}
 	return attrs
@@ -469,13 +473,6 @@ func requestedModelName(req *model.Request) string {
 		return string(req.ModelClass)
 	}
 	panic("runtime: model request must set Model or ModelClass for GenAI tracing")
-}
-
-func hasTokenUsageCounts(usage model.TokenUsage) bool {
-	return usage.InputTokens != 0 ||
-		usage.OutputTokens != 0 ||
-		usage.CacheReadTokens != 0 ||
-		usage.CacheWriteTokens != 0
 }
 
 func (s *tracedStream) recordFirstChunk() {

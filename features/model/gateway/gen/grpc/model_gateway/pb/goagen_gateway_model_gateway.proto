@@ -317,22 +317,28 @@ message ModelResponse {
 	// Whether generation stopped at its token or context limit.
 	optional bool output_limited = 6;
 }
-// Token usage counters and model attribution.
+// Tokens one model invocation was billed for. The input, cache read, cache
+// write, and output counts are disjoint.
 message TokenUsage {
 	// Resolved provider model identifier.
 	optional string model = 1;
 	// Logical model family.
 	optional string model_class = 2;
-	// Prompt/input tokens consumed.
+	// Input tokens billed at the standard input price: neither read from a prompt
+// cache nor written to one.
 	optional sint64 input_tokens = 3;
-	// Completion/output tokens generated.
+	// All generated tokens, including reasoning.
 	optional sint64 output_tokens = 4;
-	// Total tokens consumed.
+	// Sum of input_tokens, cache_read_tokens, cache_write_tokens, and
+// output_tokens.
 	optional sint64 total_tokens = 5;
-	// Tokens read from prompt cache.
+	// Input tokens read from a prompt cache.
 	optional sint64 cache_read_tokens = 6;
-	// Tokens written to prompt cache.
+	// Input tokens written to a prompt cache.
 	optional sint64 cache_write_tokens = 7;
+	// Part of output_tokens spent reasoning. Zero when the provider reports no
+// split.
+	optional sint64 reasoning_tokens = 8;
 }
 // Structured gateway error tree preserving provider, validation, sentinel, and
 // retained-usage contracts.

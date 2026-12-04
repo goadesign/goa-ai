@@ -276,6 +276,9 @@ func TestUsageReconciledRateLimiterUsesProviderTotal(t *testing.T) {
 		want       float64
 	}{
 		{name: "reported", usage: model.TokenUsage{InputTokens: 17, OutputTokens: 8, TotalTokens: 25}, reported: true, want: 375},
+		// The limiter wraps the raw provider, where the stored total is not set
+		// yet, and charges every billed token: 5 + 10 + 2 + 8.
+		{name: "cached_input", usage: model.TokenUsage{InputTokens: 5, CacheReadTokens: 10, CacheWriteTokens: 2, OutputTokens: 8}, reported: true, want: 375},
 		{name: "reported_zero", usage: model.TokenUsage{}, reported: true, want: 400},
 		{name: "unreported_nonzero", usage: model.TokenUsage{InputTokens: 17, OutputTokens: 8, TotalTokens: 25}, reported: false, want: 375},
 		{name: "incomplete_partial", usage: model.TokenUsage{InputTokens: 17, OutputTokens: 8, TotalTokens: 25}, incomplete: true, want: 200},

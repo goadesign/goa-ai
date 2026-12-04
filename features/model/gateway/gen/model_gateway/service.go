@@ -429,22 +429,28 @@ type TokenCount struct {
 	Exact bool
 }
 
-// Token usage counters and model attribution.
+// Tokens one model invocation was billed for. The input, cache read, cache
+// write, and output counts are disjoint.
 type TokenUsage struct {
 	// Resolved provider model identifier.
 	Model string
 	// Logical model family.
 	ModelClass string
-	// Prompt/input tokens consumed.
+	// Input tokens billed at the standard input price: neither read from a prompt
+	// cache nor written to one.
 	InputTokens int64
-	// Completion/output tokens generated.
+	// All generated tokens, including reasoning.
 	OutputTokens int64
-	// Total tokens consumed.
+	// Sum of input_tokens, cache_read_tokens, cache_write_tokens, and
+	// output_tokens.
 	TotalTokens int64
-	// Tokens read from prompt cache.
+	// Input tokens read from a prompt cache.
 	CacheReadTokens int64
-	// Tokens written to prompt cache.
+	// Input tokens written to a prompt cache.
 	CacheWriteTokens int64
+	// Part of output_tokens spent reasoning. Zero when the provider reports no
+	// split.
+	ReasoningTokens int64
 }
 
 // Finalized tool call invocation.

@@ -276,7 +276,7 @@ func (v *streamValidator) acceptOwned(chunk Chunk) error {
 		v.toolCalls = append(v.toolCalls, snapshotToolCall(actual.ToolCall))
 	case UsageChunk:
 		usage := actual.Usage
-		v.stampUsageIdentity(&usage)
+		v.stampUsage(&usage)
 		accumulated, err := addStreamUsage(v.usage, usage)
 		if err != nil {
 			return classifyOutputValidation(OutputValidationUsage, err)
@@ -419,7 +419,10 @@ func (v *streamValidator) finish(response *Response) error {
 		}
 	}
 	responseUsage := response.Usage
-	v.stampUsageIdentity(&responseUsage)
+	v.stampUsage(&responseUsage)
+	if err := validateReportedTokenUsage(responseUsage); err != nil {
+		return classifyOutputValidation(OutputValidationUsage, err)
+	}
 	if v.usageSeen && v.usage != responseUsage {
 		return classifyOutputValidation(
 			OutputValidationUsage,
@@ -662,6 +665,10 @@ func addStreamUsage(current, delta TokenUsage) (TokenUsage, error) {
 	if err != nil {
 		return TokenUsage{}, err
 	}
+	reasoning, err := addStreamTokenCount("reasoning", current.ReasoningTokens, delta.ReasoningTokens)
+	if err != nil {
+		return TokenUsage{}, err
+	}
 	return TokenUsage{
 		Model:            current.Model,
 		ModelClass:       current.ModelClass,
@@ -670,6 +677,7 @@ func addStreamUsage(current, delta TokenUsage) (TokenUsage, error) {
 		TotalTokens:      total,
 		CacheReadTokens:  cacheRead,
 		CacheWriteTokens: cacheWrite,
+		ReasoningTokens:  reasoning,
 	}, nil
 }
 
@@ -685,10 +693,12 @@ func addStreamTokenCount(name string, current, delta int) (int, error) {
 	return sum, nil
 }
 
-// stampUsageIdentity applies the logical model class from the immutable
-// request contract. Missing provider model identity remains empty.
-func (v *streamValidator) stampUsageIdentity(usage *TokenUsage) {
+// stampUsage sets the fields the model boundary owns on usage a stream
+// reported: the logical model class from the immutable request contract and
+// the stored total. Missing provider model identity remains empty.
+func (v *streamValidator) stampUsage(usage *TokenUsage) {
 	if v.modelClass != "" {
 		usage.ModelClass = v.modelClass
 	}
+	usage.TotalTokens = usage.BilledTokens()
 }

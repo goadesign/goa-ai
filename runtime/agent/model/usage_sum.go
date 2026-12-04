@@ -3,11 +3,31 @@
 // counts can represent several models.
 package model
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
-// AddTokenUsage adds validated counts without integer overflow. The returned
-// value has no model attribution; callers attach an identity only when every
-// count belongs to that model.
+// BilledTokens returns the number of tokens the usage was billed for:
+// InputTokens + CacheReadTokens + CacheWriteTokens + OutputTokens. Callers
+// below the model client, where TotalTokens is not yet set, use it instead of
+// the field. The sum saturates at the largest int instead of wrapping.
+func (u TokenUsage) BilledTokens() int {
+	sum := u.InputTokens
+	for _, count := range []int{u.CacheReadTokens, u.CacheWriteTokens, u.OutputTokens} {
+		if count > math.MaxInt-sum {
+			return math.MaxInt
+		}
+		sum += count
+	}
+	return sum
+}
+
+// AddTokenUsage adds validated counts without integer overflow. Totals are
+// added as stored, so a sum over records written before TotalTokens had one
+// meaning keeps what those records said. The returned value has no model
+// attribution; callers attach an identity only when every count belongs to that
+// model.
 func AddTokenUsage(current, delta TokenUsage) (TokenUsage, error) {
 	if err := validateTokenUsage(current); err != nil {
 		return TokenUsage{}, err
@@ -21,6 +41,7 @@ func AddTokenUsage(current, delta TokenUsage) (TokenUsage, error) {
 		TotalTokens:      current.TotalTokens + delta.TotalTokens,
 		CacheReadTokens:  current.CacheReadTokens + delta.CacheReadTokens,
 		CacheWriteTokens: current.CacheWriteTokens + delta.CacheWriteTokens,
+		ReasoningTokens:  current.ReasoningTokens + delta.ReasoningTokens,
 	}
 	var overflow string
 	switch {
@@ -34,6 +55,8 @@ func AddTokenUsage(current, delta TokenUsage) (TokenUsage, error) {
 		overflow = "cache read"
 	case sum.CacheWriteTokens < current.CacheWriteTokens:
 		overflow = "cache write"
+	case sum.ReasoningTokens < current.ReasoningTokens:
+		overflow = "reasoning"
 	}
 	if overflow != "" {
 		return TokenUsage{}, fmt.Errorf("%s token usage exceeds the supported integer range", overflow)

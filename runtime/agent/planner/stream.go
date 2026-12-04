@@ -208,5 +208,6 @@ func addUsage(current, delta model.TokenUsage) model.TokenUsage {
 		TotalTokens:      current.TotalTokens + delta.TotalTokens,
 		CacheReadTokens:  current.CacheReadTokens + delta.CacheReadTokens,
 		CacheWriteTokens: current.CacheWriteTokens + delta.CacheWriteTokens,
+		ReasoningTokens:  current.ReasoningTokens + delta.ReasoningTokens,
 	}
 }

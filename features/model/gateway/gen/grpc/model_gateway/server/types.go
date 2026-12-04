@@ -1632,6 +1632,7 @@ func transformTokenUsageToProtoTokenUsage(v *modelgateway.TokenUsage) *model_gat
 		TotalTokens:      &v.TotalTokens,
 		CacheReadTokens:  &v.CacheReadTokens,
 		CacheWriteTokens: &v.CacheWriteTokens,
+		ReasoningTokens:  &v.ReasoningTokens,
 	}
 
 	return res

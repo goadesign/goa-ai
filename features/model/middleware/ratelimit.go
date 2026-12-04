@@ -443,10 +443,7 @@ func (l *AdaptiveRateLimiter) settleIncomplete(reserved int, usage *model.TokenU
 	if _, err := model.AddTokenUsage(model.TokenUsage{}, *usage); err != nil {
 		return fmt.Errorf("adaptive rate limiting received invalid provider usage: %w", err)
 	}
-	actual := float64(usage.TotalTokens)
-	if actual == 0 {
-		actual = float64(usage.InputTokens) + float64(usage.OutputTokens)
-	}
+	actual := float64(usage.BilledTokens())
 	if actual <= float64(reserved) {
 		return nil
 	}
@@ -462,10 +459,7 @@ func (l *AdaptiveRateLimiter) settle(reserved int, usage *model.TokenUsage) erro
 	if _, err := model.AddTokenUsage(model.TokenUsage{}, *usage); err != nil {
 		return fmt.Errorf("adaptive rate limiting received invalid provider usage: %w", err)
 	}
-	actual := float64(usage.TotalTokens)
-	if actual == 0 {
-		actual = float64(usage.InputTokens) + float64(usage.OutputTokens)
-	}
+	actual := float64(usage.BilledTokens())
 	l.mu.Lock()
 	l.advanceBalance(time.Now())
 	l.balance += float64(reserved) - actual

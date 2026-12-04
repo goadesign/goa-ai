@@ -405,12 +405,14 @@ func TestStreamValidatorRejectsUsageIdentityChanges(t *testing.T) {
 func TestStreamValidatorRejectsUsageOverflow(t *testing.T) {
 	maxInt := int(^uint(0) >> 1)
 	validator := mustNewStreamValidator(t, &Request{})
+	// Each count fits on its own; only the total the validator derives from
+	// them overflows.
 	require.NoError(t, validator.accept(UsageChunk{Usage: TokenUsage{
-		TotalTokens: maxInt,
+		InputTokens: maxInt - 1,
 	}}))
 
 	err := validator.accept(UsageChunk{Usage: TokenUsage{
-		TotalTokens: 1,
+		OutputTokens: 2,
 	}})
 
 	require.EqualError(t, err, "model stream total token usage exceeds the supported integer range")
