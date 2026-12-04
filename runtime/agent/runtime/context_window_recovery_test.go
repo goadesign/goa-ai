@@ -48,7 +48,9 @@ func TestContextWindowRecoveryWorkflow(t *testing.T) {
 					assert.Equal(t, textPart(t, initialHistory[0]), textPart(t, provider.requests[1].Messages[0]))
 					assert.Contains(t, strings.Join(canonicalHistory(t, provider.requests[1].Messages), "\n"), "continue the current task")
 					require.NotNil(t, out.Usage)
-					assert.Equal(t, 24, out.Usage.TotalTokens)
+					// The summary and retried call each contribute uncached,
+					// output, cache read, and cache write tokens to the total.
+					assert.Equal(t, 2*(10+2+100+200), out.Usage.TotalTokens)
 					assert.Equal(t, 200, out.Usage.CacheReadTokens)
 					assert.Equal(t, 400, out.Usage.CacheWriteTokens)
 					saved, err := transcript.BuildMessagesFromRunLogPrefix(t.Context(), h.runtime.Store, h.input.RunID, h.base.HistoryEndID)
