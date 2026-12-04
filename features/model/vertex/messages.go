@@ -33,6 +33,9 @@ func encodeContents(msgs []*model.Message, canonToProv map[string]string) (*gena
 			continue
 		}
 		if msg.Role == model.ConversationRoleSystem {
+			if hasVertexThoughtSignatures(msg.Meta) {
+				return nil, nil, errors.New("vertex: thought signature metadata is only supported on assistant messages")
+			}
 			for _, part := range msg.Parts {
 				switch actual := part.(type) {
 				case model.TextPart:
@@ -48,6 +51,9 @@ func encodeContents(msgs []*model.Message, canonToProv map[string]string) (*gena
 		var role string
 		switch msg.Role {
 		case model.ConversationRoleUser:
+			if hasVertexThoughtSignatures(msg.Meta) {
+				return nil, nil, errors.New("vertex: thought signature metadata is only supported on assistant messages")
+			}
 			role = "user"
 		case model.ConversationRoleAssistant:
 			role = "model"
@@ -56,7 +62,7 @@ func encodeContents(msgs []*model.Message, canonToProv map[string]string) (*gena
 		default:
 			return nil, nil, fmt.Errorf("vertex: unsupported message role %q", msg.Role)
 		}
-		parts, err := encodeMessageParts(msg.Parts, canonToProv, toolUseNames)
+		parts, err := encodeMessageParts(msg.Parts, msg.Meta, canonToProv, toolUseNames)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -73,17 +79,21 @@ func encodeContents(msgs []*model.Message, canonToProv map[string]string) (*gena
 }
 
 // encodeMessageParts translates one user or assistant message's canonical parts
-// into Gemini wire parts. For ThinkingPart signatures paired with adjacent
-// TextParts, it replays Gemini 3's wire placement: a signature-only
-// ThinkingPart (empty Text, emitted by hidden-thought responses after its text
-// part) attaches to the immediately preceding unsigned non-thought Text part,
-// while a plaintext ThinkingPart attaches its signature to the final non-thought
-// Text part of the following contiguous text run rather than fabricating a
-// signature onto a Thought part.
-func encodeMessageParts(msgParts []model.Part, canonToProv map[string]string, toolUseNames map[string]string) ([]*genai.Part, error) {
+// into Gemini wire parts, reattaching any Vertex-private ThoughtSignature bytes
+// to their exact original text or standalone wire parts without placement
+// inference.
+func encodeMessageParts(msgParts []model.Part, meta map[string]any, canonToProv map[string]string, toolUseNames map[string]string) ([]*genai.Part, error) {
+	sigs, err := decodeVertexThoughtSignatures(meta, msgParts)
+	if err != nil {
+		return nil, err
+	}
 	parts := make([]*genai.Part, 0, len(msgParts))
-	var pendingTextSigs map[int][]byte
 	for i, part := range msgParts {
+		if sigs != nil {
+			for _, rawSig := range sigs.standaloneBefore[i] {
+				parts = append(parts, &genai.Part{ThoughtSignature: rawSig})
+			}
+		}
 		if tu, ok := part.(model.ToolUsePart); ok && tu.ID != "" {
 			name, declared := canonToProv[tu.Name]
 			if !declared {
@@ -91,100 +101,25 @@ func encodeMessageParts(msgParts []model.Part, canonToProv map[string]string, to
 			}
 			toolUseNames[tu.ID] = name
 		}
-		if tp, ok := part.(model.ThinkingPart); ok {
-			gp, sig, err := encodeThinkingPart(tp)
-			if err != nil {
-				return nil, err
-			}
-			if len(sig) > 0 {
-				if tp.Text == "" {
-					if attachToPreviousTextPart(parts, sig) {
-						continue
-					}
-				} else if lastText := lastContiguousTextIndex(msgParts, i+1); lastText >= 0 {
-					if pendingTextSigs == nil {
-						pendingTextSigs = make(map[int][]byte)
-					}
-					pendingTextSigs[lastText] = sig
-					parts = append(parts, gp)
-					continue
-				}
-				if gp == nil {
-					gp = &genai.Part{ThoughtSignature: sig}
-				} else {
-					gp.ThoughtSignature = sig
-				}
-			}
-			if gp != nil {
-				parts = append(parts, gp)
-			}
-			continue
-		}
 		gp, err := encodePart(part, canonToProv, toolUseNames)
 		if err != nil {
 			return nil, err
 		}
 		if gp != nil {
-			if sig := pendingTextSigs[i]; len(sig) > 0 {
-				gp.ThoughtSignature = sig
+			if sigs != nil {
+				if rawSig := sigs.textByIndex[i]; len(rawSig) > 0 {
+					gp.ThoughtSignature = rawSig
+				}
 			}
 			parts = append(parts, gp)
 		}
 	}
+	if sigs != nil {
+		for _, rawSig := range sigs.standaloneBefore[len(msgParts)] {
+			parts = append(parts, &genai.Part{ThoughtSignature: rawSig})
+		}
+	}
 	return parts, nil
-}
-
-// lastContiguousTextIndex returns the last index of a non-empty contiguous run
-// of TextParts starting at start, or -1 if msgParts[start] is not a TextPart.
-func lastContiguousTextIndex(msgParts []model.Part, start int) int {
-	last := -1
-	for i := start; i < len(msgParts); i++ {
-		if _, ok := msgParts[i].(model.TextPart); !ok {
-			break
-		}
-		last = i
-	}
-	return last
-}
-
-// attachToPreviousTextPart attaches sig onto the last emitted part when it is
-// an unsigned non-thought Text part, matching Gemini 3's hidden-thought wire
-// format without emitting an extra empty part.
-func attachToPreviousTextPart(parts []*genai.Part, sig []byte) bool {
-	if len(parts) == 0 {
-		return false
-	}
-	prev := parts[len(parts)-1]
-	if prev.Thought || prev.Text == "" || prev.FunctionCall != nil || len(prev.ThoughtSignature) > 0 {
-		return false
-	}
-	prev.ThoughtSignature = sig
-	return true
-}
-
-// encodeThinkingPart validates one canonical ThinkingPart and returns its
-// plaintext Thought part (nil when Text is empty) along with its decoded raw
-// signature bytes (nil when Signature is empty).
-func encodeThinkingPart(p model.ThinkingPart) (*genai.Part, []byte, error) {
-	if len(p.Redacted) > 0 {
-		return nil, nil, errors.New("vertex: redacted thinking is not supported")
-	}
-	if p.Text == "" && p.Signature == "" {
-		return nil, nil, errors.New("vertex: thinking replay requires text or signature")
-	}
-	var sig []byte
-	if p.Signature != "" {
-		var err error
-		sig, err = base64.StdEncoding.DecodeString(p.Signature)
-		if err != nil {
-			return nil, nil, fmt.Errorf("vertex: encode thinking part: signature is not valid base64: %w", err)
-		}
-	}
-	var gp *genai.Part
-	if p.Text != "" {
-		gp = &genai.Part{Thought: true, Text: p.Text}
-	}
-	return gp, sig, nil
 }
 
 // encodePart translates one goa-ai message part into a Gemini part.
@@ -265,15 +200,25 @@ func encodePart(part model.Part, canonToProv map[string]string, toolUseNames map
 			Response: resp,
 		}}, nil
 	case model.ThinkingPart:
-		gp, sig, err := encodeThinkingPart(p)
-		if err != nil {
-			return nil, err
+		if len(p.Redacted) > 0 {
+			return nil, errors.New("vertex: redacted thinking is not supported")
 		}
-		if gp == nil {
-			return &genai.Part{ThoughtSignature: sig}, nil
+		if p.Text == "" && p.Signature == "" {
+			return nil, errors.New("vertex: thinking replay requires text or signature")
 		}
-		gp.ThoughtSignature = sig
-		return gp, nil
+		var sig []byte
+		if p.Signature != "" {
+			var err error
+			sig, err = base64.StdEncoding.DecodeString(p.Signature)
+			if err != nil {
+				return nil, fmt.Errorf("vertex: encode thinking part: signature is not valid base64: %w", err)
+			}
+		}
+		return &genai.Part{
+			Thought:          true,
+			Text:             p.Text,
+			ThoughtSignature: sig,
+		}, nil
 	case model.CacheCheckpointPart:
 		return nil, errors.New("vertex: cache checkpoints are not supported")
 	default:

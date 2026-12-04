@@ -107,26 +107,7 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 	if cand.Content != nil {
 		msg := model.Message{Role: model.ConversationRoleAssistant}
 		thinkingIndex := 0
-		openThoughtIdx := -1
-		attachTextSignature := func(sig []byte) {
-			if len(sig) == 0 {
-				return
-			}
-			encoded := encodeThoughtSignature(sig)
-			if openThoughtIdx >= 0 {
-				tp := msg.Parts[openThoughtIdx].(model.ThinkingPart)
-				tp.Signature = encoded
-				msg.Parts[openThoughtIdx] = tp
-				openThoughtIdx = -1
-				return
-			}
-			msg.Parts = append(msg.Parts, model.ThinkingPart{
-				Signature: encoded,
-				Index:     thinkingIndex,
-				Final:     true,
-			})
-			thinkingIndex++
-		}
+		var sigs []vertexThoughtSignature
 		if callIDs == nil {
 			callIDs = newVertexToolCallIDAllocator(nil)
 		}
@@ -147,7 +128,6 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 			}
 			switch {
 			case part.FunctionCall != nil:
-				openThoughtIdx = -1
 				if part.FunctionCall.Name == "" {
 					return nil, outputvalidation.New(
 						model.OutputValidationToolIdentity,
@@ -185,26 +165,28 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 						errors.New("vertex: response thinking has neither text nor signature"),
 					)
 				}
-				sig := encodeThoughtSignature(part.ThoughtSignature)
 				msg.Parts = append(msg.Parts, model.ThinkingPart{
 					Text:      part.Text,
-					Signature: sig,
+					Signature: encodeThoughtSignature(part.ThoughtSignature),
 					Index:     thinkingIndex,
 					Final:     true,
 				})
-				if sig == "" {
-					openThoughtIdx = len(msg.Parts) - 1
-				} else {
-					openThoughtIdx = -1
-				}
 				thinkingIndex++
 			case part.Text != "":
 				msg.Parts = append(msg.Parts, model.TextPart{Text: part.Text})
 				if len(part.ThoughtSignature) > 0 {
-					attachTextSignature(part.ThoughtSignature)
+					sigs = append(sigs, vertexThoughtSignature{
+						Owner:     vertexThoughtSignatureOwnerText,
+						Index:     len(msg.Parts) - 1,
+						Signature: encodeThoughtSignature(part.ThoughtSignature),
+					})
 				}
 			case len(part.ThoughtSignature) > 0 && !hasUnsupportedPartPayload(part):
-				attachTextSignature(part.ThoughtSignature)
+				sigs = append(sigs, vertexThoughtSignature{
+					Owner:     vertexThoughtSignatureOwnerStandalone,
+					Index:     len(msg.Parts),
+					Signature: encodeThoughtSignature(part.ThoughtSignature),
+				})
 			default:
 				return nil, outputvalidation.New(
 					model.OutputValidationResponseShape,
@@ -218,7 +200,15 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 		}
 		msg.Parts = grounded
 		if len(msg.Parts) > 0 {
+			if err := attachVertexThoughtSignatures(&msg, sigs); err != nil {
+				return nil, outputvalidation.New(model.OutputValidationResponseShape, err)
+			}
 			out.Content = append(out.Content, msg)
+		} else if len(sigs) > 0 {
+			return nil, outputvalidation.New(
+				model.OutputValidationResponseShape,
+				errors.New("vertex: response has thought signature without content parts"),
+			)
 		}
 	}
 	out.Usage = translateUsage(resp.UsageMetadata, modelID, class)

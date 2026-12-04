@@ -20,12 +20,13 @@ func TestCompletedTurnMessagesPreservesConversationAndOriginals(t *testing.T) {
 			model.TextPart{Text: "I will look it up."},
 			model.ToolUsePart{ID: "call-1", Name: "reports.find", Input: rawjson.Message(`{"query":"revenue"}`), ThoughtSignature: "tool-signature"},
 		}, Meta: map[string]any{
-			modelmetadata.OpenAIReasoningItems: []string{`{"type":"reasoning","encrypted_content":"opaque"}`},
-			"application":                      map[string]any{"labels": []any{"keep"}},
-			"openai_output_item":               "native output metadata remains unchanged",
-			"openai_function_call_item":        "native call metadata remains unchanged",
-			"openai_function_call_version":     "2",
-			"openai_function_call_payload":     `{"query":"revenue"}`,
+			modelmetadata.OpenAIReasoningItems:    []string{`{"type":"reasoning","encrypted_content":"opaque"}`},
+			modelmetadata.VertexThoughtSignatures: `{"parts_sha256":"abc","signatures":[{"owner":"standalone","index":4,"signature":"c2ln"}]}`,
+			"application":                         map[string]any{"labels": []any{"keep"}},
+			"openai_output_item":                  "native output metadata remains unchanged",
+			"openai_function_call_item":           "native call metadata remains unchanged",
+			"openai_function_call_version":        "2",
+			"openai_function_call_payload":        `{"query":"revenue"}`,
 		}},
 		{Role: model.ConversationRoleUser, Parts: []model.Part{model.ToolResultPart{
 			ToolUseID: "call-1", Content: map[string]any{"value": []any{"result"}},
@@ -49,6 +50,7 @@ func TestCompletedTurnMessagesPreservesConversationAndOriginals(t *testing.T) {
 	call.ThoughtSignature = ""
 	expected[1].Parts[1] = call
 	delete(expected[1].Meta, modelmetadata.OpenAIReasoningItems)
+	delete(expected[1].Meta, modelmetadata.VertexThoughtSignatures)
 	assert.Equal(t, expected, got)
 
 	const changed = "changed"
@@ -63,10 +65,14 @@ func TestCompletedTurnMessagesHandlesReasoningOnlyAndMetadataOnly(t *testing.T) 
 	messages := []*model.Message{
 		{Role: model.ConversationRoleAssistant, Parts: []model.Part{model.ThinkingPart{Signature: "signed", Final: true}}},
 		{Role: model.ConversationRoleAssistant, Meta: map[string]any{modelmetadata.OpenAIReasoningItems: []string{"opaque"}}},
+		{Role: model.ConversationRoleAssistant, Meta: map[string]any{modelmetadata.VertexThoughtSignatures: `{"parts_sha256":"abc","signatures":[{"owner":"standalone","index":0,"signature":"c2ln"}]}`}},
 		{Role: model.ConversationRoleAssistant, Parts: []model.Part{model.ThinkingPart{Redacted: []byte("opaque"), Final: true}},
 			Meta: map[string]any{"application": "keep"}},
 		{Role: model.ConversationRoleAssistant, Parts: []model.Part{model.TextPart{Text: "Done."}},
-			Meta: map[string]any{modelmetadata.OpenAIReasoningItems: []string{"opaque"}}},
+			Meta: map[string]any{
+				modelmetadata.OpenAIReasoningItems:    []string{"opaque"},
+				modelmetadata.VertexThoughtSignatures: `{"parts_sha256":"abc","signatures":[{"owner":"text","index":0,"signature":"c2ln"}]}`,
+			}},
 	}
 	got, err := transcript.WithoutCompletedReasoning(messages)
 	require.NoError(t, err)

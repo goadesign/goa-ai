@@ -173,10 +173,10 @@ func TestEncodeContentsThinkingEcho(t *testing.T) {
 	require.Len(t, parts, 2)
 	assert.True(t, parts[0].Thought)
 	assert.Equal(t, "reasoning", parts[0].Text)
-	assert.Empty(t, parts[0].ThoughtSignature)
+	assert.Equal(t, []byte("sig"), parts[0].ThoughtSignature) // "c2ln" is base64("sig")
 	assert.False(t, parts[1].Thought)
 	assert.Equal(t, "answer", parts[1].Text)
-	assert.Equal(t, []byte("sig"), parts[1].ThoughtSignature) // "c2ln" is base64("sig")
+	assert.Empty(t, parts[1].ThoughtSignature)
 }
 
 func TestEncodeContentsThinkingReplayShapes(t *testing.T) {
@@ -192,7 +192,7 @@ func TestEncodeContentsThinkingReplayShapes(t *testing.T) {
 		assert.Equal(t, "reasoning", contents[0].Parts[0].Text)
 		assert.Equal(t, []byte("sig"), contents[0].Parts[0].ThoughtSignature)
 	})
-	t.Run("standalone signature-only thinking emits signature-only part", func(t *testing.T) {
+	t.Run("standalone signature-only thinking emits signed thought part", func(t *testing.T) {
 		msgs := []*model.Message{{
 			Role:  model.ConversationRoleAssistant,
 			Parts: []model.Part{model.ThinkingPart{Signature: "c2ln", Final: true}},
@@ -200,7 +200,7 @@ func TestEncodeContentsThinkingReplayShapes(t *testing.T) {
 		_, contents, err := encodeContents(msgs, nil)
 		require.NoError(t, err)
 		require.Len(t, contents[0].Parts, 1)
-		assert.False(t, contents[0].Parts[0].Thought)
+		assert.True(t, contents[0].Parts[0].Thought)
 		assert.Empty(t, contents[0].Parts[0].Text)
 		assert.Equal(t, []byte("sig"), contents[0].Parts[0].ThoughtSignature)
 	})

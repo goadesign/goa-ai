@@ -31,9 +31,10 @@
 //     signatures on the following non-thought part: the first functionCall
 //     part in a tool-call turn, the answer text part in a unary text or
 //     structured-output turn, or a trailing empty-text signature-only part on
-//     the final streaming frame. Tool-call signatures round-trip through
-//     model.ToolCall.ThoughtSignature / model.ToolUsePart.ThoughtSignature;
-//     text-turn signatures attach to the preceding model.ThinkingPart (or a
-//     signature-only ThinkingPart when thoughts are hidden) and replay onto
-//     the final non-thought text part using standard base64 encoding.
+//     the final streaming frame. Thought and tool-call signatures round-trip
+//     directly through model.ThinkingPart.Signature and
+//     model.ToolUsePart.ThoughtSignature; signatures on text or standalone
+//     empty-text parts retain exact wire-part ownership in provider-private
+//     Message.Meta (stripped by transcript.WithoutCompletedReasoning) with a
+//     SHA-256 parts digest so stale or mutated messages fail fast on replay.
 package vertex
