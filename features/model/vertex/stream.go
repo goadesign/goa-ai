@@ -238,13 +238,6 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 					))
 					return
 				}
-				if hasUnsupportedPartPayload(part) {
-					s.setErr(outputvalidation.New(
-						model.OutputValidationResponseShape,
-						errors.New("vertex: stream contains an unsupported response part"),
-					))
-					return
-				}
 				switch {
 				case part.FunctionCall != nil:
 					if err := s.handleFunctionCallPart(part, prep); err != nil {
@@ -266,14 +259,20 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 						s.setErr(err)
 						return
 					}
-				case len(part.ThoughtSignature) > 0:
+				case len(part.ThoughtSignature) > 0 && !hasUnsupportedPartPayload(part):
 					if err := s.handleThoughtSignaturePart(part.ThoughtSignature, prep); err != nil {
 						s.setErr(err)
 						return
 					}
-				default:
+				case !hasUnsupportedPartPayload(part):
 					// Gemini 3 emits a zero-value Part{} placeholder on the
 					// terminal STOP frame after function calls.
+				default:
+					s.setErr(outputvalidation.New(
+						model.OutputValidationResponseShape,
+						errors.New("vertex: stream contains an unsupported response part"),
+					))
+					return
 				}
 			}
 		}
@@ -487,7 +486,7 @@ func (s *geminiStreamer) handleThoughtPart(part *genai.Part) error {
 		}
 		if s.thoughtPartIndex < 0 {
 			s.thoughtPartIndex = len(s.assistant.Parts)
-			s.assistant.Parts = append(s.assistant.Parts, nil)
+			s.assistant.Parts = append(s.assistant.Parts, model.ThinkingPart{Index: s.thoughtIndex})
 		}
 		s.thoughtText.WriteString(part.Text)
 		draft := model.ThinkingPart{Text: part.Text, Index: s.thoughtIndex}

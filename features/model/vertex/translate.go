@@ -145,12 +145,6 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 					errors.New("vertex: response contains a nil part"),
 				)
 			}
-			if hasUnsupportedPartPayload(part) {
-				return nil, outputvalidation.New(
-					model.OutputValidationResponseShape,
-					errors.New("vertex: unsupported response part"),
-				)
-			}
 			switch {
 			case part.FunctionCall != nil:
 				openThoughtIdx = -1
@@ -209,7 +203,7 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 				if len(part.ThoughtSignature) > 0 {
 					attachTextSignature(part.ThoughtSignature)
 				}
-			case len(part.ThoughtSignature) > 0:
+			case len(part.ThoughtSignature) > 0 && !hasUnsupportedPartPayload(part):
 				attachTextSignature(part.ThoughtSignature)
 			default:
 				return nil, outputvalidation.New(

@@ -74,10 +74,12 @@ func encodeContents(msgs []*model.Message, canonToProv map[string]string) (*gena
 
 // encodeMessageParts translates one user or assistant message's canonical parts
 // into Gemini wire parts. For ThinkingPart signatures paired with adjacent
-// TextParts, it replays Gemini 3's wire placement: ThoughtSignature attaches to
-// the final non-thought Text part in the contiguous text run (or to the
-// immediately preceding unsigned Text part when thoughts were hidden), rather
-// than fabricating a signature onto a Thought part.
+// TextParts, it replays Gemini 3's wire placement: a signature-only
+// ThinkingPart (empty Text, emitted by hidden-thought responses after its text
+// part) attaches to the immediately preceding unsigned non-thought Text part,
+// while a plaintext ThinkingPart attaches its signature to the final non-thought
+// Text part of the following contiguous text run rather than fabricating a
+// signature onto a Thought part.
 func encodeMessageParts(msgParts []model.Part, canonToProv map[string]string, toolUseNames map[string]string) ([]*genai.Part, error) {
 	parts := make([]*genai.Part, 0, len(msgParts))
 	var pendingTextSigs map[int][]byte
@@ -95,17 +97,16 @@ func encodeMessageParts(msgParts []model.Part, canonToProv map[string]string, to
 				return nil, err
 			}
 			if len(sig) > 0 {
-				if lastText := lastContiguousTextIndex(msgParts, i+1); lastText >= 0 {
+				if tp.Text == "" {
+					if attachToPreviousTextPart(parts, sig) {
+						continue
+					}
+				} else if lastText := lastContiguousTextIndex(msgParts, i+1); lastText >= 0 {
 					if pendingTextSigs == nil {
 						pendingTextSigs = make(map[int][]byte)
 					}
 					pendingTextSigs[lastText] = sig
-					if gp != nil {
-						parts = append(parts, gp)
-					}
-					continue
-				}
-				if tp.Text == "" && attachToPreviousTextPart(parts, sig) {
+					parts = append(parts, gp)
 					continue
 				}
 				if gp == nil {

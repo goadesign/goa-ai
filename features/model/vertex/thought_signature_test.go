@@ -96,6 +96,94 @@ func TestGemini3UnaryTextWithoutThoughtsPreservesSignature(t *testing.T) {
 	assert.Equal(t, sig, contents[0].Parts[0].ThoughtSignature)
 }
 
+func TestGemini3HiddenThoughtTextSignatureRoundTripsMultipleTextParts(t *testing.T) {
+	sig1 := []byte("gemini-3-hidden-sig-1")
+	sig2 := []byte("gemini-3-hidden-sig-2")
+	tests := []struct {
+		name string
+		wire []*genai.Part
+	}{
+		{
+			name: "signed text followed by unsigned text",
+			wire: []*genai.Part{
+				{Text: "first", ThoughtSignature: sig1},
+				{Text: "second"},
+			},
+		},
+		{
+			name: "two signed text parts",
+			wire: []*genai.Part{
+				{Text: "first", ThoughtSignature: sig1},
+				{Text: "second", ThoughtSignature: sig2},
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &genai.GenerateContentResponse{
+				Candidates: []*genai.Candidate{{
+					FinishReason: genai.FinishReasonStop,
+					Content: &genai.Content{
+						Role:  "model",
+						Parts: tc.wire,
+					},
+				}},
+			}
+			client, err := New(&stubGenerativeClient{resp: resp}, Options{DefaultModel: "gemini-3-flash-preview"})
+			require.NoError(t, err)
+
+			out, err := client.Complete(context.Background(), vertexTextRequest())
+			require.NoError(t, err)
+			require.Len(t, out.Content, 1)
+
+			_, contents, err := encodeContents([]*model.Message{&out.Content[0]}, nil)
+			require.NoError(t, err)
+			require.Len(t, contents, 1)
+			assert.Equal(t, tc.wire, contents[0].Parts)
+		})
+	}
+}
+
+func TestGemini3TextPartWithPartMetadataDecodesAsText(t *testing.T) {
+	part := &genai.Part{
+		Text:         "hello",
+		PartMetadata: map[string]any{"source": "test"},
+	}
+	t.Run("unary", func(t *testing.T) {
+		client, err := New(&stubGenerativeClient{resp: &genai.GenerateContentResponse{
+			Candidates: []*genai.Candidate{{
+				FinishReason: genai.FinishReasonStop,
+				Content:      &genai.Content{Role: "model", Parts: []*genai.Part{part}},
+			}},
+		}}, Options{DefaultModel: "gemini-3-flash-preview"})
+		require.NoError(t, err)
+
+		out, err := client.Complete(context.Background(), vertexTextRequest())
+		require.NoError(t, err)
+		require.Len(t, out.Content, 1)
+		assert.Equal(t, []model.Part{model.TextPart{Text: "hello"}}, out.Content[0].Parts)
+	})
+	t.Run("stream", func(t *testing.T) {
+		client, err := New(&stubGenerativeClient{streamChunks: []*genai.GenerateContentResponse{{
+			Candidates: []*genai.Candidate{{
+				FinishReason: genai.FinishReasonStop,
+				Content:      &genai.Content{Role: "model", Parts: []*genai.Part{part}},
+			}},
+		}}}, Options{DefaultModel: "gemini-3-flash-preview"})
+		require.NoError(t, err)
+
+		stream, err := client.Stream(context.Background(), vertexTextRequest())
+		require.NoError(t, err)
+		defer func() { require.NoError(t, stream.Close()) }()
+
+		drain(t, stream)
+		resp := stream.Response()
+		require.NotNil(t, resp)
+		require.Len(t, resp.Content, 1)
+		assert.Equal(t, []model.Part{model.TextPart{Text: "hello"}}, resp.Content[0].Parts)
+	})
+}
+
 func TestGemini3UnaryTextSignaturePreservesGroundingPartIndex(t *testing.T) {
 	sig := []byte("gemini-3-grounded-text-sig")
 	resp := &genai.GenerateContentResponse{
