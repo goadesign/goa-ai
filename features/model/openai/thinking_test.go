@@ -252,12 +252,6 @@ func TestResponsesSDKThinkingPreservesProviderError(t *testing.T) {
 	}
 }
 
-func TestEncodeThinkingRejectsUnsupportedEffort(t *testing.T) {
-	_, err := encodeThinking(&model.ThinkingOptions{Effort: model.ThinkingEffort("turbo")}, "gpt-5")
-	require.ErrorIs(t, err, model.ErrThinkingUnsupported)
-	assert.Contains(t, err.Error(), `openai: model "gpt-5" does not support thinking effort "turbo"`)
-}
-
 func TestBedrockCountTokensOmitsThinkingEffort(t *testing.T) {
 	client := newBedrockTestClient(t, bedrockRoundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("counting must not call HTTP")

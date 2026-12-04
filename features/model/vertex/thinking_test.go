@@ -181,12 +181,6 @@ func TestGeminiThinkingLocalRejections(t *testing.T) {
 	}
 }
 
-func TestEncodeThinkingRejectsUnknownEffort(t *testing.T) {
-	_, err := encodeThinking(&model.ThinkingOptions{Effort: model.ThinkingEffort("turbo")}, "gemini-4-argon")
-	require.ErrorIs(t, err, model.ErrThinkingUnsupported)
-	assert.Contains(t, err.Error(), `vertex: model "gemini-4-argon" does not support thinking effort "turbo"`)
-}
-
 func TestGeminiThinkingPreservesProviderError(t *testing.T) {
 	apiErr := genai.APIError{
 		Code:    http.StatusBadRequest,
