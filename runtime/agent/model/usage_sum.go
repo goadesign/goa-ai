@@ -63,3 +63,12 @@ func AddTokenUsage(current, delta TokenUsage) (TokenUsage, error) {
 	}
 	return sum, nil
 }
+
+// canonicalTotal sums the disjoint billing counts when a breakdown is
+// available. Providers may instead supply only the measured total.
+func (u TokenUsage) canonicalTotal() int {
+	if total := u.BilledTokens(); total > 0 {
+		return total
+	}
+	return u.TotalTokens
+}

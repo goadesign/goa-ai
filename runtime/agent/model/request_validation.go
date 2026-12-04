@@ -478,7 +478,7 @@ func (c *RequestContract) stampUsage(usage *TokenUsage) {
 	if c.stream.modelClass != "" {
 		usage.ModelClass = c.stream.modelClass
 	}
-	usage.TotalTokens = usage.BilledTokens()
+	usage.TotalTokens = usage.canonicalTotal()
 }
 
 // validatedUsageEvidence snapshots nonnegative counts before response
@@ -512,7 +512,7 @@ func (c *RequestContract) validatedUsageValue(providerUsage *TokenUsage) *TokenU
 		usage.Model = ""
 	}
 	usage.ModelClass = c.stream.modelClass
-	usage.TotalTokens = usage.BilledTokens()
+	usage.TotalTokens = usage.canonicalTotal()
 	if err := validateReportedTokenUsage(usage); err != nil {
 		return nil
 	}

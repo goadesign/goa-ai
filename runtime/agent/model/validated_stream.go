@@ -880,11 +880,12 @@ func rejectedUsageEvidence(chunk Chunk) *TokenUsage {
 	evidence := TokenUsage{
 		InputTokens:      usage.Usage.InputTokens,
 		OutputTokens:     usage.Usage.OutputTokens,
+		TotalTokens:      usage.Usage.TotalTokens,
 		CacheReadTokens:  usage.Usage.CacheReadTokens,
 		CacheWriteTokens: usage.Usage.CacheWriteTokens,
 		ReasoningTokens:  usage.Usage.ReasoningTokens,
 	}
-	evidence.TotalTokens = evidence.BilledTokens()
+	evidence.TotalTokens = evidence.canonicalTotal()
 	return &evidence
 }
 

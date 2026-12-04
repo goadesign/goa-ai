@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"testing"
 
@@ -112,6 +113,47 @@ func TestModelBoundarySetsUsageTotal(t *testing.T) {
 		assert.Equal(t, want, stream.Response().Usage.TotalTokens)
 		assert.Equal(t, 363, stream.Response().Usage.ReasoningTokens)
 	})
+}
+
+func TestModelBoundaryPreservesReportedTotalWithoutBreakdown(t *testing.T) {
+	t.Parallel()
+
+	reported := TokenUsage{TotalTokens: 17}
+	contract, err := NewRequestContract(&Request{})
+	require.NoError(t, err)
+
+	response := canonicalTextResponse()
+	response.Usage = reported
+	owned, err := contract.ValidateResponse(response)
+	require.NoError(t, err)
+	assert.Equal(t, reported, owned.Usage)
+
+	rejected := contract.RejectProviderOutput(
+		OutputValidationResponseShape, &reported, errors.New("untranslatable"),
+	)
+	assert.Equal(t, &reported, rejected.Usage())
+	assert.Equal(t, &reported, UsageFromError(RetainUsage(context.DeadlineExceeded, reported)))
+
+	raw := &validatedStreamFixture{
+		chunks: []Chunk{
+			UsageChunk{Usage: reported},
+			TextChunk{Message: response.Content[0]},
+			StopChunk{Reason: response.StopReason},
+		},
+		response: response,
+	}
+	stream := mustValidateStream(t, raw, &Request{})
+	chunk, err := stream.Recv()
+	require.NoError(t, err)
+	assert.Equal(t, UsageChunk{Usage: reported}, chunk)
+	_, err = stream.Recv()
+	require.NoError(t, err)
+	_, err = stream.Recv()
+	require.NoError(t, err)
+	_, err = stream.Recv()
+	require.ErrorIs(t, err, io.EOF)
+	require.NotNil(t, stream.Response())
+	assert.Equal(t, reported, stream.Response().Usage)
 }
 
 // TestModelBoundaryRejectsReasoningAboveOutput verifies that a complete

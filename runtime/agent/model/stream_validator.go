@@ -700,5 +700,5 @@ func (v *streamValidator) stampUsage(usage *TokenUsage) {
 	if v.modelClass != "" {
 		usage.ModelClass = v.modelClass
 	}
-	usage.TotalTokens = usage.BilledTokens()
+	usage.TotalTokens = usage.canonicalTotal()
 }

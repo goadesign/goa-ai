@@ -827,7 +827,7 @@ count times its price, with no provider-specific arithmetic.
 | `CacheWriteTokens` | Input the provider wrote to a prompt cache. |
 | `OutputTokens` | Everything the model generated, including reasoning that was not returned as text. |
 | `ReasoningTokens` | The part of `OutputTokens` spent reasoning. It is a breakdown and is never added to a total. |
-| `TotalTokens` | `InputTokens + CacheReadTokens + CacheWriteTokens + OutputTokens`. |
+| `TotalTokens` | `InputTokens + CacheReadTokens + CacheWriteTokens + OutputTokens` when the provider reports a breakdown. Otherwise, the measured total the provider reported. |
 
 The first four counts are disjoint: every billed token is in exactly one of
 them. For example, a request whose 19,687-token system prompt is read from the
@@ -849,10 +849,9 @@ mean the model did not reason: the reasoning is still counted in
 `OutputTokens`. Models that reason by default bill reasoning tokens even when
 `Summaries` is off and no reasoning text is returned.
 
-The model client computes `TotalTokens` for every usage it returns, including
-stream deltas and usage retained on a failed call. Code that reads usage from a
-raw `model.Provider`, such as middleware below the client, calls
-`usage.BilledTokens()` instead of reading the field.
+The model client sets `TotalTokens` consistently for responses, stream deltas,
+and usage retained on a failed call. When a provider supplies a total alone,
+the client preserves that count and leaves the breakdown empty.
 
 ### How adapters map provider usage
 

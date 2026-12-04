@@ -533,9 +533,9 @@ type (
 		// reasoning tokens that were not returned as text.
 		OutputTokens int
 
-		// TotalTokens is BilledTokens stored as a field so durable usage
-		// records keep their shape. The model client sets it on every usage it
-		// returns; a value set by an adapter is replaced.
+		// TotalTokens is the sum of the observed billing counts, or the
+		// provider's measured total when it reports no breakdown. The model
+		// client computes it when the billing counts are available.
 		TotalTokens int
 
 		// CacheReadTokens counts input tokens the provider read from a prompt

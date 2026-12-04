@@ -74,7 +74,7 @@ func retainUsageWithCompleteness(err error, usage TokenUsage, incomplete bool) e
 		return errors.Join(err, fmt.Errorf("model: invalid failed invocation usage: %w", invalid))
 	}
 	// Adapters report the billing counts; the model boundary owns the total.
-	usage.TotalTokens = usage.BilledTokens()
+	usage.TotalTokens = usage.canonicalTotal()
 	// A complete output rejection keeps its concrete type for transports that
 	// distinguish it from a rejection joined with another operation failure.
 	// Keep the original error in the chain and leave its evidence unchanged.
