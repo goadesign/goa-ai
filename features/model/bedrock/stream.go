@@ -299,6 +299,9 @@ type chunkProcessor struct {
 	started         bool
 	complete        bool
 	terminalEmitted bool
+	// reasoningTokens holds the model's reasoning-token count from the message
+	// stop event until the metadata event reports the usage it is part of.
+	reasoningTokens int
 	retainedBytes   int
 	retainedValues  int
 }
@@ -728,6 +731,9 @@ func (p *chunkProcessor) Handle(event any) error {
 		}
 		p.canonical.StopReason = string(ev.Value.StopReason)
 		p.canonical.OutputLimited = bedrockOutputLimited(ev.Value.StopReason)
+		// The reasoning split arrives here; the usage it belongs to follows in
+		// the metadata event.
+		p.reasoningTokens = nativeReasoningTokens(ev.Value.AdditionalModelResponseFields)
 		p.complete = true
 		if p.completion != nil {
 			if err := p.finalizeCompletion(p.completion.index); err != nil {
@@ -749,15 +755,12 @@ func (p *chunkProcessor) Handle(event any) error {
 			return p.finishStream()
 		}
 		// Compute ints efficiently with direct nil checks (avoid helper + double cast)
-		var in, out, tot, cacheRead, cacheWrite int
+		var in, out, cacheRead, cacheWrite int
 		if t := ev.Value.Usage.InputTokens; t != nil {
 			in = int(*t)
 		}
 		if t := ev.Value.Usage.OutputTokens; t != nil {
 			out = int(*t)
-		}
-		if t := ev.Value.Usage.TotalTokens; t != nil {
-			tot = int(*t)
 		}
 		if t := ev.Value.Usage.CacheReadInputTokens; t != nil {
 			cacheRead = int(*t)
@@ -770,9 +773,9 @@ func (p *chunkProcessor) Handle(event any) error {
 			ModelClass:       p.modelClass,
 			InputTokens:      in,
 			OutputTokens:     out,
-			TotalTokens:      tot,
 			CacheReadTokens:  cacheRead,
 			CacheWriteTokens: cacheWrite,
+			ReasoningTokens:  p.reasoningTokens,
 		}
 		p.canonical.Usage = usage
 		p.canonical.UsageReported = bedrockTokenUsageComplete(ev.Value.Usage)

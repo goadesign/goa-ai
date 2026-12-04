@@ -547,6 +547,7 @@ func (c *provider) buildConverseInput(
 	if len(fields) > 0 {
 		input.AdditionalModelRequestFields = document.NewLazyDocument(&fields)
 	}
+	input.AdditionalModelResponseFieldPaths = nativeUsagePaths(parts.modelID)
 	return input, nil
 }
 
@@ -592,6 +593,7 @@ func (c *provider) buildConverseStreamInput(
 	if len(fields) > 0 {
 		input.AdditionalModelRequestFields = document.NewLazyDocument(&fields)
 	}
+	input.AdditionalModelResponseFieldPaths = nativeUsagePaths(parts.modelID)
 	cfg, err := c.inferenceConfig(parts.modelID, req.MaxTokens, req.Temperature)
 	if err != nil {
 		return nil, err
@@ -600,6 +602,51 @@ func (c *provider) buildConverseStreamInput(
 		input.InferenceConfig = cfg
 	}
 	return input, nil
+}
+
+// nativeReasoningUsagePath is the JSON pointer, into the selected model's own
+// response, of the object that splits reasoning out of its output tokens.
+// Converse usage carries no such split, so the adapter asks Bedrock to copy
+// this object into AdditionalModelResponseFields.
+const nativeReasoningUsagePath = "/usage/output_tokens_details"
+
+// nativeUsagePaths returns the model response fields to request beside the
+// Converse usage object. Bedrock returns only the paths a model's response
+// has, so asking a model without the object yields no field. Nova is excluded:
+// this adapter translates no Nova reasoning setting.
+func nativeUsagePaths(modelID string) []string {
+	if isNovaModel(modelID) {
+		return nil
+	}
+	return []string{nativeReasoningUsagePath}
+}
+
+// nativeReasoningTokens reads the reasoning-token count from the fields
+// requested by nativeUsagePaths. Claude names it thinking_tokens and Amazon
+// Ergo reasoning_tokens. It returns zero when the model returned neither or the
+// fields cannot be read: the split is a breakdown of output tokens that are
+// already counted, so its absence loses no billed token.
+func nativeReasoningTokens(fields document.Interface) int {
+	if fields == nil {
+		return 0
+	}
+	raw, err := fields.MarshalSmithyDocument()
+	if err != nil {
+		return 0
+	}
+	var native struct {
+		Usage struct {
+			OutputTokensDetails struct {
+				ThinkingTokens  int `json:"thinking_tokens"`
+				ReasoningTokens int `json:"reasoning_tokens"`
+			} `json:"output_tokens_details"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(raw, &native); err != nil {
+		return 0
+	}
+	details := native.Usage.OutputTokensDetails
+	return max(details.ThinkingTokens, details.ReasoningTokens)
 }
 
 // encodeOutputConfig translates a provider-neutral structured-output request
@@ -1839,11 +1886,13 @@ func translateBedrockUsage(output *bedrockruntime.ConverseOutput, modelID string
 	if output == nil || output.Usage == nil {
 		return usage
 	}
+	// Converse reports the three input counts as disjoint: inputTokens
+	// excludes cache reads and cache writes.
 	usage.InputTokens = int(ptrValue(output.Usage.InputTokens))
 	usage.OutputTokens = int(ptrValue(output.Usage.OutputTokens))
-	usage.TotalTokens = int(ptrValue(output.Usage.TotalTokens))
 	usage.CacheReadTokens = int(ptrValue(output.Usage.CacheReadInputTokens))
 	usage.CacheWriteTokens = int(ptrValue(output.Usage.CacheWriteInputTokens))
+	usage.ReasoningTokens = nativeReasoningTokens(output.AdditionalModelResponseFields)
 	return usage
 }
 
