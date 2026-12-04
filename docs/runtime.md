@@ -737,7 +737,7 @@ uses the same tool-schema compiler; Bedrock transport restrictions are described
 | Structured output (`completion_delta` + final `completion`) | Supported via OpenAI `json_schema` response format, but not in combination with tools |
 | Strict schemas | Tool and structured-output schemas are sent with `strict:true`; supported optional non-nullable members become required and nullable on the wire, and the adapter removes those null members before original-schema validation. Unsupported presence and object-membership contracts listed below fail before transport. Root unions, unsupported composition and validation keywords, schema-valued `additionalProperties`, more than 5,000 properties, more than 1,000 enum values, more than 120,000 characters across property names, definition names, enum strings, and string constants, or nesting beyond 10 levels are also rejected before the provider call. An enum with more than 250 string values may contain at most 15,000 characters. Fine-tuned model IDs beginning with `ft:` additionally reject unsupported string, numeric, array, and `patternProperties` constraints |
 | Cache options / cache checkpoints | Rejected explicitly |
-| Thinking | Enabled thinking uses `ThinkingEffort`; optional `DisabledThinkingEffort` maps explicit disabled thinking to `none`. Absent thinking leaves provider defaults unchanged. Enabled budgeted or interleaved requests and explicit enabled-thinking temperature fail fast; a configured default temperature is omitted when thinking is enabled |
+| Thinking | Absent `Request.Thinking` and `ThinkingEffortDefault` without `Summaries` omit `reasoning` so the provider applies its own default. Explicit efforts (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) map to `reasoning.effort`; `Summaries: true` adds `reasoning.summary:"auto"`. Unsupported model settings return the provider's error unchanged. Explicit request temperature fails fast when reasoning is requested (`minimal`–`max` or `Summaries: true`), and a configured default temperature is omitted then |
 
 The strict compiler preserves two states for optional non-nullable fields:
 absence and a value. For example, an optional string accepts `{}` or
@@ -953,12 +953,13 @@ documented model contract:
   `us.amazon.ergo-1.0` or `global.amazon.ergo-1.0`. Bedrock rejects direct
   on-demand invocation of the bare foundation model ID (`amazon.ergo-1.0`).
 - **Always-on reasoning and effort**: Ergo always performs reasoning and returns
-  encrypted reasoning content that the adapter preserves for replay. Enabled
-  thinking (`Request.Thinking.Enable: true`) accepts `low`, `medium`, `high`,
-  `xhigh`, and `max` through `Options.ThinkingEffort` and returns reasoning
-  summaries alongside encrypted content. Bedrock rejects
-  `reasoning.effort:"none"` with HTTP 400 (`unsupported_value`), so leave
-  `Options.DisabledThinkingEffort` unset on any client that routes to Ergo.
+  encrypted reasoning content that the adapter preserves for replay.
+  `Request.Thinking` forwards `low`, `medium`, `high`, `xhigh`, and `max` as
+  `reasoning.effort`, and `Summaries: true` sends `reasoning.summary:"auto"`
+  (live-verified replay-safe across unary and streaming multi-turn tool calls
+  alongside `encrypted_content`). Bedrock rejects `ThinkingEffortNone`
+  (`reasoning.effort:"none"`) with HTTP 400 (`unsupported_value`), which the
+  adapter returns unchanged as a provider error.
 - **Temperature**: Ergo accepts `temperature` only with the value `1` and
   rejects other values with HTTP 400 (`invalid_value`). Leave
   `Options.Temperature` and `Request.Temperature` unset.
@@ -1120,15 +1121,46 @@ rejects tool-definition checkpoints with a provider validation error.
 
 ### Thinking on Gemini 3
 
-Gemini 3 uses thinking levels rather than numeric thinking-token budgets. When
-every Gemini 3 model configured on a client accepts the same least-reasoning
-level, set `Options.DisabledThinkingLevel` to that exact provider level. An
-explicit `Thinking.Enable=false` request then uses it; without that
-configuration the request is rejected. Numeric thinking budgets remain
-unsupported for Gemini 3. API-valid configured and per-request temperatures
-are forwarded to Vertex unchanged. A client-level numeric `ThinkingBudget`
-applies only to older Gemini models that accept token budgets; Gemini 3 does
-not inherit it.
+The Vertex Gemini adapter translates `Request.Thinking` directly to
+`ThinkingConfig` using `ThinkingLevel` and `IncludeThoughts` across Gemini
+models:
+
+- Absent `Request.Thinking` and `ThinkingEffortDefault` with
+  `Summaries: false` omit `ThinkingConfig` so Vertex applies the model's
+  default behavior.
+- `ThinkingEffortDefault` with `Summaries: true` sends `IncludeThoughts: true`
+  with no `ThinkingLevel`.
+- `ThinkingEffortMinimal`, `ThinkingEffortLow`, `ThinkingEffortMedium`, and
+  `ThinkingEffortHigh` send the matching `genai.ThinkingLevel` (`MINIMAL`,
+  `LOW`, `MEDIUM`, `HIGH`), paired with `IncludeThoughts: true` when
+  `Summaries` is set. Token counting (`CountTokens`) omits `ThinkingLevel` and
+  preserves only `IncludeThoughts`.
+- `ThinkingEffortNone`, `ThinkingEffortXHigh`, and `ThinkingEffortMax` fail
+  locally with `model.ErrThinkingUnsupported` before calling Vertex: the pinned
+  `genai` SDK has no `ThinkingLevel` value for `xhigh`, `max`, or off, and live
+  probes showed `ThinkingBudget: 0` still generates thoughts on
+  `gemini-3.7-flash` and `gemini-3.8-flash` and returns HTTP 400 on
+  `gemini-4-argon`.
+- Per-model level support is left to Vertex so unsupported values return the
+  provider's HTTP 400 `INVALID_ARGUMENT` unchanged. Live probes on Vertex AI
+  `location=global` (`google.golang.org/genai v1.77.0`) observed:
+  - `LOW`, `MEDIUM`, `HIGH`, and default-level `IncludeThoughts: true` accepted
+    by `gemini-3-flash-preview`, `gemini-3.1-pro-preview`,
+    `gemini-3.1-pro-preview-customtools`, `gemini-3.1-flash-lite`,
+    `gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemini-3.7-flash`,
+    `gemini-3.8-flash`, and `gemini-4-argon`.
+  - `MINIMAL` accepted by `gemini-3-flash-preview`, `gemini-3.1-flash-lite`,
+    `gemini-3.5-flash`, and `gemini-3.5-flash-lite`, and rejected with HTTP 400
+    `INVALID_ARGUMENT` by `gemini-3.1-pro-preview`,
+    `gemini-3.1-pro-preview-customtools`, `gemini-3.7-flash`,
+    `gemini-3.8-flash`, and `gemini-4-argon`.
+  - `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-2.5-flash-lite` (across
+    `global`, `us-central1`, `us-west1`, `us-east4`), `gemini-3-pro-preview`,
+    `gemini-3.6-flash`, `gemini-3.1-flash-lite-preview`, and non-preview
+    `gemini-3-{pro,flash}` / `gemini-3.1-{pro,flash}` returned HTTP 404
+    `NOT_FOUND` and were not verified live.
+- API-valid configured and per-request temperatures are forwarded to Vertex
+  unchanged.
 
 ---
 
@@ -7018,23 +7050,21 @@ client, err := rt.NewBedrockModelClient(awsClient, runtime.BedrockConfig{
 
 // Create OpenAI client via runtime helper
 openAIClient, err := rt.NewOpenAIModelClient(runtime.OpenAIConfig{
-    APIKey:         os.Getenv("OPENAI_API_KEY"),
-    DefaultModel:   "gpt-5-mini",
-    HighModel:      "gpt-5",
-    SmallModel:     "gpt-5-nano",
-    MaxTokens:      4096,
-    ThinkingEffort: "high",
+    APIKey:       os.Getenv("OPENAI_API_KEY"),
+    DefaultModel: "gpt-5-mini",
+    HighModel:    "gpt-5",
+    SmallModel:   "gpt-5-nano",
+    MaxTokens:    4096,
 })
 
 // Create a Gemini-on-Vertex client via runtime helper (Application Default Credentials)
 geminiClient, err := rt.NewVertexGeminiModelClient(ctx, runtime.VertexConfig{
-    ProjectID:      "my-gcp-project",
-    Location:       "us-central1",
-    DefaultModel:   "gemini-2.5-flash",
-    HighModel:      "gemini-3-pro-preview",
-    SmallModel:     "gemini-2.5-flash-lite",
-    MaxTokens:      4096,
-    ThinkingBudget: 10000,
+    ProjectID:    "my-gcp-project",
+    Location:     "global",
+    DefaultModel: "gemini-3.5-flash",
+    HighModel:    "gemini-3.1-pro-preview",
+    SmallModel:   "gemini-3.1-flash-lite",
+    MaxTokens:    4096,
 })
 
 // Create a Claude-on-Vertex client via runtime helper. This is pure

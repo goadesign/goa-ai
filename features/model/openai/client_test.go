@@ -182,16 +182,6 @@ func TestNewRequiresDefaultModel(t *testing.T) {
 	assert.Contains(t, err.Error(), "default model")
 }
 
-func TestNewRejectsUnknownThinkingEffort(t *testing.T) {
-	_, err := New(Options{
-		DefaultModel:   "gpt-4o",
-		ThinkingEffort: "extreme",
-		transport:      &mockTransport{},
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported thinking effort")
-}
-
 func TestTranslateToolCallPreservesExactJSONArguments(t *testing.T) {
 	codec := &toolCodec{providerToCanonical: map[string]string{
 		"lookup": "svc.lookup",
@@ -1134,67 +1124,70 @@ func TestOpenAIProviderErrorsPreserveRateLimitsAndCancellation(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestClientCompleteRejectsUnsupportedThinkingShape(t *testing.T) {
-	client, err := New(Options{
-		DefaultModel: "gpt-4o",
-		transport:    &mockTransport{},
-	})
-	require.NoError(t, err)
-
-	modelRequest := &model.Request{
-		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "Ping"}},
-		}},
-		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			Interleaved:  true,
-			BudgetTokens: 1024,
-		},
-	}
-	_, err = client.Complete(context.Background(), modelRequest)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "thinking budgets")
-}
-
 func TestPrepareRequestRejectsTemperatureWithThinking(t *testing.T) {
 	client := &provider{
-		defaultModel:   "gpt-5.6",
-		thinkingEffort: thinkingEffortLow,
+		defaultModel: "gpt-5.6",
 	}
 
-	prepared, err := client.prepareRequest(&model.Request{
-		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "answer"}},
-		}},
-		Temperature: 0.4,
-		Thinking:    &model.ThinkingOptions{Enable: true},
-	})
+	for _, tc := range []struct {
+		name     string
+		thinking *model.ThinkingOptions
+	}{
+		{name: "low", thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortLow}},
+		{name: "default_with_summaries", thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortDefault, Summaries: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prepared, err := client.prepareRequest(&model.Request{
+				Messages: []*model.Message{{
+					Role:  model.ConversationRoleUser,
+					Parts: []model.Part{model.TextPart{Text: "answer"}},
+				}},
+				Temperature: 0.4,
+				Thinking:    tc.thinking,
+			})
 
-	require.Nil(t, prepared)
-	require.ErrorContains(t, err, "temperature is not supported when thinking is enabled")
+			require.Nil(t, prepared)
+			require.ErrorContains(t, err, "temperature is not supported when reasoning is requested")
+		})
+	}
 }
 
 func TestPrepareRequestOmitsConfiguredTemperatureWithThinking(t *testing.T) {
 	client := &provider{
-		defaultModel:   "gpt-5.6",
-		temperature:    0.4,
-		thinkingEffort: thinkingEffortLow,
+		defaultModel: "gpt-5.6",
+		temperature:  0.4,
 	}
 
-	prepared, err := client.prepareRequest(&model.Request{
-		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "answer"}},
-		}},
-		Thinking: &model.ThinkingOptions{Enable: true},
-	})
+	for _, tc := range []struct {
+		name     string
+		thinking *model.ThinkingOptions
+		wantTemp bool
+	}{
+		{name: "nil", thinking: nil, wantTemp: true},
+		{name: "default_no_summaries", thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortDefault}, wantTemp: true},
+		{name: "none", thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortNone}, wantTemp: true},
+		{name: "default_with_summaries", thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortDefault, Summaries: true}, wantTemp: false},
+		{name: "low", thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortLow}, wantTemp: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prepared, err := client.prepareRequest(&model.Request{
+				Messages: []*model.Message{{
+					Role:  model.ConversationRoleUser,
+					Parts: []model.Part{model.TextPart{Text: "answer"}},
+				}},
+				Thinking: tc.thinking,
+			})
 
-	require.NoError(t, err)
-	encoded, err := json.Marshal(prepared.request)
-	require.NoError(t, err)
-	assert.NotContains(t, string(encoded), `"temperature"`)
+			require.NoError(t, err)
+			encoded, err := json.Marshal(prepared.request)
+			require.NoError(t, err)
+			if tc.wantTemp {
+				assert.Contains(t, string(encoded), `"temperature"`)
+			} else {
+				assert.NotContains(t, string(encoded), `"temperature"`)
+			}
+		})
+	}
 }
 
 func TestClientCompleteRejectsRequestCacheOptions(t *testing.T) {
