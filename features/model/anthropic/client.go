@@ -1013,14 +1013,7 @@ func translateResponse(msg *sdk.Message, nameMap map[string]string) (*model.Resp
 		resp.Content = append(resp.Content, assistant)
 	}
 	if anthropicMessageUsageObserved(msg) {
-		u := msg.Usage
-		resp.Usage = model.TokenUsage{
-			InputTokens:      int(u.InputTokens),
-			OutputTokens:     int(u.OutputTokens),
-			TotalTokens:      int(u.InputTokens + u.OutputTokens),
-			CacheReadTokens:  int(u.CacheReadInputTokens),
-			CacheWriteTokens: int(u.CacheCreationInputTokens),
-		}
+		resp.Usage = anthropicUsage(msg.Usage)
 		resp.UsageReported = anthropicMessageUsageReported(msg)
 		resp.UsageIncomplete = !resp.UsageReported
 	}
@@ -1051,16 +1044,10 @@ func translateAnthropicUsage(msg *sdk.Message, modelID string, modelClass model.
 			ModelClass: modelClass,
 		}
 	}
-	usage := msg.Usage
-	return model.TokenUsage{
-		Model:            modelID,
-		ModelClass:       modelClass,
-		InputTokens:      int(usage.InputTokens),
-		OutputTokens:     int(usage.OutputTokens),
-		TotalTokens:      int(usage.InputTokens + usage.OutputTokens),
-		CacheReadTokens:  int(usage.CacheReadInputTokens),
-		CacheWriteTokens: int(usage.CacheCreationInputTokens),
-	}
+	usage := anthropicUsage(msg.Usage)
+	usage.Model = modelID
+	usage.ModelClass = modelClass
+	return usage
 }
 
 // rejectedAnthropicUsage returns provider usage for rejected responses only

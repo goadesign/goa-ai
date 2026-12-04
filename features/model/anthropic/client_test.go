@@ -182,6 +182,47 @@ func TestCompleteRejectsMissingToolCallIDWithUsage(t *testing.T) {
 	}, validationErr.Usage())
 }
 
+// TestCompleteReportsCacheAndReasoningUsage verifies the Anthropic usage
+// mapping through the model client: input_tokens already excludes cached
+// input, so the three input counts stay apart, the total covers all four
+// billing counts, and thinking_tokens is reported as the reasoning part of
+// output. The counts are from a live response with thinking text omitted.
+func TestCompleteReportsCacheAndReasoningUsage(t *testing.T) {
+	stub := &stubMessagesClient{resp: &sdk.Message{
+		Content:    []sdk.ContentBlockUnion{{Type: "text", Text: "ok"}},
+		StopReason: sdk.StopReasonEndTurn,
+		Usage: mustAnthropicUsage(t, `{
+			"input_tokens": 31,
+			"cache_creation_input_tokens": 19691,
+			"cache_read_input_tokens": 7,
+			"output_tokens": 428,
+			"output_tokens_details": {"thinking_tokens": 363}
+		}`),
+	}}
+	client, err := NewProvider(stub, Options{DefaultModel: "claude-test", MaxTokens: 128})
+	require.NoError(t, err)
+	wrapped, err := model.NewClient(client)
+	require.NoError(t, err)
+
+	response, err := wrapped.Complete(t.Context(), &model.Request{
+		Messages: []*model.Message{{
+			Role:  model.ConversationRoleUser,
+			Parts: []model.Part{model.TextPart{Text: "hello"}},
+		}},
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, model.TokenUsage{
+		Model:            "claude-test",
+		InputTokens:      31,
+		CacheReadTokens:  7,
+		CacheWriteTokens: 19691,
+		OutputTokens:     428,
+		ReasoningTokens:  363,
+		TotalTokens:      31 + 7 + 19691 + 428,
+	}, response.Usage)
+}
+
 func TestTranslateResponsePreservesTextCitations(t *testing.T) {
 	resp, err := translateResponse(&sdk.Message{
 		StopReason: sdk.StopReasonEndTurn,
