@@ -201,9 +201,8 @@ func TestGRPCGatewayCompleteRoundTripPreservesRequestPartsAndUsageState(t *testi
 		MaxTokens:   2048,
 		Temperature: 0.25,
 		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			Interleaved:  true,
-			BudgetTokens: 1024,
+			Effort:    model.ThinkingEffortXHigh,
+			Summaries: true,
 		},
 		Cache: &model.CacheOptions{
 			AfterSystem: true,
@@ -507,6 +506,16 @@ func TestGRPCGatewayCountTokensAndStructuredErrors(t *testing.T) {
 	gotReqVal = nil
 	require.ErrorAs(t, err, &gotReqVal)
 	require.EqualError(t, gotReqVal, "custom request validation cause")
+
+	// 3b. A remote adapter's local thinking refusal keeps its identity and its
+	// model-naming message.
+	completeErr = fmt.Errorf(
+		`bedrock: model "m" does not support thinking effort "minimal": %w`,
+		model.ErrThinkingUnsupported,
+	)
+	_, err = rawProvider.Complete(t.Context(), &model.Request{Model: "m"})
+	require.ErrorIs(t, err, model.ErrThinkingUnsupported)
+	require.ErrorContains(t, err, `model "m" does not support thinking effort "minimal"`)
 
 	// 4. ProviderError wrapping ErrRateLimited and multi-level wrapped plain error without message duplication.
 	wrappedPlain := fmt.Errorf("outer step: %w", fmt.Errorf("middle step: %w", errors.New("root cause")))

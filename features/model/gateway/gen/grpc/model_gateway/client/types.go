@@ -764,14 +764,16 @@ func validatemodel_5F_gateway_model_5F_gateway_ToolChoice_Target_toolChoice_Cont
 // validatemodel_5F_gateway_model_5F_gateway_ThinkingOptions_At_thinking runs
 // the validations defined on ThinkingOptions.
 func validatemodel_5F_gateway_model_5F_gateway_ThinkingOptions_At_thinking(thinking *model_gatewaypb.ThinkingOptions) (err error) {
-	if thinking.Enable == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("enable", "thinking"))
+	if thinking.Effort == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("effort", "thinking"))
 	}
-	if thinking.Interleaved == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("interleaved", "thinking"))
+	if thinking.Summaries == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("summaries", "thinking"))
 	}
-	if thinking.BudgetTokens == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("budget_tokens", "thinking"))
+	if thinking.Effort != nil {
+		if !(*thinking.Effort == "default" || *thinking.Effort == "none" || *thinking.Effort == "minimal" || *thinking.Effort == "low" || *thinking.Effort == "medium" || *thinking.Effort == "high" || *thinking.Effort == "xhigh" || *thinking.Effort == "max") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("thinking.effort", *thinking.Effort, []any{"default", "none", "minimal", "low", "medium", "high", "xhigh", "max"}))
+		}
 	}
 	return
 }
@@ -951,8 +953,8 @@ func validatemodel_5F_gateway_model_5F_gateway_GatewayErrorNode_At_elem(elem *mo
 			err = goa.MergeErrors(err, goa.MissingFieldError("sentinel", "elem.detail"))
 			break
 		}
-		if !(string(v.Sentinel) == "streaming_unsupported" || string(v.Sentinel) == "structured_output_unsupported" || string(v.Sentinel) == "tool_search_unsupported" || string(v.Sentinel) == "tool_content_unsupported" || string(v.Sentinel) == "rate_limited" || string(v.Sentinel) == "empty_stream" || string(v.Sentinel) == "token_counting_unsupported" || string(v.Sentinel) == "request_byte_capacity" || string(v.Sentinel) == "image_source_capacity" || string(v.Sentinel) == "context_canceled" || string(v.Sentinel) == "context_deadline_exceeded") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("elem.detail.value", string(v.Sentinel), []any{"streaming_unsupported", "structured_output_unsupported", "tool_search_unsupported", "tool_content_unsupported", "rate_limited", "empty_stream", "token_counting_unsupported", "request_byte_capacity", "image_source_capacity", "context_canceled", "context_deadline_exceeded"}))
+		if !(string(v.Sentinel) == "streaming_unsupported" || string(v.Sentinel) == "structured_output_unsupported" || string(v.Sentinel) == "tool_search_unsupported" || string(v.Sentinel) == "tool_content_unsupported" || string(v.Sentinel) == "rate_limited" || string(v.Sentinel) == "empty_stream" || string(v.Sentinel) == "token_counting_unsupported" || string(v.Sentinel) == "thinking_unsupported" || string(v.Sentinel) == "request_byte_capacity" || string(v.Sentinel) == "image_source_capacity" || string(v.Sentinel) == "context_canceled" || string(v.Sentinel) == "context_deadline_exceeded") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("elem.detail.value", string(v.Sentinel), []any{"streaming_unsupported", "structured_output_unsupported", "tool_search_unsupported", "tool_content_unsupported", "rate_limited", "empty_stream", "token_counting_unsupported", "thinking_unsupported", "request_byte_capacity", "image_source_capacity", "context_canceled", "context_deadline_exceeded"}))
 		}
 
 	case *model_gatewaypb.GatewayErrorNode_RequestValidation:
@@ -2058,9 +2060,8 @@ func transformToolChoiceToProtoToolChoice(v *modelgateway.ToolChoice) *model_gat
 // *modelgateway.ThinkingOptions.
 func transformThinkingOptionsToProtoThinkingOptions(v *modelgateway.ThinkingOptions) *model_gatewaypb.ThinkingOptions {
 	res := &model_gatewaypb.ThinkingOptions{
-		Enable:       &v.Enable,
-		Interleaved:  &v.Interleaved,
-		BudgetTokens: &v.BudgetTokens,
+		Effort:    &v.Effort,
+		Summaries: &v.Summaries,
 	}
 
 	return res
@@ -2480,9 +2481,8 @@ func transformProtoToolChoiceToToolChoice(v *model_gatewaypb.ToolChoice) *modelg
 // *model_gatewaypb.ThinkingOptions.
 func transformProtoThinkingOptionsToThinkingOptions(v *model_gatewaypb.ThinkingOptions) *modelgateway.ThinkingOptions {
 	res := &modelgateway.ThinkingOptions{
-		Enable:       *v.Enable,
-		Interleaved:  *v.Interleaved,
-		BudgetTokens: *v.BudgetTokens,
+		Effort:    *v.Effort,
+		Summaries: *v.Summaries,
 	}
 
 	return res

@@ -89,9 +89,8 @@ func toGenRequest(req *model.Request) (*genmodelgateway.ModelRequest, error) {
 	}
 	if req.Thinking != nil {
 		out.Thinking = &genmodelgateway.ThinkingOptions{
-			Enable:       req.Thinking.Enable,
-			Interleaved:  req.Thinking.Interleaved,
-			BudgetTokens: int64(req.Thinking.BudgetTokens),
+			Effort:    string(req.Thinking.Effort),
+			Summaries: req.Thinking.Summaries,
 		}
 	}
 	if req.StructuredOutput != nil {
@@ -210,14 +209,9 @@ func fromGenRequest(in *genmodelgateway.ModelRequest) (*model.Request, error) {
 		}
 	}
 	if in.Thinking != nil {
-		budget, err := int64ToInt(in.Thinking.BudgetTokens, "thinking.budget_tokens")
-		if err != nil {
-			return nil, err
-		}
 		req.Thinking = &model.ThinkingOptions{
-			Enable:       in.Thinking.Enable,
-			Interleaved:  in.Thinking.Interleaved,
-			BudgetTokens: budget,
+			Effort:    model.ThinkingEffort(in.Thinking.Effort),
+			Summaries: in.Thinking.Summaries,
 		}
 	}
 	if in.StructuredOutput != nil {

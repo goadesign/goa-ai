@@ -392,14 +392,15 @@ type TextPartDetail struct {
 	Text string
 }
 
-// Provider reasoning configuration.
+// Caller's reasoning choice: one effort level and whether readable reasoning
+// summaries are wanted.
 type ThinkingOptions struct {
-	// Whether reasoning is enabled.
-	Enable bool
-	// Whether reasoning is interleaved with assistant content.
-	Interleaved bool
-	// Reasoning token budget.
-	BudgetTokens int64
+	// Requested reasoning effort. "default" keeps the provider's own effort and
+	// "none" asks for no reasoning.
+	Effort string
+	// Whether the provider should return readable reasoning text. Not valid with
+	// effort "none".
+	Summaries bool
 }
 
 // Provider reasoning block.
