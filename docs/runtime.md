@@ -816,9 +816,9 @@ numbers. Mixed versions reject requests carrying thinking options.
 
 ## Token usage
 
-`model.TokenUsage` reports the tokens one model call was billed for. Each
-field means the same thing on every provider, so a cost is the sum of each
-count times its price, with no provider-specific arithmetic.
+`model.TokenUsage` reports measured token counts for one model call. Adapters
+use the same fields for standard input, cache reads, cache writes, and output.
+Prices and any pricing breakdown within those categories depend on the provider.
 
 | Field | Meaning |
 | --- | --- |
@@ -904,8 +904,10 @@ grounding charge, are not part of `TokenUsage`.
 - **Stored records.** Usage in hook events, run results, and checkpoints keeps
   its field names and gains `ReasoningTokens`, written only when it is not
   zero. Records written before the upgrade keep the values they had, including
-  the old provider-specific meanings. Upgrade all workers together: a worker on
-  the previous version cannot decode a record that carries `ReasoningTokens`.
+  the old provider-specific meanings. Continuation requires
+  `goa-ai.run-suspension.v15` so a run cannot add old counters to the new
+  billing counts. Resolve outstanding suspensions before upgrading and
+  deploy all workers together.
 - **Model gateway.** The usage message gains a required `reasoning_tokens`
   field. Upgrade gateway servers and clients together.
 
@@ -2041,7 +2043,7 @@ directly:
   `codegen.CapsData.MaxRecoveryTurns`.
 
 These names and their serialized field names are intentionally breaking.
-Suspensions written by this runtime use `goa-ai.run-suspension.v14`. Earlier
+Suspensions written by this runtime use `goa-ai.run-suspension.v15`. Earlier
 versions cannot resume on this runtime. Current checkpoints reference an exact
 saved history position; see [Runtime Store](#runtime-store-storagestore) for
 preparation and checkpoint upgrade requirements. They retain the recovery contract: the advertised catalog is stored for every accepted recovery
@@ -5419,7 +5421,7 @@ For runtime storage and workflow adapters:
 - Stop setting `policy.CapsState.ExpiresAt`. The workflow owns its budget and
   hard deadlines directly.
 - Treat saved suspensions from versions before
-  `goa-ai.run-suspension.v14` as incompatible. They cannot be resumed by this
+  `goa-ai.run-suspension.v15` as incompatible. They cannot be resumed by this
   runtime.
 
 Install the Goa revision required by this module before regenerating:
@@ -5441,7 +5443,7 @@ For a release that changes generated or persisted runtime shapes:
    new work.
 
 Completed run history keeps the same meaning. Suspensions restored for
-continuation must use the current `goa-ai.run-suspension.v14` contract. Historical
+continuation must use the current `goa-ai.run-suspension.v15` contract. Historical
 reporting does not restore private checkpoint state; see
 [Runtime Store](#runtime-store-storagestore). A host may still need to convert
 its physical records or collections so the new store can read them. That
@@ -5457,17 +5459,12 @@ workflow still requires attachment by exact ID. Deploy every workflow starter
 together before admission resumes. A queryable execution without the reserved
 recipe memo is a conflict; the runtime never infers its original start request.
 
-`goa-ai.run-suspension.v14` is the only accepted suspension schema for
-continuation restoration. Version eleven and earlier are rejected without an
-omission fallback. Before coordinated
-worker upgrade, finish old-format saved work under its owning runtime; if any
-must remain unfinished, obtain a separate host-owned preservation decision.
-This change supplies no migration command and never deletes, cancels, or
-rewrites saved work. Every
-model-authored await item preserves
-its runtime `ToolCallID` separately from the provider `ModelToolCallID`: runtime
-records and continuation responses use the former, while provider transcript
-reconstruction uses the latter.
+`goa-ai.run-suspension.v15` is the only accepted agent suspension schema for
+continuation. Complete or close outstanding suspensions before upgrading
+workers. Historical reads retain the saved records. Each model-authored await
+item stores the runtime tool call ID separately from the provider's ID. Run
+records and continuation responses use the runtime ID. Provider transcript
+reconstruction uses the provider ID.
 
 Ending a session stops future work but retains its run metadata for inspection.
 When the owning application permanently deletes the session's application data, it
@@ -8924,7 +8921,7 @@ repeat an external side effect.
 This is a breaking upgrade. Remove the DSL `ProtocolVersion` option and
 regenerate all packages. Deploy clients and servers using the same current
 protocol. Resolve incompatible suspended runs on their owning worker version
-before installing the new runtime. Only `goa-ai.run-suspension.v14` is accepted;
+before installing the new runtime. Only `goa-ai.run-suspension.v15` is accepted;
 earlier checkpoints have no legacy reader or conversion path. Rollback requires
 compatible binaries, generated contracts and stored data; current suspensions
 cannot be resumed by the previous runtime. See the

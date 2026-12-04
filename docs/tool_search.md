@@ -593,7 +593,7 @@ Finish accepted workflows on their old workers before replacing those workers;
 old workflow histories refer to the earlier activity name. Do not mix the two
 worker implementations on the same queue while such work is accepted.
 
-New suspensions use `goa-ai.run-suspension.v14`. Older suspensions are rejected
+New suspensions use `goa-ai.run-suspension.v15`. Older suspensions are rejected
 without conversion. Hosts must finish them before upgrading or provide their
 own recovery, such as a fresh turn using the retained conversation history.
 The runtime does not delete history or choose that product recovery policy.

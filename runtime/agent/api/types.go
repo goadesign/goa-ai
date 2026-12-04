@@ -1327,10 +1327,10 @@ const (
 	PendingInputKindToolResults PendingInputKind = "tool_results"
 
 	// RunSuspensionVersion identifies the checkpoint emitted by this runtime.
-	// Version 14 retains the generated result contracts for requested external
-	// input. A consumer validates these responses without importing the child
-	// provider's tools. Earlier versions are rejected without conversion.
-	RunSuspensionVersion = "goa-ai.run-suspension.v14"
+	// Version 15 stores the cumulative disjoint billing counts. The runtime
+	// rejects earlier versions before it can combine usage from different
+	// accounting contracts.
+	RunSuspensionVersion = "goa-ai.run-suspension.v15"
 
 	// ModelResponseFingerprintVersionV1 identifies the first stable rejected
 	// model-response fingerprint encoding stored in workflow payloads.
