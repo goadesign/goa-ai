@@ -236,7 +236,7 @@ func TestAnthropicBedrockOpus5ForcedToolKeepsSchemaExampleWithoutStrict(t *testi
 			Mode: model.ToolChoiceModeTool,
 			Name: "workflow.progress.complete",
 		},
-		Thinking: &model.ThinkingOptions{Enable: true},
+		Thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortDefault, Summaries: true},
 	})
 
 	require.NoError(t, err)
