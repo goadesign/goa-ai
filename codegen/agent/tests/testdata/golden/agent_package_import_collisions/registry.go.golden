@@ -57,7 +57,9 @@ func NewScribeAgentRegistration(rt *agentsruntime.Runtime, cfg ScribeAgentConfig
 				BackoffCoefficient: 2,
 			},
 		},
-		Policy: agentsruntime.RunPolicy{},
+		Policy: agentsruntime.RunPolicy{
+			Thinking: cfg.Thinking,
+		},
 	}, nil
 }
 

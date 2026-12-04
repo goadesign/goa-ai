@@ -1785,6 +1785,7 @@ func (r *Runtime) plannerContext(
 		events:              events,
 		invocations:         invocations,
 		cache:               reg.Policy.Cache,
+		thinking:            reg.Policy.Thinking,
 		history:             historyPolicy,
 		historyMessages:     historyMessages,
 		historyContext:      historyContext,

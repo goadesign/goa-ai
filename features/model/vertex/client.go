@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"iter"
 	"math"
-	"strings"
 
 	"google.golang.org/genai"
 
@@ -68,13 +67,7 @@ func NewProvider(models GenerativeClient, opts Options) (model.Provider, error) 
 	if _, err := vertexInt32("default max tokens", opts.MaxTokens); err != nil {
 		return nil, err
 	}
-	if _, err := vertexInt32("default thinking budget", opts.ThinkingBudget); err != nil {
-		return nil, err
-	}
 	if err := validateVertexTemperature(opts.Temperature); err != nil {
-		return nil, err
-	}
-	if err := validateThinkingLevel(opts.DisabledThinkingLevel); err != nil {
 		return nil, err
 	}
 	return &provider{models: models, opts: opts}, nil
@@ -117,7 +110,8 @@ func (c *provider) Complete(ctx context.Context, req *model.Request) (*model.Res
 }
 
 // CountTokens implements model.TokenCounter using the exact transcript and
-// generation settings that Vertex inference would receive.
+// generation settings that Vertex inference would receive, omitting thinking
+// effort.
 func (c *provider) CountTokens(ctx context.Context, req *model.Request) (model.TokenCount, error) {
 	if _, err := model.NewRequestContract(req); err != nil {
 		return model.TokenCount{}, err
@@ -125,6 +119,10 @@ func (c *provider) CountTokens(ctx context.Context, req *model.Request) (model.T
 	prep, err := c.prepareRequest(req)
 	if err != nil {
 		return model.TokenCount{}, err
+	}
+	var countThinking *genai.ThinkingConfig
+	if prep.config.ThinkingConfig != nil && prep.config.ThinkingConfig.IncludeThoughts {
+		countThinking = &genai.ThinkingConfig{IncludeThoughts: true}
 	}
 	resp, err := c.models.CountTokens(ctx, prep.modelID, prep.contents, &genai.CountTokensConfig{
 		SystemInstruction: prep.config.SystemInstruction,
@@ -134,7 +132,7 @@ func (c *provider) CountTokens(ctx context.Context, req *model.Request) (model.T
 			ResponseJsonSchema: prep.config.ResponseJsonSchema,
 			ResponseMIMEType:   prep.config.ResponseMIMEType,
 			Temperature:        prep.config.Temperature,
-			ThinkingConfig:     prep.config.ThinkingConfig,
+			ThinkingConfig:     countThinking,
 		},
 	})
 	if err != nil {
@@ -228,38 +226,11 @@ func (c *provider) prepareRequest(req *model.Request) (*preparedRequest, error) 
 		config.ResponseMIMEType = "application/json"
 		config.ResponseJsonSchema = schema
 	}
-	switch {
-	case req.Thinking != nil && req.Thinking.Enable:
-		budget := req.Thinking.BudgetTokens
-		if isGemini3Model(modelID) {
-			if budget > 0 {
-				return nil, errors.New("vertex: Gemini 3 uses thinking levels and does not accept a token budget")
-			}
-			config.ThinkingConfig = &genai.ThinkingConfig{IncludeThoughts: true}
-			break
-		}
-		if budget == 0 {
-			budget = c.opts.ThinkingBudget
-		}
-		tc := &genai.ThinkingConfig{IncludeThoughts: true}
-		if budget > 0 {
-			converted, err := vertexInt32("thinking budget", budget)
-			if err != nil {
-				return nil, err
-			}
-			tc.ThinkingBudget = genai.Ptr(converted)
-		}
-		config.ThinkingConfig = tc
-	case req.Thinking != nil:
-		if isGemini3Model(modelID) {
-			if c.opts.DisabledThinkingLevel == "" {
-				return nil, errors.New("vertex: Gemini 3 disabled thinking level is not configured")
-			}
-			config.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: c.opts.DisabledThinkingLevel}
-			break
-		}
-		config.ThinkingConfig = &genai.ThinkingConfig{ThinkingBudget: genai.Ptr(int32(0))}
+	thinkingConfig, err := encodeThinking(req.Thinking, modelID)
+	if err != nil {
+		return nil, err
 	}
+	config.ThinkingConfig = thinkingConfig
 	return &preparedRequest{
 		modelID:          modelID,
 		modelClass:       req.ModelClass,
@@ -271,14 +242,39 @@ func (c *provider) prepareRequest(req *model.Request) (*preparedRequest, error) 
 	}, nil
 }
 
-// isGemini3Model reports whether modelID uses Gemini 3 thinking levels instead
-// of numeric token budgets.
-func isGemini3Model(modelID string) bool {
-	name := modelID
-	if separator := strings.LastIndexByte(name, '/'); separator >= 0 {
-		name = name[separator+1:]
+// encodeThinking translates a validated provider-neutral ThinkingOptions value
+// into Gemini ThinkingConfig using ThinkingLevel and IncludeThoughts. Values
+// the SDK cannot encode (xhigh, max) and ThinkingEffortNone (which has no
+// faithful ThinkingLevel and cannot use budget 0 on Gemini 3+/4+) fail locally
+// with model.ErrThinkingUnsupported.
+func encodeThinking(opts *model.ThinkingOptions, modelID string) (*genai.ThinkingConfig, error) {
+	if opts == nil {
+		return nil, nil
 	}
-	return strings.HasPrefix(name, "gemini-3-") || strings.HasPrefix(name, "gemini-3.")
+	var level genai.ThinkingLevel
+	switch opts.Effort {
+	case model.ThinkingEffortDefault:
+		if !opts.Summaries {
+			return nil, nil
+		}
+		return &genai.ThinkingConfig{IncludeThoughts: true}, nil
+	case model.ThinkingEffortMinimal:
+		level = genai.ThinkingLevelMinimal
+	case model.ThinkingEffortLow:
+		level = genai.ThinkingLevelLow
+	case model.ThinkingEffortMedium:
+		level = genai.ThinkingLevelMedium
+	case model.ThinkingEffortHigh:
+		level = genai.ThinkingLevelHigh
+	case model.ThinkingEffortNone, model.ThinkingEffortXHigh, model.ThinkingEffortMax:
+		return nil, fmt.Errorf("vertex: model %q does not support thinking effort %q: %w", modelID, opts.Effort, model.ErrThinkingUnsupported)
+	default:
+		return nil, fmt.Errorf("vertex: model %q does not support thinking effort %q: %w", modelID, opts.Effort, model.ErrThinkingUnsupported)
+	}
+	return &genai.ThinkingConfig{
+		ThinkingLevel:   level,
+		IncludeThoughts: opts.Summaries,
+	}, nil
 }
 
 // vertexInt32 rejects values the Gemini SDK cannot represent before narrowing.
@@ -296,15 +292,4 @@ func validateVertexTemperature(temperature float32) error {
 		return errors.New("vertex: temperature must be between 0 and 2")
 	}
 	return nil
-}
-
-// validateThinkingLevel rejects values that the Google Gen AI SDK would pass
-// through to Vertex as an invalid enum.
-func validateThinkingLevel(level genai.ThinkingLevel) error {
-	switch level {
-	case "", genai.ThinkingLevelMinimal, genai.ThinkingLevelLow, genai.ThinkingLevelMedium, genai.ThinkingLevelHigh:
-		return nil
-	case genai.ThinkingLevelUnspecified:
-	}
-	return fmt.Errorf("vertex: unsupported disabled thinking level %q", level)
 }

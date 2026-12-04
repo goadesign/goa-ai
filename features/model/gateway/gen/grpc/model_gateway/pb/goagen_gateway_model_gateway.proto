@@ -263,14 +263,15 @@ message ToolChoice {
 	// Target tool name when mode is tool.
 	optional string name = 2;
 }
-// Provider reasoning configuration.
+// Caller's reasoning choice: one effort level and whether readable reasoning
+// summaries are wanted.
 message ThinkingOptions {
-	// Whether reasoning is enabled.
-	optional bool enable = 1;
-	// Whether reasoning is interleaved with assistant content.
-	optional bool interleaved = 2;
-	// Reasoning token budget.
-	optional sint64 budget_tokens = 3;
+	// Requested reasoning effort. "default" keeps the provider's own effort and
+// "none" asks for no reasoning.
+	optional string effort = 4;
+	// Whether the provider should return readable reasoning text. Not valid with
+// effort "none".
+	optional bool summaries = 5;
 }
 // Provider-enforced structured output schema contract.
 message StructuredOutput {

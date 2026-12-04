@@ -68,7 +68,7 @@ func TestBedrockFableForcedToolRejectedBeforeDispatch(t *testing.T) {
 							request.ModelClass = model.ModelClassDefault
 						case "high":
 							request.ModelClass = model.ModelClassHighReasoning
-							request.Thinking = &model.ThinkingOptions{Enable: true}
+							request.Thinking = &model.ThinkingOptions{Effort: model.ThinkingEffortDefault, Summaries: true}
 						case "small":
 							request.ModelClass = model.ModelClassSmall
 						}
@@ -107,7 +107,7 @@ func TestBedrockFableAllowedChoicesReturnUsage(t *testing.T) {
 					MaxTokens:    2048,
 				})
 				request := forcedChoiceRequest(t, mode)
-				request.Thinking = &model.ThinkingOptions{Enable: true}
+				request.Thinking = &model.ThinkingOptions{Effort: model.ThinkingEffortDefault, Summaries: true}
 				if mode == model.ToolChoiceModeNone {
 					request.Tools = nil
 				}
@@ -172,7 +172,7 @@ func TestBedrockForcedToolPreservesAcceptedRequests(t *testing.T) {
 						request.ModelClass = model.ModelClassHighReasoning
 						selected = test.explicitModel
 					}
-					request.Thinking = &model.ThinkingOptions{Enable: true}
+					request.Thinking = &model.ThinkingOptions{Effort: model.ThinkingEffortDefault, Summaries: true}
 					request.Cache = &model.CacheOptions{AfterTools: true}
 					if test.name == "fable none without tools" {
 						request.Tools = nil

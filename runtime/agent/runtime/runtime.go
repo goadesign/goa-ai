@@ -411,6 +411,16 @@ type (
 
 		// Cache configures automatic prompt cache checkpoint placement.
 		Cache CachePolicy
+
+		// Thinking is the agent's reasoning choice for its planner model calls.
+		// The runtime copies it into each request sent through
+		// planner.PlannerContext.PlannerModelClient that leaves Request.Thinking
+		// nil. A request that names its own Thinking is sent unchanged, and
+		// requests sent through ModelClient, typed completions, and history
+		// summaries never receive it. Nil leaves the choice to each request and
+		// then to the provider. Registration rejects an invalid value and keeps
+		// its own copy.
+		Thinking *model.ThinkingOptions
 	}
 
 	// CachePolicy configures automatic cache checkpoint placement for an agent.
@@ -1124,6 +1134,12 @@ func (r *Runtime) RegisterAgent(ctx context.Context, reg AgentRegistration) erro
 	if err := validateRunPolicy(reg.Policy); err != nil {
 		return err
 	}
+	if reg.Policy.Thinking != nil {
+		// Planner activities read the registered policy concurrently, so later
+		// writes through the caller's pointer must not reach it.
+		thinking := *reg.Policy.Thinking
+		reg.Policy.Thinking = &thinking
+	}
 	if err := requireSingleAttemptPlannerActivity("plan", &reg.PlanActivityOptions); err != nil {
 		return err
 	}
@@ -1621,8 +1637,6 @@ type OpenAIConfig struct {
 	MaxTokens int
 	// Temperature is the default sampling temperature.
 	Temperature float32
-	// ThinkingEffort selects the OpenAI reasoning effort for thinking-enabled requests.
-	ThinkingEffort string
 }
 
 // VertexConfig configures the Vertex-backed model clients created by the
@@ -1642,8 +1656,6 @@ type VertexConfig struct {
 	SmallModel string
 	// MaxTokens is the default completion token cap.
 	MaxTokens int
-	// ThinkingBudget is the default thinking-token budget.
-	ThinkingBudget int
 	// Temperature is the default sampling temperature.
 	Temperature float32
 }
@@ -1686,7 +1698,6 @@ func (r *Runtime) NewOpenAIModelClient(cfg OpenAIConfig) (model.Client, error) {
 		SmallModel:          cfg.SmallModel,
 		MaxCompletionTokens: cfg.MaxTokens,
 		Temperature:         cfg.Temperature,
-		ThinkingEffort:      cfg.ThinkingEffort,
 	})
 }
 
@@ -1709,12 +1720,11 @@ func (r *Runtime) NewVertexGeminiModelClient(ctx context.Context, cfg VertexConf
 		return nil, err
 	}
 	return vertexprovider.New(client.Models, vertexprovider.Options{
-		DefaultModel:   cfg.DefaultModel,
-		HighModel:      cfg.HighModel,
-		SmallModel:     cfg.SmallModel,
-		MaxTokens:      cfg.MaxTokens,
-		Temperature:    cfg.Temperature,
-		ThinkingBudget: cfg.ThinkingBudget,
+		DefaultModel: cfg.DefaultModel,
+		HighModel:    cfg.HighModel,
+		SmallModel:   cfg.SmallModel,
+		MaxTokens:    cfg.MaxTokens,
+		Temperature:  cfg.Temperature,
 	})
 }
 
@@ -1723,14 +1733,13 @@ func (r *Runtime) NewVertexGeminiModelClient(ctx context.Context, cfg VertexConf
 // RegisterModel with the returned client.
 func (r *Runtime) NewVertexAnthropicModelClient(ctx context.Context, cfg VertexConfig) (model.Client, error) {
 	return vertexprovider.NewAnthropicClient(ctx, vertexprovider.AnthropicOptions{
-		ProjectID:      cfg.ProjectID,
-		Region:         cfg.Location,
-		DefaultModel:   cfg.DefaultModel,
-		HighModel:      cfg.HighModel,
-		SmallModel:     cfg.SmallModel,
-		MaxTokens:      cfg.MaxTokens,
-		Temperature:    float64(cfg.Temperature),
-		ThinkingBudget: int64(cfg.ThinkingBudget),
+		ProjectID:    cfg.ProjectID,
+		Region:       cfg.Location,
+		DefaultModel: cfg.DefaultModel,
+		HighModel:    cfg.HighModel,
+		SmallModel:   cfg.SmallModel,
+		MaxTokens:    cfg.MaxTokens,
+		Temperature:  float64(cfg.Temperature),
 	})
 }
 
@@ -2268,9 +2277,12 @@ func (r *Runtime) ToolSchema(name tools.Ident) (map[string]any, bool) {
 	return out, true
 }
 
-// OverridePolicy applies a best-effort in-process override of the registered agent policy.
-// Only non-zero fields are applied. Overrides affect
-// subsequent runs and are local to this runtime instance.
+// OverridePolicy applies a best-effort in-process override of the registered
+// agent policy. It applies MaxToolCalls, MaxRecoveryTurns, TimeBudget, and
+// FinalizerGrace when they are positive and ignores every other field of
+// delta, including OnMissingFields, History, Cache, and Thinking: those are
+// fixed at registration. Overrides affect subsequent runs and are local to
+// this runtime instance.
 func (r *Runtime) OverridePolicy(agentID agent.Ident, delta RunPolicy) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -2305,10 +2317,15 @@ func validateRunPolicy(policy RunPolicy) error {
 	}
 	switch policy.OnMissingFields {
 	case "", MissingFieldsFinalize, MissingFieldsAwaitClarification, MissingFieldsResume:
-		return nil
 	default:
 		return fmt.Errorf("%w: unknown missing-fields action %q", ErrInvalidConfig, policy.OnMissingFields)
 	}
+	if policy.Thinking != nil {
+		if err := policy.Thinking.Validate(); err != nil {
+			return fmt.Errorf("%w: run policy: %w", ErrInvalidConfig, err)
+		}
+	}
+	return nil
 }
 
 // validateMaxRecoveryTurns accepts zero as an omitted public setting and

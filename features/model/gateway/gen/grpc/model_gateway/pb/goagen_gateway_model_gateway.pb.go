@@ -1722,15 +1722,16 @@ func (x *ToolChoice) GetName() string {
 	return ""
 }
 
-// Provider reasoning configuration.
+// Caller's reasoning choice: one effort level and whether readable reasoning
+// summaries are wanted.
 type ThinkingOptions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Whether reasoning is enabled.
-	Enable *bool `protobuf:"varint,1,opt,name=enable,proto3,oneof" json:"enable,omitempty"`
-	// Whether reasoning is interleaved with assistant content.
-	Interleaved *bool `protobuf:"varint,2,opt,name=interleaved,proto3,oneof" json:"interleaved,omitempty"`
-	// Reasoning token budget.
-	BudgetTokens  *int64 `protobuf:"zigzag64,3,opt,name=budget_tokens,json=budgetTokens,proto3,oneof" json:"budget_tokens,omitempty"`
+	// Requested reasoning effort. "default" keeps the provider's own effort and
+	// "none" asks for no reasoning.
+	Effort *string `protobuf:"bytes,4,opt,name=effort,proto3,oneof" json:"effort,omitempty"`
+	// Whether the provider should return readable reasoning text. Not valid with
+	// effort "none".
+	Summaries     *bool `protobuf:"varint,5,opt,name=summaries,proto3,oneof" json:"summaries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1765,25 +1766,18 @@ func (*ThinkingOptions) Descriptor() ([]byte, []int) {
 	return file_goagen_gateway_model_gateway_proto_rawDescGZIP(), []int{22}
 }
 
-func (x *ThinkingOptions) GetEnable() bool {
-	if x != nil && x.Enable != nil {
-		return *x.Enable
+func (x *ThinkingOptions) GetEffort() string {
+	if x != nil && x.Effort != nil {
+		return *x.Effort
 	}
-	return false
+	return ""
 }
 
-func (x *ThinkingOptions) GetInterleaved() bool {
-	if x != nil && x.Interleaved != nil {
-		return *x.Interleaved
+func (x *ThinkingOptions) GetSummaries() bool {
+	if x != nil && x.Summaries != nil {
+		return *x.Summaries
 	}
 	return false
-}
-
-func (x *ThinkingOptions) GetBudgetTokens() int64 {
-	if x != nil && x.BudgetTokens != nil {
-		return *x.BudgetTokens
-	}
-	return 0
 }
 
 // Provider-enforced structured output schema contract.
@@ -4163,14 +4157,13 @@ const file_goagen_gateway_model_gateway_proto_rawDesc = "" +
 	"\x04mode\x18\x01 \x01(\tH\x00R\x04mode\x88\x01\x01\x12\x17\n" +
 	"\x04name\x18\x02 \x01(\tH\x01R\x04name\x88\x01\x01B\a\n" +
 	"\x05_modeB\a\n" +
-	"\x05_name\"\xac\x01\n" +
+	"\x05_name\"j\n" +
 	"\x0fThinkingOptions\x12\x1b\n" +
-	"\x06enable\x18\x01 \x01(\bH\x00R\x06enable\x88\x01\x01\x12%\n" +
-	"\vinterleaved\x18\x02 \x01(\bH\x01R\vinterleaved\x88\x01\x01\x12(\n" +
-	"\rbudget_tokens\x18\x03 \x01(\x12H\x02R\fbudgetTokens\x88\x01\x01B\t\n" +
-	"\a_enableB\x0e\n" +
-	"\f_interleavedB\x10\n" +
-	"\x0e_budget_tokens\"\xb0\x02\n" +
+	"\x06effort\x18\x04 \x01(\tH\x00R\x06effort\x88\x01\x01\x12!\n" +
+	"\tsummaries\x18\x05 \x01(\bH\x01R\tsummaries\x88\x01\x01B\t\n" +
+	"\a_effortB\f\n" +
+	"\n" +
+	"_summaries\"\xb0\x02\n" +
 	"\x10StructuredOutput\x12\x1b\n" +
 	"\x06schema\x18\x01 \x01(\fH\x00R\x06schema\x88\x01\x01\x12B\n" +
 	"\x1bschema_without_root_example\x18\x02 \x01(\fH\x01R\x18schemaWithoutRootExample\x88\x01\x01\x12&\n" +

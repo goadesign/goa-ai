@@ -244,7 +244,6 @@ func newJudgmentHTTPClient(t *testing.T, transport *judgmentHTTPTransport) (mode
 	provider, err := anthropicprovider.NewProvider(&sdkClient.Messages, anthropicprovider.Options{
 		DefaultModel:         judgmentTransportModel,
 		HighModel:            judgmentTransportModel,
-		ThinkingBudget:       8192,
 		ToolExamplesInSchema: true,
 	})
 	require.NoError(t, err)

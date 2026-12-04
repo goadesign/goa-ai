@@ -71,6 +71,24 @@ type (
 	}
 )
 
+// Span attributes that record the thinking choice sent with one model call.
+// They are present only when the request carries ThinkingOptions.
+const (
+	// attrThinkingEffort holds the model.ThinkingEffort sent to the provider.
+	attrThinkingEffort = "goa_ai.request.thinking.effort"
+	// attrThinkingSummaries reports whether readable reasoning was requested.
+	attrThinkingSummaries = "goa_ai.request.thinking.summaries"
+	// attrThinkingSource names who made the choice: thinkingSourceRequest or
+	// thinkingSourceRunPolicy.
+	attrThinkingSource = "goa_ai.request.thinking.source"
+
+	// thinkingSourceRequest marks a choice written on the request by its caller.
+	thinkingSourceRequest = "request"
+	// thinkingSourceRunPolicy marks a choice the runtime copied from the
+	// agent's RunPolicy, whether declared in the design or set at registration.
+	thinkingSourceRunPolicy = "run_policy"
+)
+
 func newTracedClient(inner model.Client, tracer telemetry.Tracer, logger telemetry.Logger, modelID string, genAI telemetry.GenAIContext, captureMessages bool) model.Client {
 	if tracer == nil {
 		tracer = telemetry.NewNoopTracer()
@@ -323,6 +341,20 @@ func modelSpanAttrs(ctx context.Context, req *model.Request) []attribute.KeyValu
 	)
 	if req.MaxTokens > 0 {
 		attrs = append(attrs, telemetry.AttrGenAIRequestMaxTokens.Int(req.MaxTokens))
+	}
+	if req.Thinking != nil {
+		// A request without a thinking choice carries none of these attributes:
+		// the provider then applied its own default.
+		source := thinkingSourceRequest
+		if ctx.Value(thinkingFromPolicyKey{}) != nil {
+			source = thinkingSourceRunPolicy
+		}
+		attrs = append(
+			attrs,
+			attribute.String(attrThinkingEffort, string(req.Thinking.Effort)),
+			attribute.Bool(attrThinkingSummaries, req.Thinking.Summaries),
+			attribute.String(attrThinkingSource, source),
+		)
 	}
 	if len(req.PromptRefs) > 0 {
 		ids := make([]string, len(req.PromptRefs))

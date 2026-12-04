@@ -61,6 +61,7 @@ func NewChatAgentRegistration(rt *agentsruntime.Runtime, cfg ChatAgentConfig) (a
 			MaxToolCalls:     2,
 			MaxRecoveryTurns: 1,
 			TimeBudget:       time.Duration(15000000000),
+			Thinking:         cfg.Thinking,
 		},
 	}, nil
 }

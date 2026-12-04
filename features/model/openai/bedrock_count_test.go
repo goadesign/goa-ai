@@ -24,7 +24,7 @@ func TestBedrockTokenEstimateUsesPreparedRequest(t *testing.T) {
 	var calls atomic.Int32
 	raw, err := NewBedrockProvider(t.Context(), "us-west-2",
 		credentials.NewStaticCredentialsProvider("test-access", "test-secret", "test-session"),
-		Options{DefaultModel: bedrockTestModel, HighModel: "high-model", SmallModel: "small-model", ThinkingEffort: "medium"},
+		Options{DefaultModel: bedrockTestModel, HighModel: "high-model", SmallModel: "small-model"},
 		option.WithHTTPClient(&http.Client{Transport: bedrockRoundTripFunc(func(*http.Request) (*http.Response, error) {
 			calls.Add(1)
 			return nil, errors.New("counting must not call HTTP")
@@ -54,8 +54,10 @@ func TestBedrockTokenEstimateUsesPreparedRequest(t *testing.T) {
 			require.NoError(t, err)
 			prepared, err := counter.prepareRequest(request)
 			require.NoError(t, err)
+			prepared.request.Reasoning.Effort = ""
 			body, err := json.Marshal(prepared.request)
 			require.NoError(t, err)
+			assert.NotContains(t, string(body), `"effort"`)
 			count, err := client.CountTokens(t.Context(), request)
 			require.NoError(t, err)
 			assert.Equal(t, test.wantModel, count.Model)

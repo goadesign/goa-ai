@@ -465,6 +465,9 @@ can also require confirmation dynamically for additional tools via `runtime.With
 | `MaxRecoveryTurns(n)` | Argument to `DefaultCaps` | Maximum consecutive replacement planner activities after rejected tool or model output |
 | `TimeBudget(duration)`             | Inside `RunPolicy`        | Active-time budget for planner and tool work (e.g., "5m")                    |
 | `OnMissingFields(action)`          | Inside `RunPolicy`        | Validation behavior: `""`, `"finalize"`, `"await_clarification"`, `"resume"` |
+| `Thinking(dsl)`                    | Inside `RunPolicy`        | Sets the agent's default reasoning effort and summary preference             |
+| `Effort(level)`                    | Inside `Thinking`         | Selects one required effort                                                  |
+| `Summaries()`                      | Inside `Thinking`         | Requests a readable reasoning summary                                        |
 
 
 ### Timing Functions
@@ -1379,6 +1382,32 @@ RunPolicy(func() {
 | `"await_clarification"` | Pause and wait for user input                   |
 | `"resume"`              | Continue execution despite missing fields       |
 
+
+### Thinking policy
+
+Declare `Thinking` once inside an agent's `RunPolicy`. For example, this
+agent asks its model to reason at high effort and return a readable summary.
+
+```go
+RunPolicy(func() {
+    Thinking(func() {
+        Effort("high")
+        Summaries()
+    })
+})
+```
+
+Call `Effort` exactly once inside `Thinking`. Valid values are `"default"`
+for the provider's effort, `"none"` to request that reasoning be turned off,
+and `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, and `"max"`.
+DSL evaluation rejects a missing, empty, repeated, or unknown effort. It also
+rejects `Summaries()` with `Effort("none")`.
+
+This policy supplies the default for `PlannerModelClient` calls that leave
+`Request.Thinking` nil. A deployment can replace it using the generated
+agent config. Choose settings supported by the model used at runtime.
+See [thinking effort](runtime.md#thinking-effort) for precedence and adapter
+support.
 
 ### History Policies
 

@@ -9,6 +9,7 @@ package observer
 
 import (
 	"errors"
+	"fmt"
 
 	model "goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/planner"
@@ -28,6 +29,10 @@ type ObserverAgentConfig struct {
 	// configured destination model has a different context window or operational
 	// budget than the design-time default.
 	HistoryCompression *agentsruntime.HistoryCompressionConfig
+	// Thinking is this agent's reasoning choice for planner model calls in
+	// this deployment. Leave nil to let each request, and then the provider,
+	// decide. A request that names its own Thinking is sent unchanged.
+	Thinking *model.ThinkingOptions
 }
 
 // Validate ensures the configuration is usable.
@@ -41,6 +46,11 @@ func (c ObserverAgentConfig) Validate() error {
 	if c.HistoryCompression != nil {
 		if err := c.HistoryCompression.Validate(); err != nil {
 			return err
+		}
+	}
+	if c.Thinking != nil {
+		if err := c.Thinking.Validate(); err != nil {
+			return fmt.Errorf("thinking: %w", err)
 		}
 	}
 	return nil

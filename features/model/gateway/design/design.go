@@ -56,13 +56,20 @@ var ToolChoice = Type("ToolChoice", func() {
 	Required("mode", "name")
 })
 
-// ThinkingOptions configures provider reasoning behavior.
+// ThinkingOptions carries the caller's reasoning choice for one request. Field
+// numbers 1 to 3 belonged to the retired enable, interleaved, and budget
+// fields and must not be reused: a peer that still speaks that shape then
+// fails required-field validation instead of misreading the new fields.
 var ThinkingOptions = Type("ThinkingOptions", func() {
-	Description("Provider reasoning configuration.")
-	Field(1, "enable", Boolean, "Whether reasoning is enabled.")
-	Field(2, "interleaved", Boolean, "Whether reasoning is interleaved with assistant content.")
-	Field(3, "budget_tokens", Int64, "Reasoning token budget.")
-	Required("enable", "interleaved", "budget_tokens")
+	Description("Caller's reasoning choice: one effort level and whether readable reasoning summaries are wanted.")
+	Field(4, "effort", String, "Requested reasoning effort. \"default\" keeps the provider's own effort and \"none\" asks for no reasoning.", func() {
+		Enum("default", "none", "minimal", "low", "medium", "high", "xhigh", "max")
+		Example("high")
+	})
+	Field(5, "summaries", Boolean, "Whether the provider should return readable reasoning text. Not valid with effort \"none\".", func() {
+		Example(true)
+	})
+	Required("effort", "summaries")
 })
 
 // StructuredOutput constrains the final assistant JSON response.
@@ -469,6 +476,7 @@ var GatewayErrorNode = Type("GatewayErrorNode", func() {
 				"rate_limited",
 				"empty_stream",
 				"token_counting_unsupported",
+				"thinking_unsupported",
 				"request_byte_capacity",
 				"image_source_capacity",
 				"context_canceled",

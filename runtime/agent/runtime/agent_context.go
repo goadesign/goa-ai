@@ -35,6 +35,7 @@ type agentContextOptions struct {
 	events              planner.PlannerEvents
 	invocations         modelInvocationSink
 	cache               CachePolicy
+	thinking            *model.ThinkingOptions
 	history             HistoryPolicy
 	continuationActions []continuationAction
 	unavailableTools    []tools.Ident
@@ -58,6 +59,7 @@ type simplePlannerContext struct {
 	ev                  planner.PlannerEvents
 	invocations         modelInvocationSink
 	cache               CachePolicy
+	thinking            *model.ThinkingOptions
 	history             HistoryPolicy
 	continuationActions []continuationAction
 	unavailableTools    []tools.Ident
@@ -85,6 +87,7 @@ func newAgentContext(opts agentContextOptions) planner.PlannerContext {
 		ev:                  opts.events,
 		invocations:         opts.invocations,
 		cache:               opts.cache,
+		thinking:            opts.thinking,
 		history:             opts.history,
 		continuationActions: opts.continuationActions,
 		unavailableTools:    opts.unavailableTools,
@@ -174,7 +177,9 @@ func (c *simplePlannerContext) PlannerModelClient(id string) (planner.PlannerMod
 
 // configuredModelClient returns the runtime-managed raw model client for the
 // current planner turn, with transport/policy wrappers applied but without
-// PlannerEvents decoration.
+// PlannerEvents decoration. Only the designated planner client receives the
+// agent's thinking policy: it carries the agent's own reasoning turn, while a
+// client from ModelClient serves whatever auxiliary call the planner makes.
 func (c *simplePlannerContext) configuredModelClient(id string, designated bool) (model.Client, bool) {
 	c.rt.mu.RLock()
 	m, ok := c.rt.models[id]
@@ -182,13 +187,18 @@ func (c *simplePlannerContext) configuredModelClient(id string, designated bool)
 	if !ok || m == nil {
 		return nil, false
 	}
-	// Cache defaults and history selection must use the same complete request
-	// that the destination provider receives. Client retrieval does no counting
-	// or summarization; preparation runs only on Complete or Stream.
+	// Thinking and cache defaults and history selection must use the same
+	// complete request that the destination provider receives. Client retrieval
+	// does no counting or summarization; preparation runs only on Complete or
+	// Stream.
 	m = c.rt.imageSourceClient(m, c.runContext)
 	m = c.rt.historyStatusClient(m, c.runID, c.sessionID)
 	m = c.historySummaryClient(m, id)
-	cli := newRequestConfiguredClient(m, c.cache, c.history, c.agent, c.historyMessages, c.historyContext)
+	var thinking *model.ThinkingOptions
+	if designated {
+		thinking = c.thinking
+	}
+	cli := newRequestConfiguredClient(m, thinking, c.cache, c.history, c.agent, c.historyMessages, c.historyContext)
 	// Check and save each provider response before tracing or planner code can
 	// read it. This also keeps concurrent model calls separate.
 	if designated {

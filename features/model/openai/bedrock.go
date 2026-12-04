@@ -109,13 +109,13 @@ func newBedrockProvider(ctx context.Context, region string, credentials aws.Cred
 }
 
 // CountTokens validates and prepares the same SDK request used for inference,
-// including encrypted reasoning and tool schemas, without sending HTTP. Its
-// estimate is serialized non-image bytes divided by three (rounded up), plus
-// image tokens derived from dimensions and 500 tokens for framing. Image counting
-// uses GPT-5.6's documented dimension and patch limits for GPT-5.6 models and
-// defaults other models to the 32-pixel patch estimate; it is not billing data
-// or a hard context guarantee. Text and opaque reasoning use a byte-size
-// approximation.
+// including encrypted reasoning and tool schemas, without sending HTTP or
+// serializing reasoning effort. Its estimate is serialized non-image bytes
+// divided by three (rounded up), plus image tokens derived from dimensions and
+// 500 tokens for framing. Image counting uses GPT-5.6's documented dimension
+// and patch limits for GPT-5.6 models and defaults other models to the 32-pixel
+// patch estimate; it is not billing data or a hard context guarantee. Text and
+// opaque reasoning use a byte-size approximation.
 func (c *bedrockProvider) CountTokens(ctx context.Context, req *model.Request) (model.TokenCount, error) {
 	if err := ctx.Err(); err != nil {
 		return model.TokenCount{}, err
@@ -127,6 +127,8 @@ func (c *bedrockProvider) CountTokens(ctx context.Context, req *model.Request) (
 	if err != nil {
 		return model.TokenCount{}, err
 	}
+	// Token counting never carries reasoning effort.
+	prepared.request.Reasoning.Effort = ""
 	imageTokens, err := bedrockImageTokens(prepared)
 	if err != nil {
 		return model.TokenCount{}, err

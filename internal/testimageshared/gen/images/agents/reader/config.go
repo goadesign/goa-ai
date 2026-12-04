@@ -10,7 +10,9 @@ package reader
 
 import (
 	"errors"
+	"fmt"
 
+	model "goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/planner"
 )
 
@@ -18,12 +20,21 @@ import (
 type ReaderAgentConfig struct {
 	// Planner provides the concrete planner implementation used by the agent.
 	Planner planner.Planner
+	// Thinking is this agent's reasoning choice for planner model calls in
+	// this deployment. Leave nil to let each request, and then the provider,
+	// decide. A request that names its own Thinking is sent unchanged.
+	Thinking *model.ThinkingOptions
 }
 
 // Validate ensures the configuration is usable.
 func (c ReaderAgentConfig) Validate() error {
 	if c.Planner == nil {
 		return errors.New("planner is required")
+	}
+	if c.Thinking != nil {
+		if err := c.Thinking.Validate(); err != nil {
+			return fmt.Errorf("thinking: %w", err)
+		}
 	}
 	return nil
 }

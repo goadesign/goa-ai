@@ -1,9 +1,10 @@
 package bedrock
 
 import (
-	"encoding/json"
+	"errors"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	brtypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,184 +16,164 @@ import (
 // ergoInferenceProfileARN uses the AWS documentation's example account ID.
 const ergoInferenceProfileARN = "arn:aws:bedrock:us-west-2:111122223333:inference-profile/us.amazon.ergo-1.0"
 
-// When the configured high-reasoning model is Opus 4.7 or later, the streaming input
-// must carry thinking: {type: "adaptive", display: "summarized"} — never the
-// legacy type:"enabled" + budget_tokens payload that returns a 400 on 4.7+ and
-// never the implicit display default that omits visible reasoning text.
-func TestBuildConverseStreamInputOpus47AndLaterUsesAdaptiveThinking(t *testing.T) {
-	for _, highModel := range []string{
-		"us.anthropic.claude-opus-4-7",
-		"us.anthropic.claude-opus-4-8",
-		"us.anthropic.claude-opus-4-9",
-		"us.anthropic.claude-fable-5",
+// TestConverseEncodesThinking covers how the unary and streaming SDK inputs
+// carry the modes and effort resolved for the requested model.
+func TestConverseEncodesThinking(t *testing.T) {
+	for _, test := range []struct {
+		name, modelID string
+		thinking      *model.ThinkingOptions
+		fields        string
+		effort        model.ThinkingEffort
+	}{
+		{name: "absent", modelID: "us.anthropic.claude-opus-4-8"},
+		{
+			name:     "provider default",
+			modelID:  "us.anthropic.claude-opus-4-8",
+			thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortDefault},
+		},
+		{
+			name:     "adaptive with effort",
+			modelID:  "us.anthropic.claude-opus-4-8",
+			thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortHigh},
+			fields:   `{"thinking":{"type":"adaptive"}}`,
+			effort:   model.ThinkingEffortHigh,
+		},
+		{
+			name:     "adaptive with summaries and default effort",
+			modelID:  "us.anthropic.claude-opus-4-8",
+			thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortDefault, Summaries: true},
+			fields:   `{"thinking":{"type":"adaptive","display":"summarized"}}`,
+		},
+		{
+			name:     "disabled",
+			modelID:  "us.anthropic.claude-opus-4-8",
+			thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortNone},
+			fields:   `{"thinking":{"type":"disabled"}}`,
+		},
+		{
+			name:     "between tools",
+			modelID:  "us.anthropic.claude-sonnet-5-5",
+			thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortNone},
+			fields:   `{"thinking":{"type":"between_tools"}}`,
+		},
+		{
+			name:     "Ergo default",
+			modelID:  "global.amazon.ergo-1.0",
+			thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortDefault},
+		},
+		{
+			name:     "Nova default",
+			modelID:  "amazon.nova-2-lite-v1:0",
+			thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortDefault},
+		},
+		{
+			name:     "Ergo profile ARN carries xhigh",
+			modelID:  ergoInferenceProfileARN,
+			thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortXHigh},
+			effort:   model.ThinkingEffortXHigh,
+		},
 	} {
-		t.Run(highModel, func(t *testing.T) {
-			client := &provider{
-				defaultModel: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-				highModel:    highModel,
-				maxTok:       32,
-			}
-
-			req := &model.Request{
-				ModelClass: model.ModelClassHighReasoning,
-				Messages: []*model.Message{{
-					Role:  model.ConversationRoleUser,
-					Parts: []model.Part{model.TextPart{Text: "plan the refactor"}},
-				}},
-				Tools: []*model.ToolDefinition{{
-					Name:        "search",
-					Description: "search the workspace",
-					Input:       mustBedrockToolInput(t, rawjson.Message(`{"type":"object"}`)),
-				}},
-				Thinking: &model.ThinkingOptions{
-					Enable:       true,
-					Interleaved:  true,
-					BudgetTokens: 8192,
-				},
-			}
-
+		t.Run(test.name, func(t *testing.T) {
+			client := &provider{highModel: test.modelID}
+			req := forcedChoiceRequest(t, model.ToolChoiceModeTool)
+			req.ModelClass = model.ModelClassHighReasoning
+			req.Thinking = test.thinking
 			parts, err := client.prepareRequest(req)
 			require.NoError(t, err)
 
-			thinking := parts.thinking
-			require.True(t, thinking.enable, "thinking must be enabled")
-			require.True(t, thinking.adaptive, "Opus 4.7+ must use adaptive thinking")
-			require.Zero(t, thinking.budget, "adaptive mode must not carry a token budget")
-			require.False(t, thinking.interleaved, "adaptive mode must not set the interleaved beta header")
-
-			input, err := client.buildConverseStreamInput(parts, req)
+			unary, err := client.buildConverseInput(parts, req)
 			require.NoError(t, err)
-			require.NotNil(t, input.AdditionalModelRequestFields)
-
-			raw, err := input.AdditionalModelRequestFields.MarshalSmithyDocument()
+			stream, err := client.buildConverseStreamInput(parts, req)
 			require.NoError(t, err)
-			var fields map[string]any
-			require.NoError(t, json.Unmarshal(raw, &fields))
 
-			thinkingField, ok := fields["thinking"].(map[string]any)
-			require.True(t, ok, "expected thinking field to be a map, got %T", fields["thinking"])
-			assert.Equal(t, "adaptive", thinkingField["type"])
-			assert.Equal(t, "summarized", thinkingField["display"])
-			_, hasBudget := thinkingField["budget_tokens"]
-			assert.False(t, hasBudget, "adaptive thinking must not include budget_tokens")
-			_, hasBeta := fields["anthropic_beta"]
-			assert.False(t, hasBeta, "adaptive thinking must not include the interleaved beta header")
+			require.NotNil(t, unary.ToolConfig)
+			require.NotNil(t, stream.ToolConfig)
+			assert.IsType(t, &brtypes.ToolChoiceMemberTool{}, unary.ToolConfig.ToolChoice)
+			assert.Equal(t, unary.ToolConfig.ToolChoice, stream.ToolConfig.ToolChoice)
+			assert.Equal(t, unary.AdditionalModelRequestFields, stream.AdditionalModelRequestFields)
+			assert.Equal(t, unary.OutputConfig, stream.OutputConfig)
+			if test.fields == "" {
+				assert.Nil(t, unary.AdditionalModelRequestFields)
+			} else {
+				require.NotNil(t, unary.AdditionalModelRequestFields)
+				raw, err := unary.AdditionalModelRequestFields.MarshalSmithyDocument()
+				require.NoError(t, err)
+				assert.JSONEq(t, test.fields, string(raw))
+			}
+			if test.effort == "" {
+				assert.Nil(t, unary.OutputConfig)
+			} else {
+				require.NotNil(t, unary.OutputConfig)
+				assert.Equal(t, string(test.effort), aws.ToString(unary.OutputConfig.Effort))
+				assert.Nil(t, unary.OutputConfig.TextFormat)
+			}
 		})
 	}
 }
 
-// Claude Sonnet 5 thinks adaptively on every Bedrock request and rejects the
-// legacy budgeted thinking shape. When a caller asks to receive thinking, the
-// adapter must request summarized display explicitly because Bedrock otherwise
-// returns an empty signed thinking block.
-func TestBuildConverseStreamInputSonnet5UsesVisibleAdaptiveThinking(t *testing.T) {
-	client := &provider{
-		defaultModel: "global.anthropic.claude-sonnet-5",
-		maxTok:       32,
-	}
-	req := &model.Request{
-		ModelClass: model.ModelClassDefault,
-		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "inspect the facility"}},
-		}},
-		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			Interleaved:  true,
-			BudgetTokens: 8192,
-		},
-	}
-
-	parts, err := client.prepareRequest(req)
-	require.NoError(t, err)
-
-	thinking := parts.thinking
-	require.True(t, thinking.enable)
-	require.True(t, thinking.adaptive)
-	require.Zero(t, thinking.budget)
-	require.False(t, thinking.interleaved)
-
-	input, err := client.buildConverseStreamInput(parts, req)
-	require.NoError(t, err)
-	require.NotNil(t, input.AdditionalModelRequestFields)
-	raw, err := input.AdditionalModelRequestFields.MarshalSmithyDocument()
-	require.NoError(t, err)
-	var fields map[string]any
-	require.NoError(t, json.Unmarshal(raw, &fields))
-
-	assert.Equal(t, map[string]any{
-		"type":    "adaptive",
-		"display": "summarized",
-	}, fields["thinking"])
-}
-
-// TestErgoConverseUsesManagedThinking checks that both Converse APIs keep
-// Ergo's opaque reasoning and allow tool choices without Claude controls.
-func TestErgoConverseUsesManagedThinking(t *testing.T) {
+// TestConverseRejectsUnsupportedThinking proves known refusals reach the
+// caller with the resolved model and setting and without contacting AWS.
+func TestConverseRejectsUnsupportedThinking(t *testing.T) {
 	for _, test := range []struct {
-		name       string
-		modelID    string
-		thinking   *model.ThinkingOptions
-		choice     model.ToolChoiceMode
-		wantChoice brtypes.ToolChoice
+		name, modelID, setting string
+		thinking               model.ThinkingOptions
 	}{
-		{name: "always on by default", modelID: "amazon.ergo-1.0"},
-		{name: "explicit disable", modelID: "us.amazon.ergo-1.0", thinking: &model.ThinkingOptions{}},
 		{
-			name:     "no budget required",
-			modelID:  "global.amazon.ergo-1.0",
-			thinking: &model.ThinkingOptions{Enable: true},
-			choice:   model.ToolChoiceModeAuto,
+			name: "Ergo none", modelID: "us.amazon.ergo-1.0", setting: `thinking effort "none"`,
+			thinking: model.ThinkingOptions{Effort: model.ThinkingEffortNone},
 		},
 		{
-			name:       "any tool without Claude controls",
-			modelID:    "us.amazon.ergo-1.0",
-			thinking:   &model.ThinkingOptions{Enable: true, Interleaved: true, BudgetTokens: 1024},
-			choice:     model.ToolChoiceModeAny,
-			wantChoice: &brtypes.ToolChoiceMemberAny{},
+			name: "Ergo minimal", modelID: "us.amazon.ergo-1.0", setting: `thinking effort "minimal"`,
+			thinking: model.ThinkingOptions{Effort: model.ThinkingEffortMinimal},
 		},
 		{
-			name:       "named tool without Claude controls",
-			modelID:    "global.amazon.ergo-1.0",
-			thinking:   &model.ThinkingOptions{Enable: true, Interleaved: true},
-			choice:     model.ToolChoiceModeTool,
-			wantChoice: &brtypes.ToolChoiceMemberTool{},
+			name: "Ergo summaries", modelID: ergoInferenceProfileARN, setting: "thinking summaries",
+			thinking: model.ThinkingOptions{Effort: model.ThinkingEffortHigh, Summaries: true},
 		},
 		{
-			name:       "system profile ARN allows named tool",
-			modelID:    ergoInferenceProfileARN,
-			thinking:   &model.ThinkingOptions{Enable: true},
-			choice:     model.ToolChoiceModeTool,
-			wantChoice: &brtypes.ToolChoiceMemberTool{},
+			name:     "Nova effort",
+			modelID:  "amazon.nova-2-lite-v1:0",
+			setting:  `thinking effort "low"`,
+			thinking: model.ThinkingOptions{Effort: model.ThinkingEffortLow},
 		},
 		{
-			name:     "legacy options do not emit provider fields",
-			modelID:  "amazon.ergo-1.0",
-			thinking: &model.ThinkingOptions{Enable: true, Interleaved: true, BudgetTokens: 1024},
+			name:     "Nova none",
+			modelID:  "amazon.nova-2-lite-v1:0",
+			setting:  `thinking effort "none"`,
+			thinking: model.ThinkingOptions{Effort: model.ThinkingEffortNone},
+		},
+		{
+			name:     "Nova summaries",
+			modelID:  "amazon.nova-2-lite-v1:0",
+			setting:  "thinking summaries",
+			thinking: model.ThinkingOptions{Effort: model.ThinkingEffortDefault, Summaries: true},
+		},
+		{
+			name:     "Claude budget-only",
+			modelID:  "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+			setting:  `thinking effort "high"`,
+			thinking: model.ThinkingOptions{Effort: model.ThinkingEffortHigh},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client := &provider{defaultModel: test.modelID}
-			req := forcedChoiceRequest(t, test.choice)
-			req.Thinking = test.thinking
-
-			parts, err := client.prepareRequest(req)
+			sent := errors.New("unexpected Bedrock request")
+			client, err := model.NewClient(&provider{
+				runtime: &errorRuntimeClient{
+					converseErr:       sent,
+					converseStreamErr: sent,
+				},
+				defaultModel: test.modelID,
+			})
 			require.NoError(t, err)
-
-			input, err := client.buildConverseInput(parts, req)
-			require.NoError(t, err)
-			streamInput, err := client.buildConverseStreamInput(parts, req)
-			require.NoError(t, err)
-
-			assert.Nil(t, input.AdditionalModelRequestFields)
-			assert.Nil(t, streamInput.AdditionalModelRequestFields)
-			assert.Nil(t, input.OutputConfig)
-			assert.Nil(t, streamInput.OutputConfig)
-			assert.Empty(t, client.requestOptions(parts.thinking))
-			require.NotNil(t, input.ToolConfig)
-			require.NotNil(t, streamInput.ToolConfig)
-			assert.IsType(t, test.wantChoice, input.ToolConfig.ToolChoice)
-			assert.Equal(t, input.ToolConfig.ToolChoice, streamInput.ToolConfig.ToolChoice)
+			req := forcedChoiceRequest(t, model.ToolChoiceModeAuto)
+			req.Thinking = &test.thinking
+			_, unaryErr := client.Complete(t.Context(), req)
+			_, streamErr := client.Stream(t.Context(), req)
+			for _, err := range []error{unaryErr, streamErr} {
+				require.ErrorIs(t, err, model.ErrThinkingUnsupported)
+				require.ErrorContains(t, err, test.modelID)
+				require.ErrorContains(t, err, test.setting)
+			}
 		})
 	}
 }
@@ -254,182 +235,6 @@ func TestErgoConverseOmitsTemperature(t *testing.T) {
 	}
 }
 
-func TestPrepareRequestLegacyThinkingRequiresPositiveBudget(t *testing.T) {
-	client := &provider{defaultModel: "us.anthropic.claude-sonnet-4-5-20250929-v1:0"}
-	for _, budget := range []int{0, -1} {
-		req := &model.Request{
-			Messages: []*model.Message{{
-				Role:  model.ConversationRoleUser,
-				Parts: []model.Part{model.TextPart{Text: "reason"}},
-			}},
-			Thinking: &model.ThinkingOptions{Enable: true, BudgetTokens: budget},
-		}
-		_, err := client.prepareRequest(req)
-		require.ErrorContains(t, err, "budget_tokens must be positive")
-	}
-}
-
-func TestBuildConverseStreamInputThinkingBudget(t *testing.T) {
-	client := &provider{
-		defaultModel: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-		maxTok:       32,
-	}
-	req := &model.Request{
-		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "reason"}},
-		}},
-		Thinking: &model.ThinkingOptions{Enable: true, BudgetTokens: 4096},
-	}
-	parts, err := client.prepareRequest(req)
-	require.NoError(t, err)
-	input, err := client.buildConverseStreamInput(parts, req)
-	require.NoError(t, err)
-	require.NotNil(t, input.AdditionalModelRequestFields)
-	raw, err := input.AdditionalModelRequestFields.MarshalSmithyDocument()
-	require.NoError(t, err)
-	var fields map[string]any
-	require.NoError(t, json.Unmarshal(raw, &fields))
-	assert.Equal(t, map[string]any{
-		"type":          "enabled",
-		"budget_tokens": float64(4096),
-	}, fields["thinking"])
-}
-
-func TestConverseAndConverseStreamShareThinkingContract(t *testing.T) {
-	client := &provider{defaultModel: "us.anthropic.claude-sonnet-4-5-20250929-v1:0"}
-	req := &model.Request{
-		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "reason"}},
-		}},
-		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			Interleaved:  true,
-			BudgetTokens: 4096,
-		},
-	}
-	parts, err := client.prepareRequest(req)
-	require.NoError(t, err)
-
-	unary, err := client.buildConverseInput(parts, req)
-	require.NoError(t, err)
-	streaming, err := client.buildConverseStreamInput(parts, req)
-	require.NoError(t, err)
-	require.NotNil(t, unary.AdditionalModelRequestFields)
-	require.NotNil(t, streaming.AdditionalModelRequestFields)
-	unaryFields, err := unary.AdditionalModelRequestFields.MarshalSmithyDocument()
-	require.NoError(t, err)
-	streamFields, err := streaming.AdditionalModelRequestFields.MarshalSmithyDocument()
-	require.NoError(t, err)
-
-	assert.JSONEq(t, string(unaryFields), string(streamFields))
-	assert.Len(t, client.requestOptions(parts.thinking), 1)
-}
-
-// Bedrock adaptive thinking is valid even without tools. The adapter must not
-// silently drop thinking config just because the request is a plain message
-// turn, otherwise Opus 4.7 falls back to omitted reasoning text again.
-func TestResolveThinkingOpus47WithoutTools(t *testing.T) {
-	client := &provider{
-		defaultModel: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-		highModel:    "us.anthropic.claude-opus-4-7",
-		maxTok:       32,
-	}
-
-	req := &model.Request{
-		ModelClass: model.ModelClassHighReasoning,
-		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "explain the trade-offs"}},
-		}},
-		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			Interleaved:  true,
-			BudgetTokens: 8192,
-		},
-	}
-
-	parts, err := client.prepareRequest(req)
-	require.NoError(t, err)
-	require.Nil(t, parts.toolConfig, "test requires a no-tools request")
-
-	thinking := parts.thinking
-	require.True(t, thinking.enable, "explicit adaptive thinking must survive no-tools requests")
-	require.True(t, thinking.adaptive, "Opus 4.7 must stay on adaptive thinking without tools")
-	require.Zero(t, thinking.budget, "adaptive mode must not carry a token budget")
-	require.False(t, thinking.interleaved, "adaptive mode must not request the legacy interleaved beta header")
-}
-
-func TestResolveThinkingOpus47KeepsAdaptiveThinkingWithForcedTool(t *testing.T) {
-	client := &provider{
-		defaultModel: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-		highModel:    "us.anthropic.claude-opus-4-7",
-		maxTok:       32,
-	}
-
-	req := &model.Request{
-		ModelClass: model.ModelClassHighReasoning,
-		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "finish the task"}},
-		}},
-		Tools: []*model.ToolDefinition{{
-			Name:        "workflow.progress.complete",
-			Description: "complete the task",
-			Input:       mustBedrockToolInput(t, rawjson.Message(`{"type":"object"}`)),
-		}},
-		ToolChoice: &model.ToolChoice{
-			Mode: model.ToolChoiceModeTool,
-			Name: "workflow.progress.complete",
-		},
-		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			Interleaved:  true,
-			BudgetTokens: 8192,
-		},
-	}
-
-	parts, err := client.prepareRequest(req)
-	require.NoError(t, err)
-	assert.True(t, parts.thinking.enable)
-	assert.True(t, parts.thinking.adaptive)
-}
-
-func TestResolveThinkingOpus47KeepsAdaptiveThinkingWithAnyTool(t *testing.T) {
-	client := &provider{
-		defaultModel: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-		highModel:    "us.anthropic.claude-opus-4-7",
-		maxTok:       32,
-	}
-
-	req := &model.Request{
-		ModelClass: model.ModelClassHighReasoning,
-		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "continue through tools"}},
-		}},
-		Tools: []*model.ToolDefinition{{
-			Name:        "workflow.progress.update",
-			Description: "update workflow progress",
-			Input:       mustBedrockToolInput(t, rawjson.Message(`{"type":"object"}`)),
-		}},
-		ToolChoice: &model.ToolChoice{
-			Mode: model.ToolChoiceModeAny,
-		},
-		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			Interleaved:  true,
-			BudgetTokens: 8192,
-		},
-	}
-
-	parts, err := client.prepareRequest(req)
-	require.NoError(t, err)
-	assert.True(t, parts.thinking.enable)
-	assert.True(t, parts.thinking.adaptive)
-}
-
 func TestFableAcceptsForcedToolChoice(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -481,67 +286,6 @@ func TestFableAcceptsForcedToolChoice(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
-}
-
-func TestResolveThinkingLegacyModelRejectsForcedToolChoice(t *testing.T) {
-	client := &provider{
-		defaultModel: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-		maxTok:       4096,
-	}
-	req := &model.Request{
-		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "finish the task"}},
-		}},
-		Tools: []*model.ToolDefinition{{
-			Name:        "workflow.progress.complete",
-			Description: "complete the task",
-			Input:       mustBedrockToolInput(t, rawjson.Message(`{"type":"object"}`)),
-		}},
-		ToolChoice: &model.ToolChoice{
-			Mode: model.ToolChoiceModeTool,
-			Name: "workflow.progress.complete",
-		},
-		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			BudgetTokens: 2048,
-		},
-	}
-
-	_, err := client.prepareRequest(req)
-	require.EqualError(t, err, "bedrock: manual thinking cannot be combined with forced tool choice")
-}
-
-// Opus models allow forced tool choice when the caller did not request
-// thinking.
-func TestOpusAllowsForcedToolChoiceWithoutThinking(t *testing.T) {
-	client := &provider{
-		defaultModel: "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-		highModel:    "us.anthropic.claude-opus-4-8",
-		maxTok:       32,
-	}
-
-	req := &model.Request{
-		ModelClass: model.ModelClassHighReasoning,
-		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "finish the task"}},
-		}},
-		Tools: []*model.ToolDefinition{{
-			Name:        "workflow.progress.complete",
-			Description: "complete the task",
-			Input:       mustBedrockToolInput(t, rawjson.Message(`{"type":"object"}`)),
-		}},
-		ToolChoice: &model.ToolChoice{
-			Mode: model.ToolChoiceModeTool,
-			Name: "workflow.progress.complete",
-		},
-	}
-
-	parts, err := client.prepareRequest(req)
-	require.NoError(t, err)
-	thinking := parts.thinking
-	require.False(t, thinking.enable)
 }
 
 // Claude Opus 4.7 and later, as well as the Claude 5 generation (Fable), reject

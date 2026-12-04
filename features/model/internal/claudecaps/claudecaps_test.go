@@ -69,43 +69,70 @@ func TestTemperatureSupported(t *testing.T) {
 	}
 }
 
-// AdaptiveThinkingSupported must match every provider model ID shape so each
-// adapter chooses adaptive mode whenever the model accepts it.
-func TestAdaptiveThinkingSupported(t *testing.T) {
+// BudgetOnlyThinking must name only models known to need a manual budget, in
+// every provider model ID shape. Unknown IDs must report false so adapters
+// send them the adaptive request and surface the provider's own answer.
+func TestBudgetOnlyThinking(t *testing.T) {
 	cases := []struct {
 		name    string
 		modelID string
 		want    bool
 	}{
-		{"opus-4-6 in-region", "anthropic.claude-opus-4-6-v1", true},
-		{"opus-4-6 us geo", "us.anthropic.claude-opus-4-6-v1", true},
-		{"opus-4-6 eu geo", "eu.anthropic.claude-opus-4-6-v1", true},
-		{"opus-4-6 global", "global.anthropic.claude-opus-4-6-v1", true},
-		{"opus-4-7 in-region", "anthropic.claude-opus-4-7", true},
-		{"opus-4-7 us geo", "us.anthropic.claude-opus-4-7", true},
-		{"opus-4-8", "us.anthropic.claude-opus-4-8", true},
-		{"future opus-5", "claude-opus-5", true},
-		{"sonnet-5 in-region", "anthropic.claude-sonnet-5", true},
-		{"sonnet-5 us geo", "us.anthropic.claude-sonnet-5", true},
-		{"sonnet-5 global", "global.anthropic.claude-sonnet-5", true},
-		{"sonnet-5 suffixed", "global.anthropic.claude-sonnet-5-v1:0", true},
-		{"future sonnet-6", "claude-sonnet-6", true},
-		{"fable-5 in-region", "anthropic.claude-fable-5", true},
-		{"fable-5 us geo", "us.anthropic.claude-fable-5", true},
-		{"fable-5 global", "global.anthropic.claude-fable-5", true},
-		{"fable-5 suffixed", "us.anthropic.claude-fable-5-v1:0", true},
-		{"mythos-5", "us.anthropic.claude-mythos-5", true},
-		{"opus-4-5 legacy config", "anthropic.claude-opus-4-5-20251101-v1", false},
-		{"opus-4-0 dated (date is not a minor)", "claude-opus-4-20250514", false},
-		{"sonnet-4-5", "us.anthropic.claude-sonnet-4-5-20250929-v1:0", false},
-		{"sonnet-4-6", "global.anthropic.claude-sonnet-4-6", true},
-		{"haiku-4-5", "global.anthropic.claude-haiku-4-5-20251001-v1:0", false},
-		{"mythos-preview", "claude-mythos-preview", true},
+		{"opus-4-6 in-region", "anthropic.claude-opus-4-6-v1", false},
+		{"opus-4-6 us geo", "us.anthropic.claude-opus-4-6-v1", false},
+		{"opus-4-6 eu geo", "eu.anthropic.claude-opus-4-6-v1", false},
+		{"opus-4-6 global", "global.anthropic.claude-opus-4-6-v1", false},
+		{"opus-4-7 in-region", "anthropic.claude-opus-4-7", false},
+		{"opus-4-8", "us.anthropic.claude-opus-4-8", false},
+		{"opus-5", "claude-opus-5", false},
+		{"opus-5-5", "us.anthropic.claude-opus-5-5", false},
+		{"sonnet-4-6", "global.anthropic.claude-sonnet-4-6", false},
+		{"sonnet-5 suffixed", "global.anthropic.claude-sonnet-5-v1:0", false},
+		{"sonnet-5-5", "us.anthropic.claude-sonnet-5-5", false},
+		{"future sonnet-6", "claude-sonnet-6", false},
+		{"haiku-5-5", "us.anthropic.claude-haiku-5-5", false},
+		{"fable-5 in-region", "anthropic.claude-fable-5", false},
+		{"fable-5-2 us geo", "us.anthropic.claude-fable-5-2", false},
+		{"mythos-5", "us.anthropic.claude-mythos-5", false},
+		{"mythos-preview", "claude-mythos-preview", false},
+		{"opus-4-5", "anthropic.claude-opus-4-5-20251101-v1", true},
+		{"opus-4-1", "us.anthropic.claude-opus-4-1-20250805-v1:0", true},
+		{"opus-4-0 dated (date is not a minor)", "claude-opus-4-20250514", true},
+		{"sonnet-4-5", "us.anthropic.claude-sonnet-4-5-20250929-v1:0", true},
+		{"sonnet-4-0 dated", "global.anthropic.claude-sonnet-4-20250514-v1:0", true},
+		{"haiku-4-5", "global.anthropic.claude-haiku-4-5-20251001-v1:0", true},
+		{"claude-3-7 sonnet legacy naming", "claude-3-7-sonnet-20250219", true},
+		{"claude-3 haiku on bedrock", "us.anthropic.claude-3-haiku-20240307-v1:0", true},
+		{"application inference profile ARN", "arn:aws:bedrock:us-west-2:111122223333:application-inference-profile/abc123", false},
+		{"unknown family", "claude-nova-9", false},
 		{"empty", "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, AdaptiveThinkingSupported(tc.modelID))
+			assert.Equal(t, tc.want, BudgetOnlyThinking(tc.modelID))
+		})
+	}
+}
+
+func TestThinkingOffUsesBetweenTools(t *testing.T) {
+	tests := []struct {
+		modelID string
+		want    bool
+	}{
+		{modelID: "claude-sonnet-5-5", want: true},
+		{modelID: "us.anthropic.claude-sonnet-5-5", want: true},
+		{modelID: "claude-sonnet-5-5@20260929", want: true},
+		{modelID: "claude-sonnet-5"},
+		{modelID: "claude-sonnet-4-6"},
+		{modelID: "claude-sonnet-6"},
+		{modelID: "claude-opus-5-5"},
+		{modelID: "claude-haiku-5-5"},
+		{modelID: "claude-fable-5-2"},
+		{modelID: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.modelID, func(t *testing.T) {
+			assert.Equal(t, test.want, ThinkingOffUsesBetweenTools(test.modelID))
 		})
 	}
 }

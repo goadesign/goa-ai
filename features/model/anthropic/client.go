@@ -100,11 +100,6 @@ type (
 		// the ambient trace span.
 		Temperature float64
 
-		// ThinkingBudget defines the default thinking token budget when thinking is
-		// enabled. When zero or negative, callers must supply
-		// Request.Thinking.BudgetTokens explicitly.
-		ThinkingBudget int64
-
 		// ToolExamplesInSchema keeps authored tool examples as root JSON Schema
 		// annotations instead of sending Anthropic's input_examples field. Set
 		// this for Messages-compatible endpoints that reject input_examples,
@@ -120,7 +115,6 @@ type (
 		smallModel           string
 		maxTok               int
 		temp                 float64
-		think                int64
 		toolExamplesInSchema bool
 	}
 )
@@ -154,23 +148,16 @@ func NewProvider(msg MessagesClient, opts Options) (model.Provider, error) {
 	if opts.MaxTokens < 0 {
 		return nil, errors.New("anthropic: default max tokens cannot be negative")
 	}
-	if opts.ThinkingBudget < 0 {
-		return nil, errors.New("anthropic: default thinking budget cannot be negative")
-	}
 	if err := validateAnthropicTemperature(opts.Temperature); err != nil {
 		return nil, fmt.Errorf("anthropic: default %w", err)
 	}
-	maxTokens := opts.MaxTokens
-	thinkBudget := opts.ThinkingBudget
-
 	c := &provider{
 		msg:                  msg,
 		defaultModel:         opts.DefaultModel,
 		highModel:            opts.HighModel,
 		smallModel:           opts.SmallModel,
-		maxTok:               maxTokens,
+		maxTok:               opts.MaxTokens,
 		temp:                 opts.Temperature,
-		think:                thinkBudget,
 		toolExamplesInSchema: opts.ToolExamplesInSchema,
 	}
 	return c, nil
@@ -243,8 +230,9 @@ func (c *provider) Complete(ctx context.Context, req *model.Request) (*model.Res
 	return response, nil
 }
 
-// CountTokens asks Anthropic to count the exact request fields that inference
-// would receive, including saved reasoning, output format, and thinking mode.
+// CountTokens asks Anthropic to count the request fields that inference would
+// receive, including saved reasoning, output format, and thinking mode. The
+// effort level is left out: see claudecaps.Thinking.Effort.
 func (c *provider) CountTokens(ctx context.Context, req *model.Request) (model.TokenCount, error) {
 	if _, err := model.NewRequestContract(req); err != nil {
 		return model.TokenCount{}, err
@@ -253,15 +241,15 @@ func (c *provider) CountTokens(ctx context.Context, req *model.Request) (model.T
 	if err != nil {
 		return model.TokenCount{}, err
 	}
-	thinking, err := c.thinkingConfig(req, enc.model, c.effectiveMaxTokens(req.MaxTokens))
+	thinking, err := claudecaps.ResolveThinking(enc.model, req.Thinking)
 	if err != nil {
-		return model.TokenCount{}, err
+		return model.TokenCount{}, fmt.Errorf("anthropic: %w", err)
 	}
 	countParams := sdk.MessageCountTokensParams{
 		Messages:     enc.messages,
 		Model:        enc.model,
 		OutputConfig: enc.outputConfig,
-		Thinking:     thinking,
+		Thinking:     thinkingParam(thinking),
 		ToolChoice:   enc.toolChoice,
 	}
 	if len(enc.system) > 0 {
@@ -450,8 +438,7 @@ func (c *provider) encodeRequest(ctx context.Context, req *model.Request) (*enco
 
 // completionParams layers completion policy over the canonical encoding: the
 // positive max_tokens requirement, the default temperature (omitted for
-// models that reject the parameter), and the thinking configuration with its
-// budget validation.
+// models that reject the parameter), and the caller's reasoning choice.
 func (c *provider) completionParams(ctx context.Context, req *model.Request, enc *encodedRequest) (*sdk.MessageNewParams, error) {
 	if err := validateAnthropicTemperature(float64(req.Temperature)); err != nil {
 		return nil, fmt.Errorf("anthropic: %w", err)
@@ -480,54 +467,32 @@ func (c *provider) completionParams(ctx context.Context, req *model.Request, enc
 			traceTemperatureOmitted(ctx, enc.model, t)
 		}
 	}
-	thinking, err := c.thinkingConfig(req, enc.model, maxTokens)
+	thinking, err := claudecaps.ResolveThinking(enc.model, req.Thinking)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("anthropic: %w", err)
 	}
-	params.Thinking = thinking
+	params.Thinking = thinkingParam(thinking)
+	params.OutputConfig.Effort = sdk.OutputConfigEffort(thinking.Effort)
 	return &params, nil
 }
 
-// thinkingConfig translates the request's thinking choice once for both
-// completion and token counting.
-func (c *provider) thinkingConfig(req *model.Request, modelID string, maxTokens int) (sdk.ThinkingConfigParamUnion, error) {
-	if req.Thinking == nil || !req.Thinking.Enable {
-		return sdk.ThinkingConfigParamUnion{}, nil
-	}
-	if claudecaps.AdaptiveThinkingSupported(modelID) {
-		adaptive := sdk.ThinkingConfigAdaptiveParam{
-			Display: sdk.ThinkingConfigAdaptiveDisplaySummarized,
+// thinkingParam encodes the resolved Claude thinking mode with the Messages SDK
+// types. The zero mode sends no thinking field.
+func thinkingParam(thinking claudecaps.Thinking) sdk.ThinkingConfigParamUnion {
+	switch thinking.Mode {
+	case claudecaps.ThinkingModeAdaptive:
+		adaptive := sdk.ThinkingConfigAdaptiveParam{}
+		if thinking.Summarized {
+			adaptive.Display = sdk.ThinkingConfigAdaptiveDisplaySummarized
 		}
-		return sdk.ThinkingConfigParamUnion{OfAdaptive: &adaptive}, nil
+		return sdk.ThinkingConfigParamUnion{OfAdaptive: &adaptive}
+	case claudecaps.ThinkingModeDisabled:
+		return sdk.ThinkingConfigParamUnion{OfDisabled: &sdk.ThinkingConfigDisabledParam{}}
+	case claudecaps.ThinkingModeBetweenTools:
+		return sdk.ThinkingConfigParamUnion{OfBetweenTools: &sdk.ThinkingConfigBetweenToolsParam{}}
+	default:
+		return sdk.ThinkingConfigParamUnion{}
 	}
-	if forcesToolUse(req.ToolChoice) {
-		return sdk.ThinkingConfigParamUnion{}, errors.New(
-			"anthropic: manual thinking cannot be combined with forced tool choice",
-		)
-	}
-	budget := req.Thinking.BudgetTokens
-	if budget <= 0 {
-		budget = int(c.think)
-	}
-	if budget <= 0 {
-		return sdk.ThinkingConfigParamUnion{}, errors.New(
-			"anthropic: thinking budget is required when thinking is enabled",
-		)
-	}
-	if budget < 1024 {
-		return sdk.ThinkingConfigParamUnion{}, fmt.Errorf(
-			"anthropic: thinking budget %d must be >= 1024",
-			budget,
-		)
-	}
-	if maxTokens > 0 && budget >= maxTokens {
-		return sdk.ThinkingConfigParamUnion{}, fmt.Errorf(
-			"anthropic: thinking budget %d must be less than max_tokens %d",
-			budget,
-			maxTokens,
-		)
-	}
-	return sdk.ThinkingConfigParamOfEnabled(int64(budget)), nil
 }
 
 // validateAnthropicTemperature enforces the Messages API sampling range before

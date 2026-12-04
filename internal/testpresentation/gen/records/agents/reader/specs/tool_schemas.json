@@ -1,7 +1,9 @@
 {
+  "agent_id": "records.reader",
   "tools": [
     {
       "id": "records.erase",
+      "name": "erase",
       "service": "records",
       "toolset": "records.records",
       "title": "Erase",
@@ -39,6 +41,7 @@
     },
     {
       "id": "records.read",
+      "name": "read",
       "service": "records",
       "toolset": "records.records",
       "title": "Read",
@@ -87,6 +90,23 @@
           "type": "object"
         }
       },
+      "text_only_payload": {
+        "name": "ReadPayload",
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "query": {
+              "description": "Record selection.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        }
+      },
       "server_data": [
         {
           "kind": "record.card",
@@ -114,6 +134,7 @@
     },
     {
       "id": "records.show",
+      "name": "show",
       "service": "records",
       "toolset": "records.records",
       "title": "Show",
@@ -126,7 +147,8 @@
           "properties": {},
           "type": "object"
         }
-      }
+      },
+      "requires_ui": true
     }
   ]
 }

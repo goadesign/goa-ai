@@ -741,14 +741,16 @@ func validatemodel_5F_gateway_model_5F_gateway_ToolChoice_Target_toolChoice_Cont
 // validatemodel_5F_gateway_model_5F_gateway_ThinkingOptions_At_thinking runs
 // the validations defined on ThinkingOptions.
 func validatemodel_5F_gateway_model_5F_gateway_ThinkingOptions_At_thinking(thinking *model_gatewaypb.ThinkingOptions) (err error) {
-	if thinking.Enable == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("enable", "thinking"))
+	if thinking.Effort == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("effort", "thinking"))
 	}
-	if thinking.Interleaved == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("interleaved", "thinking"))
+	if thinking.Summaries == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("summaries", "thinking"))
 	}
-	if thinking.BudgetTokens == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("budget_tokens", "thinking"))
+	if thinking.Effort != nil {
+		if !(*thinking.Effort == "default" || *thinking.Effort == "none" || *thinking.Effort == "minimal" || *thinking.Effort == "low" || *thinking.Effort == "medium" || *thinking.Effort == "high" || *thinking.Effort == "xhigh" || *thinking.Effort == "max") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("thinking.effort", *thinking.Effort, []any{"default", "none", "minimal", "low", "medium", "high", "xhigh", "max"}))
+		}
 	}
 	return
 }
@@ -1287,9 +1289,8 @@ func transformProtoToolChoiceToToolChoice(v *model_gatewaypb.ToolChoice) *modelg
 // *model_gatewaypb.ThinkingOptions.
 func transformProtoThinkingOptionsToThinkingOptions(v *model_gatewaypb.ThinkingOptions) *modelgateway.ThinkingOptions {
 	res := &modelgateway.ThinkingOptions{
-		Enable:       *v.Enable,
-		Interleaved:  *v.Interleaved,
-		BudgetTokens: *v.BudgetTokens,
+		Effort:    *v.Effort,
+		Summaries: *v.Summaries,
 	}
 
 	return res

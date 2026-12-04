@@ -817,78 +817,84 @@ func TestComplete_ToolUse(t *testing.T) {
 	}
 }
 
-func TestPrepareRequestForcedToolKeepsAdaptiveThinking(t *testing.T) {
-	cl := &provider{
-		defaultModel: "claude-opus-4-7",
-		maxTok:       4096,
-		think:        2048,
+// TestCompletionParamsEncodesThinking proves the adapter encodes each resolved
+// Claude thinking mode with the Messages SDK types and sends the effort in
+// output_config. claudecaps owns which mode a request resolves to.
+func TestCompletionParamsEncodesThinking(t *testing.T) {
+	request := func(thinking *model.ThinkingOptions) *model.Request {
+		return &model.Request{
+			Messages: []*model.Message{{
+				Role:  model.ConversationRoleUser,
+				Parts: []model.Part{model.TextPart{Text: "finish the task"}},
+			}},
+			Thinking: thinking,
+		}
 	}
-
-	req := &model.Request{
-		Messages: []*model.Message{{
-			Role: model.ConversationRoleUser,
-			Parts: []model.Part{
-				model.TextPart{Text: "finish the task"},
+	tests := []struct {
+		name     string
+		modelID  string
+		thinking *model.ThinkingOptions
+		assert   func(*testing.T, *sdk.MessageNewParams)
+	}{
+		{
+			name:    "no choice sends neither field",
+			modelID: "claude-opus-4-8",
+			assert: func(t *testing.T, params *sdk.MessageNewParams) {
+				assert.Equal(t, sdk.ThinkingConfigParamUnion{}, params.Thinking)
+				assert.Empty(t, params.OutputConfig.Effort)
 			},
-		}},
-		Tools: []*model.ToolDefinition{{
-			Name:        "workflow.progress.complete",
-			Description: "complete the task",
-			Input:       mustAnthropicToolInput(t, rawjson.Message(`{"type":"object"}`)),
-		}},
-		ToolChoice: &model.ToolChoice{
-			Mode: model.ToolChoiceModeTool,
-			Name: "workflow.progress.complete",
 		},
-		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			BudgetTokens: 2048,
+		{
+			name:     "effort with summaries",
+			modelID:  "claude-opus-4-8",
+			thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortXHigh, Summaries: true},
+			assert: func(t *testing.T, params *sdk.MessageNewParams) {
+				require.NotNil(t, params.Thinking.OfAdaptive)
+				assert.Equal(t, sdk.ThinkingConfigAdaptiveDisplaySummarized, params.Thinking.OfAdaptive.Display)
+				assert.Equal(t, sdk.OutputConfigEffortXhigh, params.OutputConfig.Effort)
+			},
+		},
+		{
+			name:     "effort without summaries does not ask for a display",
+			modelID:  "claude-opus-4-8",
+			thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortLow},
+			assert: func(t *testing.T, params *sdk.MessageNewParams) {
+				require.NotNil(t, params.Thinking.OfAdaptive)
+				assert.Empty(t, params.Thinking.OfAdaptive.Display)
+				assert.Equal(t, sdk.OutputConfigEffortLow, params.OutputConfig.Effort)
+			},
+		},
+		{
+			name:     "none disables",
+			modelID:  "claude-opus-4-8",
+			thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortNone},
+			assert: func(t *testing.T, params *sdk.MessageNewParams) {
+				assert.NotNil(t, params.Thinking.OfDisabled)
+				assert.Empty(t, params.OutputConfig.Effort)
+			},
+		},
+		{
+			name:     "none on sonnet 5.5",
+			modelID:  "claude-sonnet-5-5",
+			thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortNone},
+			assert: func(t *testing.T, params *sdk.MessageNewParams) {
+				assert.NotNil(t, params.Thinking.OfBetweenTools)
+				assert.Empty(t, params.OutputConfig.Effort)
+			},
 		},
 	}
-	params := completionParamsFor(t, cl, req)
-	require.NotNil(t, params.Thinking.OfAdaptive)
-	require.Equal(t, sdk.ThinkingConfigAdaptiveDisplaySummarized, params.Thinking.OfAdaptive.Display)
-	require.NotNil(t, params.ToolChoice.OfTool)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cl := &provider{defaultModel: test.modelID, maxTok: 4096}
+			test.assert(t, completionParamsFor(t, cl, request(test.thinking)))
+		})
+	}
 }
 
-func TestPrepareRequestAnyToolKeepsAdaptiveThinking(t *testing.T) {
-	cl := &provider{
-		defaultModel: "claude-opus-4-7",
-		maxTok:       4096,
-		think:        2048,
-	}
-
-	req := &model.Request{
-		Messages: []*model.Message{{
-			Role: model.ConversationRoleUser,
-			Parts: []model.Part{
-				model.TextPart{Text: "continue through tools"},
-			},
-		}},
-		Tools: []*model.ToolDefinition{{
-			Name:        "workflow.progress.update",
-			Description: "update workflow progress",
-			Input:       mustAnthropicToolInput(t, rawjson.Message(`{"type":"object"}`)),
-		}},
-		ToolChoice: &model.ToolChoice{
-			Mode: model.ToolChoiceModeAny,
-		},
-		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			BudgetTokens: 2048,
-		},
-	}
-	params := completionParamsFor(t, cl, req)
-	require.NotNil(t, params.Thinking.OfAdaptive)
-	require.NotNil(t, params.ToolChoice.OfAny)
-}
-
-func TestPrepareRequestLegacyThinkingRejectsForcedTool(t *testing.T) {
-	cl := &provider{
-		defaultModel: "claude-sonnet-4-5-20250929",
-		maxTok:       4096,
-		think:        2048,
-	}
+// TestCompletionParamsKeepsThinkingWithForcedTool covers the planner turn that
+// must end in one named tool call while the agent's policy asks for reasoning.
+func TestCompletionParamsKeepsThinkingWithForcedTool(t *testing.T) {
+	cl := &provider{defaultModel: "claude-opus-4-7", maxTok: 4096}
 	req := &model.Request{
 		Messages: []*model.Message{{
 			Role:  model.ConversationRoleUser,
@@ -903,16 +909,53 @@ func TestPrepareRequestLegacyThinkingRejectsForcedTool(t *testing.T) {
 			Mode: model.ToolChoiceModeTool,
 			Name: "workflow.progress.complete",
 		},
-		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			BudgetTokens: 2048,
-		},
+		Thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortHigh, Summaries: true},
 	}
+	params := completionParamsFor(t, cl, req)
+	require.NotNil(t, params.Thinking.OfAdaptive)
+	require.NotNil(t, params.ToolChoice.OfTool)
+	assert.Equal(t, sdk.OutputConfigEffortHigh, params.OutputConfig.Effort)
+}
 
+// TestCompletionParamsRejectsUnsupportedThinking proves a local refusal names
+// the adapter and model and stays identifiable to callers.
+func TestCompletionParamsRejectsUnsupportedThinking(t *testing.T) {
+	cl := &provider{defaultModel: "claude-sonnet-4-5-20250929", maxTok: 4096}
+	req := &model.Request{
+		Messages: []*model.Message{{
+			Role:  model.ConversationRoleUser,
+			Parts: []model.Part{model.TextPart{Text: "finish the task"}},
+		}},
+		Thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortHigh},
+	}
 	enc, err := cl.encodeRequest(context.Background(), req)
 	require.NoError(t, err)
 	_, err = cl.completionParams(context.Background(), req, enc)
-	require.EqualError(t, err, "anthropic: manual thinking cannot be combined with forced tool choice")
+	require.ErrorIs(t, err, model.ErrThinkingUnsupported)
+	require.ErrorContains(
+		t,
+		err,
+		`anthropic: model "claude-sonnet-4-5-20250929" does not support thinking effort "high"`,
+	)
+}
+
+// TestCountTokensSendsThinkingModeWithoutEffort fixes the counting contract:
+// the count request carries the thinking mode and never the effort level.
+func TestCountTokensSendsThinkingModeWithoutEffort(t *testing.T) {
+	stub := &stubMessagesClient{countResp: &sdk.MessageTokensCount{InputTokens: 1}}
+	client, err := NewProvider(stub, Options{DefaultModel: "claude-opus-4-8"})
+	require.NoError(t, err)
+	_, err = client.(model.TokenCounter).CountTokens(context.Background(), &model.Request{
+		Messages: []*model.Message{{
+			Role:  model.ConversationRoleUser,
+			Parts: []model.Part{model.TextPart{Text: "count this"}},
+		}},
+		Thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortMax, Summaries: true},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, stub.lastCountParams.Thinking.OfAdaptive)
+	assert.Equal(t, sdk.ThinkingConfigAdaptiveDisplaySummarized, stub.lastCountParams.Thinking.OfAdaptive.Display)
+	assert.Empty(t, stub.lastCountParams.OutputConfig.Effort)
 }
 
 func TestPrepareRequestMythosPreviewRejectsForcedTool(t *testing.T) {

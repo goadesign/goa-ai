@@ -12,7 +12,7 @@ import (
 )
 
 // TestCompletionPreservesThinkingChoice verifies that requesting typed JSON
-// leaves provider defaults unspecified and preserves explicit thinking options.
+// adds no thinking choice of its own and preserves the caller's options.
 func TestCompletionPreservesThinkingChoice(t *testing.T) {
 	for _, streaming := range []bool{false, true} {
 		name := "unary"
@@ -24,14 +24,13 @@ func TestCompletionPreservesThinkingChoice(t *testing.T) {
 				name     string
 				thinking *model.ThinkingOptions
 			}{
-				{name: "provider defaults"},
-				{name: "disabled", thinking: &model.ThinkingOptions{}},
+				{name: "no choice"},
+				{name: "none", thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortNone}},
 				{
-					name: "enabled",
+					name: "effort and summaries",
 					thinking: &model.ThinkingOptions{
-						Enable:       true,
-						BudgetTokens: 4096,
-						Interleaved:  true,
+						Effort:    model.ThinkingEffortHigh,
+						Summaries: true,
 					},
 				},
 			} {

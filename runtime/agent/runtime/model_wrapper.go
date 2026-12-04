@@ -108,14 +108,27 @@ func (c *plannerModelClient) begin() error {
 	return nil
 }
 
-// newRequestConfiguredClient applies cache defaults and history selection to
-// each owned request before final validation and observers. The registered base
-// client supplies token counts, so preparation cannot recursively count itself.
-func newRequestConfiguredClient(inner model.Client, cache CachePolicy, history HistoryPolicy, agentID agent.Ident, canonical []*model.Message, saved *api.HistoryContext) model.Client {
-	if !cache.AfterSystem && !cache.AfterTools && history == nil {
+// newRequestConfiguredClient applies the agent's thinking policy, cache
+// defaults, and history selection to each owned request before final validation
+// and observers. A nil thinking policy leaves Request.Thinking as the caller
+// wrote it. The registered base client supplies token counts, so preparation
+// cannot recursively count itself.
+func newRequestConfiguredClient(
+	inner model.Client,
+	thinking *model.ThinkingOptions,
+	cache CachePolicy,
+	history HistoryPolicy,
+	agentID agent.Ident,
+	canonical []*model.Message,
+	saved *api.HistoryContext,
+) model.Client {
+	if thinking == nil && !cache.AfterSystem && !cache.AfterTools && history == nil {
 		return inner
 	}
 	client, err := model.WithRequestPreparation(inner, func(ctx context.Context, req *model.Request) (context.Context, *model.Request, error) {
+		// Thinking comes first: history selection counts tokens for the same
+		// request the provider receives.
+		fromPolicy := applyThinkingPolicy(req, thinking)
 		applyCachePolicy(req, cache)
 		if history != nil {
 			preparedCtx, messages, err := prepareRequestHistory(ctx, req, inner, history, canonical, saved)
@@ -124,6 +137,11 @@ func newRequestConfiguredClient(inner model.Client, cache CachePolicy, history H
 			}
 			ctx = preparedCtx
 			req.Messages = messages
+		}
+		if fromPolicy {
+			// Mark only this call's context. History preparation above keeps
+			// the unmarked context for the summary calls it makes.
+			ctx = context.WithValue(ctx, thinkingFromPolicyKey{}, struct{}{})
 		}
 		return ctx, req, nil
 	})
@@ -513,6 +531,22 @@ func (s *modelInvocationStreamer) finish(err error) error {
 	s.finished = true
 	s.terminalErr = err
 	return err
+}
+
+// thinkingFromPolicyKey marks a model call whose Request.Thinking the runtime
+// copied from the agent's RunPolicy, so the call's span can name that source.
+type thinkingFromPolicyKey struct{}
+
+// applyThinkingPolicy copies the agent's thinking policy into a request that
+// made no thinking choice of its own and reports whether it did. A request with
+// its own ThinkingOptions is left exactly as written: the two are never merged.
+func applyThinkingPolicy(req *model.Request, policy *model.ThinkingOptions) bool {
+	if policy == nil || req.Thinking != nil {
+		return false
+	}
+	thinking := *policy
+	req.Thinking = &thinking
+	return true
 }
 
 // applyCachePolicy populates Request.Cache from the agent CachePolicy when no

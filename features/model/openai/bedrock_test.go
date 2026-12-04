@@ -202,8 +202,10 @@ func TestBedrockResponsesRejectUnsupportedBeforeHTTP(t *testing.T) {
 		{"after_system", func(r *model.Request) { r.Cache = &model.CacheOptions{AfterSystem: true} }, "caching is not supported"},
 		{"after_tools", func(r *model.Request) { r.Cache = &model.CacheOptions{AfterTools: true} }, "caching is not supported"},
 		{"inline_cache", func(r *model.Request) { r.Messages[0].Parts = append(r.Messages[0].Parts, model.CacheCheckpointPart{}) }, "cache checkpoints"},
-		{"thinking_budget", func(r *model.Request) { r.Thinking.BudgetTokens = 100 }, "thinking budgets are not supported"},
-		{"thinking_interleaved", func(r *model.Request) { r.Thinking.Interleaved = true }, "interleaved thinking is not supported"},
+		{"thinking_empty_effort", func(r *model.Request) { r.Thinking = &model.ThinkingOptions{} }, "thinking effort is required"},
+		{"thinking_none_summaries", func(r *model.Request) {
+			r.Thinking = &model.ThinkingOptions{Effort: model.ThinkingEffortNone, Summaries: true}
+		}, "thinking summaries cannot be requested"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			request := bedrockTestRequest()
@@ -395,7 +397,7 @@ func newBedrockTestClient(t *testing.T, transport http.RoundTripper) model.Clien
 	t.Helper()
 	client, err := NewBedrock(t.Context(), "us-west-2",
 		credentials.NewStaticCredentialsProvider("test-access", "test-secret", "test-session"),
-		Options{DefaultModel: bedrockTestModel, MaxCompletionTokens: 32768, ThinkingEffort: "medium"},
+		Options{DefaultModel: bedrockTestModel, MaxCompletionTokens: 32768},
 		option.WithMaxRetries(0), option.WithHTTPClient(&http.Client{Transport: transport}))
 	require.NoError(t, err)
 	return client
@@ -409,7 +411,7 @@ func bedrockTestRequest() *model.Request {
 		},
 		Tools:      []*model.ToolDefinition{{Name: "screen.select", Description: "Select candidates for each request.", Input: mustOpenAIToolInput(rawjson.Message(bedrockTestSchema))}},
 		ToolChoice: &model.ToolChoice{Mode: model.ToolChoiceModeTool, Name: "screen.select"},
-		Thinking:   &model.ThinkingOptions{Enable: true},
+		Thinking:   &model.ThinkingOptions{Effort: model.ThinkingEffortMedium, Summaries: true},
 	}
 }
 

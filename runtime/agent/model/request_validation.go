@@ -533,8 +533,10 @@ func validateRequest(request *Request) error {
 		request.Temperature < 0 {
 		return errors.New("model request temperature must be finite and non-negative")
 	}
-	if request.Thinking != nil && request.Thinking.BudgetTokens < 0 {
-		return errors.New("model request thinking budget cannot be negative")
+	if request.Thinking != nil {
+		if err := request.Thinking.Validate(); err != nil {
+			return fmt.Errorf("model request: %w", err)
+		}
 	}
 	for index, message := range request.Messages {
 		if err := validateRequestMessage(message); err != nil {

@@ -51,6 +51,12 @@ func newRunPolicyData(expr *agentsExpr.RunPolicyExpr) RunPolicyData {
 			AfterTools:  expr.Cache.AfterTools,
 		}
 	}
+	if expr.Thinking != nil {
+		rp.Thinking = &ThinkingData{
+			Effort:    expr.Thinking.Effort,
+			Summaries: expr.Thinking.Summaries,
+		}
+	}
 	if expr.DefaultCaps != nil {
 		rp.Caps.MaxToolCalls = expr.DefaultCaps.MaxToolCalls
 		rp.Caps.MaxRecoveryTurns = expr.DefaultCaps.MaxRecoveryTurns
