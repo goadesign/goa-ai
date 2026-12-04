@@ -1118,6 +1118,14 @@ that require a manual budget return `model.ErrThinkingUnsupported` for
 requests to reason. Explicit thinking controls for bare `amazon.nova-…`
 model IDs also return this error.
 
+Claude has no `minimal` effort, so both adapters return
+`model.ErrThinkingUnsupported` for it. `none` sends
+`thinking: {"type": "disabled"}`. Claude Sonnet 5.5 is the exception: its off
+setting is `{"type": "between_tools"}`, which stops extended thinking but still
+returns the short updates the model writes between tool calls as thinking
+blocks. Models that always reason, such as Claude Opus 5.5 and Fable 5.2,
+reject `disabled`, and the adapter returns that provider error unchanged.
+
 Forced tool choice is a separate capability. Mythos Preview rejects it. On
 Bedrock, Fable 5.1 rejects `any` and `tool` for every thinking setting. Both
 Bedrock adapters return `model.RequestValidationError` before inference or
