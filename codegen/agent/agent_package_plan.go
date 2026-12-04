@@ -132,6 +132,9 @@ type (
 		FmtAlias string
 		// HintsAlias names the package that compiles generated hint templates.
 		HintsAlias string
+		// ModelAlias names the package that defines the thinking choice. It is
+		// set only when the design declares a Thinking policy.
+		ModelAlias string
 		// RuntimeAlias names the package that registers and runs agents.
 		RuntimeAlias string
 		// TimeAlias names the standard time package.
@@ -331,7 +334,7 @@ func (p *agentPackagePlan) declareFileImports(agent *agentir.Agent) error {
 			p.implementationPaths = append(p.implementationPaths, child.ToolSpecsImportPath)
 		}
 	}
-	p.configPaths = []string{"errors", plannerImportPath}
+	p.configPaths = []string{"errors", "fmt", modelImportPath, plannerImportPath}
 	for _, reference := range agent.UsedToolsets {
 		if len(reference.Expr.InputBindings) > 0 || len(reference.Expr.FieldBindings) > 0 {
 			p.requiresInputPreparation = true
@@ -357,6 +360,9 @@ func (p *agentPackagePlan) declareFileImports(agent *agentir.Agent) error {
 	if agent.Expr.RunPolicy != nil && agent.Expr.RunPolicy.History != nil &&
 		agent.Expr.RunPolicy.History.Mode == agentexpr.HistoryModeCompress {
 		p.configPaths = append(p.configPaths, modelImportPath, runtimeImportPath)
+	}
+	if agent.Expr.RunPolicy != nil && agent.Expr.RunPolicy.Thinking != nil {
+		p.registryPaths = append(p.registryPaths, modelImportPath)
 	}
 	if agentHasDirectHints(agent) {
 		p.registryPaths = append(p.registryPaths, toolsImportPath, hintsImportPath)
@@ -710,10 +716,9 @@ func (p *agentPackagePlan) linkFileData(agent *AgentData, agentsByID map[string]
 		AgentData:                agent,
 		Imports:                  p.linkImports(p.configPaths),
 		ErrorsAlias:              p.pkg.ImportName("errors"),
+		FmtAlias:                 p.pkg.ImportName("fmt"),
+		ModelAlias:               p.pkg.ImportName(modelImportPath),
 		PlannerAlias:             p.pkg.ImportName(plannerImportPath),
-	}
-	if importPathIncluded(p.configPaths, modelImportPath) {
-		config.ModelAlias = p.pkg.ImportName(modelImportPath)
 	}
 	if importPathIncluded(p.configPaths, runtimeImportPath) {
 		config.RuntimeAlias = p.pkg.ImportName(runtimeImportPath)
@@ -742,6 +747,9 @@ func (p *agentPackagePlan) linkFileData(agent *AgentData, agentsByID map[string]
 	registry.AgentVar = localNameForImports("agent", registry.Imports)
 	if importPathIncluded(p.registryPaths, hintsImportPath) {
 		registry.HintsAlias = p.pkg.ImportName(hintsImportPath)
+	}
+	if importPathIncluded(p.registryPaths, modelImportPath) {
+		registry.ModelAlias = p.pkg.ImportName(modelImportPath)
 	}
 	if importPathIncluded(p.registryPaths, toolsImportPath) {
 		registry.ToolsAlias = p.pkg.ImportName(toolsImportPath)

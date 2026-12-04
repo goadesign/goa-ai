@@ -296,6 +296,10 @@ type (
 		// cache checkpoints unless explicit CacheCheckpointPart messages are
 		// present in requests.
 		Cache CacheData
+		// Thinking is the design's reasoning choice for planner model calls.
+		// Nil means the design declares none, so registration uses only the
+		// deployment's Config.Thinking.
+		Thinking *ThinkingData
 	}
 
 	// HistoryData represents the configured history policy for an agent. It
@@ -320,6 +324,15 @@ type (
 		// KeepMaxInputTokens caps exact retention to newest whole turns that fit
 		// under this runtime preflight input-token count when Mode == "compress".
 		KeepMaxInputTokens int
+	}
+
+	// ThinkingData represents the design's reasoning choice for an agent's
+	// planner model calls. The DSL has already validated it.
+	ThinkingData struct {
+		// Effort is the model.ThinkingEffort value written in the design.
+		Effort string
+		// Summaries reports whether the design asks for readable reasoning text.
+		Summaries bool
 	}
 
 	// CacheData represents the configured prompt caching policy for an agent.

@@ -20,7 +20,11 @@ type {{ .ConfigType }} struct {
     HistoryCompression *{{ .RuntimeAlias }}.HistoryCompressionConfig
     {{- end }}
 {{- end }}
-
+    // Thinking sets the reasoning choice for this agent's planner model calls
+    // in this deployment{{ if .RunPolicy.Thinking }} and replaces the design's Thinking policy{{ end }}. Leave nil to
+    // {{ if .RunPolicy.Thinking }}use the design's policy{{ else }}leave the choice to each request and then to the provider{{ end }}. A request that
+    // names its own Thinking is always sent unchanged.
+    Thinking *{{ .ModelAlias }}.ThinkingOptions
 }
 
 // Validate ensures the configuration is usable.
@@ -45,5 +49,10 @@ func (c {{ .ConfigType }}) Validate() error {
     }
     {{- end }}
 {{- end }}
+    if c.Thinking != nil {
+        if err := c.Thinking.Validate(); err != nil {
+            return {{ .FmtAlias }}.Errorf("thinking: %w", err)
+        }
+    }
     return nil
 }
