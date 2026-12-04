@@ -189,7 +189,11 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 			out.Content = append(out.Content, msg)
 		}
 	}
-	out.Usage = translateUsage(resp.UsageMetadata, modelID, class)
+	usage, err := translateUsage(resp.UsageMetadata, modelID, class)
+	if err != nil {
+		return nil, err
+	}
+	out.Usage = usage
 	out.UsageReported = vertexUsageComplete(resp.UsageMetadata)
 	out.UsageIncomplete = vertexUsageObserved(resp.UsageMetadata) && !out.UsageReported
 	return out, nil
@@ -511,18 +515,42 @@ func encodeThoughtSignature(sig []byte) string {
 	return base64.StdEncoding.EncodeToString(sig)
 }
 
-// translateUsage maps Gemini usage metadata onto model.TokenUsage, counting
-// thought tokens as output and stamping model attribution.
-func translateUsage(md *genai.GenerateContentResponseUsageMetadata, modelID string, class model.ModelClass) model.TokenUsage {
+// translateUsage maps Gemini usage metadata onto model.TokenUsage.
+// Gemini reports promptTokenCount inclusive of cachedContentTokenCount and
+// tracks tool-use prompt tokens separately, so standard InputTokens is
+// promptTokenCount - cachedContentTokenCount + toolUsePromptTokenCount.
+// Thought tokens are counted in OutputTokens and broken out in
+// ReasoningTokens. TotalTokens is left zero for model.Client to derive.
+func translateUsage(md *genai.GenerateContentResponseUsageMetadata, modelID string, class model.ModelClass) (model.TokenUsage, error) {
 	usage := model.TokenUsage{Model: modelID, ModelClass: class}
 	if md == nil {
-		return usage
+		return usage, nil
 	}
-	usage.InputTokens = int(md.PromptTokenCount)
-	usage.OutputTokens = int(md.CandidatesTokenCount) + int(md.ThoughtsTokenCount)
-	usage.TotalTokens = int(md.TotalTokenCount)
+	if md.PromptTokenCount < 0 ||
+		md.CachedContentTokenCount < 0 ||
+		md.ToolUsePromptTokenCount < 0 ||
+		md.CandidatesTokenCount < 0 ||
+		md.ThoughtsTokenCount < 0 {
+		return model.TokenUsage{}, outputvalidation.New(
+			model.OutputValidationUsage,
+			errors.New("vertex: token usage contains negative counts"),
+		)
+	}
+	if md.CachedContentTokenCount > md.PromptTokenCount {
+		return model.TokenUsage{}, outputvalidation.New(
+			model.OutputValidationUsage,
+			fmt.Errorf(
+				"vertex: cached_content_token_count (%d) exceeds prompt_token_count (%d)",
+				md.CachedContentTokenCount,
+				md.PromptTokenCount,
+			),
+		)
+	}
+	usage.InputTokens = int(md.PromptTokenCount) - int(md.CachedContentTokenCount) + int(md.ToolUsePromptTokenCount)
 	usage.CacheReadTokens = int(md.CachedContentTokenCount)
-	return usage
+	usage.OutputTokens = int(md.CandidatesTokenCount) + int(md.ThoughtsTokenCount)
+	usage.ReasoningTokens = int(md.ThoughtsTokenCount)
+	return usage, nil
 }
 
 // vertexUsageInputObserved reports whether Gemini usage metadata carries input
@@ -547,9 +575,7 @@ func vertexUsageOutputObserved(md *genai.GenerateContentResponseUsageMetadata) b
 // vertexUsageObserved reports whether Gemini usage metadata carries at least
 // one non-zero token count or modality breakdown.
 func vertexUsageObserved(md *genai.GenerateContentResponseUsageMetadata) bool {
-	return vertexUsageInputObserved(md) ||
-		vertexUsageOutputObserved(md) ||
-		(md != nil && md.TotalTokenCount > 0)
+	return vertexUsageInputObserved(md) || vertexUsageOutputObserved(md)
 }
 
 // vertexUsageComplete reports whether Gemini usage metadata carries both input

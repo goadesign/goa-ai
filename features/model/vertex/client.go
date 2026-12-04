@@ -92,9 +92,11 @@ func (c *provider) Complete(ctx context.Context, req *model.Request) (*model.Res
 		var usage *model.TokenUsage
 		incomplete := false
 		if resp != nil && vertexUsageObserved(resp.UsageMetadata) {
-			translated := translateUsage(resp.UsageMetadata, prep.modelID, prep.modelClass)
-			usage = &translated
-			incomplete = !vertexUsageComplete(resp.UsageMetadata)
+			translated, usageErr := translateUsage(resp.UsageMetadata, prep.modelID, prep.modelClass)
+			if usageErr == nil {
+				usage = &translated
+				incomplete = !vertexUsageComplete(resp.UsageMetadata)
+			}
 		}
 		rejected := contract.RejectProviderOutput(
 			outputvalidation.RequiredKind(err),

@@ -518,7 +518,14 @@ func (p *openAIChunkProcessor) handleFailed(resp responses.Response) error {
 // accountUsage records one physical response before translating its content.
 func (p *openAIChunkProcessor) accountUsage(resp responses.Response) error {
 	reported := openAIResponseUsageReported(&resp)
-	usage := translateUsage(resp.Usage, p.modelID, p.modelClass)
+	usage, err := translateUsage(resp.Usage, p.modelID, p.modelClass)
+	if err != nil {
+		if p.search != nil && p.search.usageObserved {
+			copied := p.search.usage
+			p.recordUsage(&copied, false)
+		}
+		return err
+	}
 	observed := reported || openAIResponseUsageObserved(&resp)
 	complete := reported
 	if p.search != nil {
