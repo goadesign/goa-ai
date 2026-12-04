@@ -66,7 +66,11 @@ func retainUsageWithCompleteness(err error, usage TokenUsage, incomplete bool) e
 	if err == nil {
 		panic("model: retaining failed usage requires an error")
 	}
-	if invalid := validateTokenUsage(usage); invalid != nil {
+	validate := validateReportedTokenUsage
+	if incomplete {
+		validate = validateTokenUsage
+	}
+	if invalid := validate(usage); invalid != nil {
 		return errors.Join(err, fmt.Errorf("model: invalid failed invocation usage: %w", invalid))
 	}
 	// Adapters report the billing counts; the model boundary owns the total.

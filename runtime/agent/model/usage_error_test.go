@@ -36,6 +36,17 @@ func TestRetainUsagePreservesFailureAndOwnsCounts(t *testing.T) {
 	err := RetainUsage(context.Canceled, TokenUsage{InputTokens: -1})
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, UsageFromError(err))
+
+	counts := TokenUsage{OutputTokens: 10, ReasoningTokens: 11}
+	err = RetainUsage(context.Canceled, counts)
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.ErrorContains(t, err, "reports 11 reasoning tokens but only 10 output tokens")
+	assert.Nil(t, UsageFromError(err))
+
+	err = RetainIncompleteUsage(context.Canceled, counts)
+	assert.True(t, UsageIncompleteFromError(err))
+	counts.TotalTokens = 10
+	assert.Equal(t, &counts, UsageFromError(err))
 }
 
 func TestRetainUsageKeepsExactOutputRejection(t *testing.T) {
