@@ -58,7 +58,9 @@ func NewReaderAgentRegistration(rt *agentsruntime.Runtime, cfg ReaderAgentConfig
 				BackoffCoefficient: 2,
 			},
 		},
-		Policy: agentsruntime.RunPolicy{},
+		Policy: agentsruntime.RunPolicy{
+			Thinking: cfg.Thinking,
+		},
 	}, nil
 }
 

@@ -1,7 +1,9 @@
 {
+  "agent_id": "images.reader",
   "tools": [
     {
       "id": "pictures.inspect",
+      "name": "inspect",
       "service": "images",
       "toolset": "images.pictures",
       "title": "Inspect",
@@ -58,6 +60,23 @@
           "type": "object"
         }
       },
+      "text_only_payload": {
+        "name": "InspectPayload",
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "description": "Selected image.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        }
+      },
       "server_data": [
         {
           "kind": "fixture.shared.v1",
@@ -88,6 +107,7 @@
     },
     {
       "id": "pictures.view",
+      "name": "view",
       "service": "images",
       "toolset": "images.pictures",
       "title": "View",
@@ -140,6 +160,23 @@
           },
           "required": [
             "source"
+          ],
+          "type": "object"
+        }
+      },
+      "text_only_payload": {
+        "name": "ViewPayload",
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "description": "Selected image.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
           ],
           "type": "object"
         }

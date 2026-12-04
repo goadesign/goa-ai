@@ -68,6 +68,7 @@ func NewObserverAgentRegistration(rt *agentsruntime.Runtime, cfg ObserverAgentCo
 				}
 				return agentsruntime.Compress(cfg.HistoryModel, historyCompression)
 			}(),
+			Thinking: cfg.Thinking,
 		},
 	}, nil
 }
