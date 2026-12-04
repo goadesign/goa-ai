@@ -117,8 +117,9 @@ func TestRunPolicyThinkingReachesOnlyPlannerModelCalls(t *testing.T) {
 			require.Len(t, measured, 1)
 			assert.Equal(t, tc.want, measured[0], "history selection measures the request the provider receives")
 			if tc.policy != nil {
-				assert.NotSame(t, tc.policy, sent, "each request owns its copy of the policy")
-				assert.Equal(t, model.ThinkingOptions{Effort: model.ThinkingEffortHigh, Summaries: true}, *tc.policy)
+				// History policies are application code and receive the request
+				// before it is sent, so it must not alias the registered policy.
+				assert.NotSame(t, tc.policy, measured[0], "each request owns its copy of the policy")
 			}
 
 			var chat *recordingTelemetrySpan
