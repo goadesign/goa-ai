@@ -107,6 +107,26 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 	if cand.Content != nil {
 		msg := model.Message{Role: model.ConversationRoleAssistant}
 		thinkingIndex := 0
+		openThoughtIdx := -1
+		attachTextSignature := func(sig []byte) {
+			if len(sig) == 0 {
+				return
+			}
+			encoded := encodeThoughtSignature(sig)
+			if openThoughtIdx >= 0 {
+				tp := msg.Parts[openThoughtIdx].(model.ThinkingPart)
+				tp.Signature = encoded
+				msg.Parts[openThoughtIdx] = tp
+				openThoughtIdx = -1
+				return
+			}
+			msg.Parts = append(msg.Parts, model.ThinkingPart{
+				Signature: encoded,
+				Index:     thinkingIndex,
+				Final:     true,
+			})
+			thinkingIndex++
+		}
 		if callIDs == nil {
 			callIDs = newVertexToolCallIDAllocator(nil)
 		}
@@ -125,8 +145,15 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 					errors.New("vertex: response contains a nil part"),
 				)
 			}
+			if hasUnsupportedPartPayload(part) {
+				return nil, outputvalidation.New(
+					model.OutputValidationResponseShape,
+					errors.New("vertex: unsupported response part"),
+				)
+			}
 			switch {
 			case part.FunctionCall != nil:
+				openThoughtIdx = -1
 				if part.FunctionCall.Name == "" {
 					return nil, outputvalidation.New(
 						model.OutputValidationToolIdentity,
@@ -158,21 +185,32 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 					ThoughtSignature: encodeThoughtSignature(part.ThoughtSignature),
 				})
 			case part.Thought:
-				if part.Text == "" || len(part.ThoughtSignature) == 0 {
+				if part.Text == "" && len(part.ThoughtSignature) == 0 {
 					return nil, outputvalidation.New(
 						model.OutputValidationResponseShape,
-						errors.New("vertex: response thinking requires plaintext and signature"),
+						errors.New("vertex: response thinking has neither text nor signature"),
 					)
 				}
+				sig := encodeThoughtSignature(part.ThoughtSignature)
 				msg.Parts = append(msg.Parts, model.ThinkingPart{
 					Text:      part.Text,
-					Signature: base64.StdEncoding.EncodeToString(part.ThoughtSignature),
+					Signature: sig,
 					Index:     thinkingIndex,
 					Final:     true,
 				})
+				if sig == "" {
+					openThoughtIdx = len(msg.Parts) - 1
+				} else {
+					openThoughtIdx = -1
+				}
 				thinkingIndex++
 			case part.Text != "":
 				msg.Parts = append(msg.Parts, model.TextPart{Text: part.Text})
+				if len(part.ThoughtSignature) > 0 {
+					attachTextSignature(part.ThoughtSignature)
+				}
+			case len(part.ThoughtSignature) > 0:
+				attachTextSignature(part.ThoughtSignature)
 			default:
 				return nil, outputvalidation.New(
 					model.OutputValidationResponseShape,
@@ -498,12 +536,29 @@ func (w *fixedJSONWriter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+// hasUnsupportedPartPayload reports whether part carries any provider payload
+// outside the text, thinking, function-call, and thought-signature surface
+// supported by this adapter.
+func hasUnsupportedPartPayload(part *genai.Part) bool {
+	return part.FunctionResponse != nil ||
+		part.InlineData != nil ||
+		part.FileData != nil ||
+		part.ExecutableCode != nil ||
+		part.CodeExecutionResult != nil ||
+		part.ToolCall != nil ||
+		part.ToolResponse != nil ||
+		part.VideoMetadata != nil ||
+		part.MediaResolution != nil ||
+		part.AudioTranscription != nil ||
+		part.MediaProcessing != "" ||
+		part.SpeechMetadata != nil ||
+		len(part.PartMetadata) > 0
+}
+
 // encodeThoughtSignature converts a genai Part's raw ThoughtSignature bytes
-// into the opaque base64 string carried on model.ToolCall/model.ToolUsePart.
-// Gemini 3-class models attach a signature to the same Part that carries a
-// FunctionCall; gemini-2.5-class targets never populate it, so an empty
-// input (the common case) yields an empty string, matching the "empty means
-// absent" contract.
+// into the opaque base64 string carried on model.ThinkingPart.Signature and
+// model.ToolCall/model.ToolUsePart.ThoughtSignature. Empty input yields an
+// empty string, matching the "empty means absent" contract.
 func encodeThoughtSignature(sig []byte) string {
 	if len(sig) == 0 {
 		return ""

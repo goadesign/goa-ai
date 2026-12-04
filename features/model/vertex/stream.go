@@ -49,11 +49,23 @@ type (
 		err error
 
 		// thoughtText accumulates thought text across Thought parts until a
-		// signature finalizes the block. Pump-owned, no locking.
+		// signature, tool call, subsequent thought block, or stream end
+		// finalizes the block. Pump-owned, no locking.
 		thoughtText strings.Builder
+		// thoughtPartIndex is the reserved slot in assistant.Parts for the
+		// currently open thought block, or -1 when no thought block is open.
+		thoughtPartIndex int
+		// sawNonThoughtSinceThought tracks whether non-thought output arrived
+		// after the current thought block opened so a later Thought part begins
+		// a new block instead of merging into the open one.
+		sawNonThoughtSinceThought bool
 		// thoughtIndex identifies the current reasoning block. It advances only
-		// after a signature closes that block.
+		// after a block is finalized.
 		thoughtIndex int
+		// pendingCompletionSigs buffers signature-only trailing parts on
+		// structured-output streams with hidden thinking so they are appended
+		// after the final canonical JSON TextPart, matching unary part order.
+		pendingCompletionSigs []string
 
 		// completionText accumulates structured-output text for the canonical
 		// Completion chunk emitted at stream end. Pump-owned, no locking.
@@ -102,12 +114,13 @@ func (c *provider) Stream(ctx context.Context, req *model.Request) (model.Stream
 	ctx, cancel := context.WithCancel(ctx)
 	seq := c.models.GenerateContentStream(ctx, prep.modelID, prep.contents, prep.config)
 	s := &geminiStreamer{
-		ctx:      ctx,
-		cancel:   cancel,
-		chunks:   make(chan model.Chunk, 32),
-		done:     make(chan struct{}),
-		contract: contract,
-		callIDs:  prep.toolCallIDs,
+		ctx:              ctx,
+		cancel:           cancel,
+		chunks:           make(chan model.Chunk, 32),
+		done:             make(chan struct{}),
+		thoughtPartIndex: -1,
+		contract:         contract,
+		callIDs:          prep.toolCallIDs,
 	}
 	go s.run(seq, prep)
 	return s, nil
@@ -225,6 +238,13 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 					))
 					return
 				}
+				if hasUnsupportedPartPayload(part) {
+					s.setErr(outputvalidation.New(
+						model.OutputValidationResponseShape,
+						errors.New("vertex: stream contains an unsupported response part"),
+					))
+					return
+				}
 				switch {
 				case part.FunctionCall != nil:
 					if err := s.handleFunctionCallPart(part, prep); err != nil {
@@ -246,12 +266,14 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 						s.setErr(err)
 						return
 					}
+				case len(part.ThoughtSignature) > 0:
+					if err := s.handleThoughtSignaturePart(part.ThoughtSignature, prep); err != nil {
+						s.setErr(err)
+						return
+					}
 				default:
-					s.setErr(outputvalidation.New(
-						model.OutputValidationResponseShape,
-						errors.New("vertex: stream contains an unsupported response part"),
-					))
-					return
+					// Gemini 3 emits a zero-value Part{} placeholder on the
+					// terminal STOP frame after function calls.
 				}
 			}
 		}
@@ -274,12 +296,8 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 		s.setErr(rejected)
 		return
 	}
-	if s.thoughtText.Len() > 0 {
-		s.setErr(outputvalidation.New(
-			model.OutputValidationResponseShape,
-			errors.New("vertex: stream ended with unsigned thinking"),
-		))
-		return
+	if s.thoughtPartIndex >= 0 {
+		s.finalizeOpenThought("")
 	}
 	if err := s.flushFunctionCalls(); err != nil {
 		s.setErr(err)
@@ -307,6 +325,10 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 			}})
 			s.assistant.Parts = append(s.assistant.Parts, model.TextPart{Text: string(payload)})
 		}
+		for _, sig := range s.pendingCompletionSigs {
+			s.emitSignatureOnlyThought(sig)
+		}
+		s.pendingCompletionSigs = nil
 	}
 	if usageSeen {
 		s.emit(model.UsageChunk{Usage: latestUsage})
@@ -349,6 +371,9 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 // usage and verify a normal finish reason.
 func (s *geminiStreamer) discardSemanticOutput() {
 	s.thoughtText.Reset()
+	s.thoughtPartIndex = -1
+	s.sawNonThoughtSinceThought = false
+	s.pendingCompletionSigs = nil
 	s.completionText.Reset()
 	s.assistant.Parts = nil
 	s.pendingCalls = nil
@@ -394,6 +419,11 @@ func (s *geminiStreamer) handleFunctionCallPart(part *genai.Part, prep *prepared
 	if err != nil {
 		return err
 	}
+	if s.thoughtPartIndex >= 0 {
+		// Function calls own their own ThoughtSignature on ToolUsePart; flush
+		// any preceding plaintext thought block unsigned at its original slot.
+		s.finalizeOpenThought("")
+	}
 	partIndex := len(s.assistant.Parts)
 	s.pendingCalls = append(s.pendingCalls, pendingVertexCall{
 		name:             string(name),
@@ -437,13 +467,27 @@ func (s *geminiStreamer) flushFunctionCalls() error {
 // handleThoughtPart accumulates thought text across Thought parts (mirrors
 // the anthropic streamer's thinkingBuffer). Draft chunks are display-only
 // and only emitted for text-bearing parts, so a signature-only part
-// produces no empty-draft noise. When a signature arrives, the final
-// ThinkingPart carries the full accumulated text plus the signature required
-// by the canonical replay contract.
+// produces no empty-draft noise. On Gemini 3, thought parts arrive unsigned
+// and the signature arrives later on the answer text or trailing terminal part,
+// so the block stays open until that signature, a function call, a subsequent
+// thought block after non-thought output, or stream end closes it.
 func (s *geminiStreamer) handleThoughtPart(part *genai.Part) error {
+	if part.Text == "" && len(part.ThoughtSignature) == 0 {
+		return outputvalidation.New(
+			model.OutputValidationResponseShape,
+			errors.New("vertex: response thinking has neither text nor signature"),
+		)
+	}
+	if s.thoughtPartIndex >= 0 && s.sawNonThoughtSinceThought {
+		s.finalizeOpenThought("")
+	}
 	if part.Text != "" {
 		if err := s.retain(part.Text); err != nil {
 			return err
+		}
+		if s.thoughtPartIndex < 0 {
+			s.thoughtPartIndex = len(s.assistant.Parts)
+			s.assistant.Parts = append(s.assistant.Parts, nil)
 		}
 		s.thoughtText.WriteString(part.Text)
 		draft := model.ThinkingPart{Text: part.Text, Index: s.thoughtIndex}
@@ -452,30 +496,73 @@ func (s *geminiStreamer) handleThoughtPart(part *genai.Part) error {
 		})
 	}
 	if len(part.ThoughtSignature) > 0 {
-		if s.thoughtText.Len() == 0 {
-			return outputvalidation.New(
-				model.OutputValidationResponseShape,
-				errors.New("vertex: thinking signature is missing plaintext content"),
-			)
-		}
 		signature, err := s.retainThoughtSignature(part.ThoughtSignature)
 		if err != nil {
 			return err
 		}
-		final := model.ThinkingPart{
-			Text:      s.thoughtText.String(),
-			Signature: signature,
-			Index:     s.thoughtIndex,
-			Final:     true,
+		if s.thoughtPartIndex >= 0 {
+			s.finalizeOpenThought(signature)
+		} else {
+			s.emitSignatureOnlyThought(signature)
 		}
-		s.assistant.Parts = append(s.assistant.Parts, final)
-		s.emit(model.ThinkingChunk{
-			Message: model.Message{Role: model.ConversationRoleAssistant, Parts: []model.Part{final}},
-		})
-		s.thoughtText.Reset()
-		s.thoughtIndex++
 	}
 	return nil
+}
+
+// handleThoughtSignaturePart attaches a non-thought text or trailing terminal
+// ThoughtSignature to the currently open thought block, or records a
+// signature-only ThinkingPart when thoughts were hidden (IncludeThoughts: false).
+func (s *geminiStreamer) handleThoughtSignaturePart(sig []byte, prep *preparedRequest) error {
+	signature, err := s.retainThoughtSignature(sig)
+	if err != nil {
+		return err
+	}
+	if s.thoughtPartIndex >= 0 {
+		s.finalizeOpenThought(signature)
+		return nil
+	}
+	if prep.structuredOutput != nil {
+		s.pendingCompletionSigs = append(s.pendingCompletionSigs, signature)
+		return nil
+	}
+	s.emitSignatureOnlyThought(signature)
+	return nil
+}
+
+// finalizeOpenThought closes the open plaintext thought block with an optional
+// base64 signature, placing it at its reserved original slot in assistant.Parts
+// and emitting the matching final ThinkingChunk.
+func (s *geminiStreamer) finalizeOpenThought(signature string) {
+	final := model.ThinkingPart{
+		Text:      s.thoughtText.String(),
+		Signature: signature,
+		Index:     s.thoughtIndex,
+		Final:     true,
+	}
+	s.assistant.Parts[s.thoughtPartIndex] = final
+	s.emit(model.ThinkingChunk{
+		Message: model.Message{Role: model.ConversationRoleAssistant, Parts: []model.Part{final}},
+	})
+	s.thoughtText.Reset()
+	s.thoughtPartIndex = -1
+	s.sawNonThoughtSinceThought = false
+	s.thoughtIndex++
+}
+
+// emitSignatureOnlyThought records and emits a final signature-only
+// ThinkingPart when hidden thinking produced a thought signature without
+// visible thought text.
+func (s *geminiStreamer) emitSignatureOnlyThought(signature string) {
+	final := model.ThinkingPart{
+		Signature: signature,
+		Index:     s.thoughtIndex,
+		Final:     true,
+	}
+	s.assistant.Parts = append(s.assistant.Parts, final)
+	s.emit(model.ThinkingChunk{
+		Message: model.Message{Role: model.ConversationRoleAssistant, Parts: []model.Part{final}},
+	})
+	s.thoughtIndex++
 }
 
 // handleTextPart emits assistant text, or a CompletionDelta preview when
@@ -485,6 +572,9 @@ func (s *geminiStreamer) handleThoughtPart(part *genai.Part) error {
 // and the accumulated text is validated and emitted as one canonical
 // Completion chunk once the stream ends, mirroring the bedrock adapter.
 func (s *geminiStreamer) handleTextPart(part *genai.Part, prep *preparedRequest) error {
+	if s.thoughtPartIndex >= 0 {
+		s.sawNonThoughtSinceThought = true
+	}
 	if prep.structuredOutput != nil {
 		if err := s.retain(part.Text); err != nil {
 			return err
@@ -494,6 +584,9 @@ func (s *geminiStreamer) handleTextPart(part *genai.Part, prep *preparedRequest)
 			Name:  prep.structuredOutput.Name,
 			Delta: part.Text,
 		}})
+		if len(part.ThoughtSignature) > 0 {
+			return s.handleThoughtSignaturePart(part.ThoughtSignature, prep)
+		}
 		return nil
 	}
 	if err := s.retain(part.Text); err != nil {
@@ -506,6 +599,9 @@ func (s *geminiStreamer) handleTextPart(part *genai.Part, prep *preparedRequest)
 			Parts: []model.Part{model.TextPart{Text: part.Text}},
 		},
 	})
+	if len(part.ThoughtSignature) > 0 {
+		return s.handleThoughtSignaturePart(part.ThoughtSignature, prep)
+	}
 	return nil
 }
 
