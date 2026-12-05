@@ -182,8 +182,7 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 			frameUsage, err := translateUsage(resp.UsageMetadata, prep.modelID, prep.modelClass)
 			if err != nil {
 				s.mu.Lock()
-				s.rejectedUsage = nil
-				s.rejectedUsageIncomplete = false
+				s.rejectedUsageIncomplete = s.rejectedUsage != nil
 				s.mu.Unlock()
 				s.setErr(err)
 				return

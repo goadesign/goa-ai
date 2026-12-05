@@ -331,22 +331,22 @@ func TestVertexStreamPreservesProviderLoadAcrossUsageFrames(t *testing.T) {
 	}
 }
 
-// TestVertexStreamInvalidLaterUsageClearsPartialSnapshot verifies that a
-// malformed final usage frame rejects with OutputValidationUsage and does not
-// attach an earlier partial snapshot to the validation error.
-func TestVertexStreamInvalidLaterUsageClearsPartialSnapshot(t *testing.T) {
+// TestVertexStreamInvalidLaterUsageRetainsObservedSnapshot verifies that a
+// malformed final usage frame retains the last valid counts as incomplete.
+func TestVertexStreamInvalidLaterUsageRetainsObservedSnapshot(t *testing.T) {
 	stub := &stubGenerativeClient{streamChunks: []*genai.GenerateContentResponse{
 		{
-			Candidates:    []*genai.Candidate{{Content: &genai.Content{Parts: []*genai.Part{{Text: "ok"}}}}},
-			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 10},
+			Candidates: []*genai.Candidate{{Content: &genai.Content{Parts: []*genai.Part{{Text: "ok"}}}}},
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount:        100,
+				CachedContentTokenCount: 70,
+				CandidatesTokenCount:    5,
+				TotalTokenCount:         105,
+			},
 		},
 		{
-			Candidates: []*genai.Candidate{{FinishReason: genai.FinishReasonStop}},
-			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
-				PromptTokenCount:        10,
-				CachedContentTokenCount: 11,
-				CandidatesTokenCount:    5,
-			},
+			Candidates:    []*genai.Candidate{{FinishReason: genai.FinishReasonStop}},
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{ThoughtsTokenCount: -1},
 		},
 	}}
 	client, err := New(stub, Options{DefaultModel: "gemini-3-flash-preview"})
@@ -358,5 +358,14 @@ func TestVertexStreamInvalidLaterUsageClearsPartialSnapshot(t *testing.T) {
 
 	err = drainToError(t, stream)
 	requireVertexOutputValidationKind(t, err, model.OutputValidationUsage)
-	assert.Nil(t, model.UsageFromError(err))
+	usage := model.UsageFromError(err)
+	require.NotNil(t, usage)
+	assert.Equal(t, model.TokenUsage{
+		Model:           "gemini-3-flash-preview",
+		InputTokens:     30,
+		CacheReadTokens: 70,
+		OutputTokens:    5,
+		TotalTokens:     105,
+	}, *usage)
+	assert.True(t, model.UsageIncompleteFromError(err))
 }

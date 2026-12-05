@@ -61,7 +61,7 @@ func TestStreamValidatorRejectsMismatchedOutputLimitState(t *testing.T) {
 		OutputLimited: true,
 	}))
 
-	err := validator.finish(&Response{
+	err := finishTestStream(validator, &Response{
 		Content: []Message{{
 			Role:  ConversationRoleAssistant,
 			Parts: []Part{TextPart{Text: "partial"}},
@@ -97,7 +97,7 @@ func TestStreamValidatorAppliesGeneratedToolPayloadCodecAfterReconciliation(t *t
 	}
 	require.NoError(t, validator.accept(ToolCallChunk{ToolCall: call}))
 	require.NoError(t, validator.accept(StopChunk{Reason: "tool_use"}))
-	err := validator.finish(responseWithToolCall(call))
+	err := finishTestStream(validator, responseWithToolCall(call))
 
 	require.ErrorContains(t, err, `model tool "svc.lookup" payload failed its request contract`)
 }
@@ -128,7 +128,7 @@ func TestStreamValidatorRunsGeneratedDecoderOnceAfterReconciliation(t *testing.T
 	require.Zero(t, decodeCalls)
 	require.NoError(t, validator.accept(StopChunk{Reason: "tool_use"}))
 	require.Zero(t, decodeCalls)
-	require.NoError(t, validator.finish(responseWithToolCall(call)))
+	require.NoError(t, finishTestStream(validator, responseWithToolCall(call)))
 	require.Equal(t, 1, decodeCalls)
 }
 
@@ -141,7 +141,7 @@ func TestStreamValidatorRejectsIncompleteStreamBeforeGeneratedPayload(t *testing
 	}
 	require.NoError(t, validator.accept(ToolCallChunk{ToolCall: call}))
 
-	err := validator.finish(responseWithToolCall(call))
+	err := finishTestStream(validator, responseWithToolCall(call))
 
 	require.EqualError(t, err, "model stream ended without stop chunk")
 	kind, ok := classifiedOutputValidation(err)
@@ -161,7 +161,7 @@ func TestStreamValidatorReconcilesResponseBeforeGeneratedPayload(t *testing.T) {
 	responseCall := call
 	responseCall.ID = "different-call"
 
-	err := validator.finish(responseWithToolCall(responseCall))
+	err := finishTestStream(validator, responseWithToolCall(responseCall))
 
 	require.EqualError(t, err, "stream tool call 0 does not match canonical response")
 }
@@ -227,7 +227,7 @@ func TestStreamValidatorReconcilesCitationText(t *testing.T) {
 	}}))
 	require.NoError(t, validator.accept(StopChunk{Reason: "stop"}))
 
-	err := validator.finish(&Response{
+	err := finishTestStream(validator, &Response{
 		Content: []Message{{
 			Role: ConversationRoleAssistant,
 			Parts: []Part{
@@ -252,7 +252,7 @@ func TestStreamValidatorReconcilesCitationDetails(t *testing.T) {
 	}}))
 	require.NoError(t, validator.accept(StopChunk{Reason: "stop"}))
 
-	err := validator.finish(&Response{
+	err := finishTestStream(validator, &Response{
 		Content: []Message{{
 			Role: ConversationRoleAssistant,
 			Parts: []Part{CitationsPart{
@@ -295,7 +295,7 @@ func TestStreamValidatorOwnsRetainedMessageParts(t *testing.T) {
 	redacted[0] = 'X'
 
 	require.NoError(t, validator.accept(StopChunk{Reason: "stop"}))
-	require.NoError(t, validator.finish(&Response{
+	require.NoError(t, finishTestStream(validator, &Response{
 		Content: []Message{{
 			Role: ConversationRoleAssistant,
 			Parts: []Part{
@@ -323,7 +323,7 @@ func TestStreamValidatorRejectsTerminalThinkingWithoutFinalChunk(t *testing.T) {
 	validator := mustNewStreamValidator(t, &Request{})
 	require.NoError(t, validator.accept(StopChunk{Reason: "stop"}))
 
-	err := validator.finish(&Response{
+	err := finishTestStream(validator, &Response{
 		Content: []Message{{
 			Role: ConversationRoleAssistant,
 			Parts: []Part{ThinkingPart{
@@ -349,7 +349,7 @@ func TestStreamValidatorOwnsRetainedToolPayload(t *testing.T) {
 	payload[10] = 'X'
 
 	require.NoError(t, validator.accept(StopChunk{Reason: "tool_use"}))
-	require.NoError(t, validator.finish(&Response{
+	require.NoError(t, finishTestStream(validator, &Response{
 		Content: []Message{{
 			Role: ConversationRoleAssistant,
 			Parts: []Part{ToolUsePart{
@@ -378,7 +378,7 @@ func TestStreamValidatorOwnsRetainedCompletionPayload(t *testing.T) {
 	payload[11] = 'X'
 
 	require.NoError(t, validator.accept(StopChunk{Reason: "stop"}))
-	require.NoError(t, validator.finish(&Response{
+	require.NoError(t, finishTestStream(validator, &Response{
 		Content: []Message{{
 			Role:  ConversationRoleAssistant,
 			Parts: []Part{TextPart{Text: `{"result":"original"}`}},
@@ -428,7 +428,7 @@ func TestStreamValidatorReconcilesToolCallSignature(t *testing.T) {
 	}}))
 	require.NoError(t, validator.accept(StopChunk{Reason: "tool_use"}))
 
-	err := validator.finish(&Response{
+	err := finishTestStream(validator, &Response{
 		Content: []Message{{
 			Role: ConversationRoleAssistant,
 			Parts: []Part{ToolUsePart{
@@ -497,4 +497,10 @@ func responseWithToolCall(call ToolCall) *Response {
 		}},
 		StopReason: "tool_use",
 	}
+}
+
+// finishTestStream projects terminal usage as the validated stream does.
+func finishTestStream(validator *streamValidator, response *Response) error {
+	usage, err := validator.terminalUsage(response.Usage)
+	return validator.finish(response, usage, err)
 }
