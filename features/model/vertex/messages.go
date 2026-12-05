@@ -33,6 +33,9 @@ func encodeContents(msgs []*model.Message, canonToProv map[string]string) (*gena
 			continue
 		}
 		if msg.Role == model.ConversationRoleSystem {
+			if hasVertexThoughtSignatures(msg.Meta) {
+				return nil, nil, errors.New("vertex: thought signature metadata is only supported on assistant messages")
+			}
 			for _, part := range msg.Parts {
 				switch actual := part.(type) {
 				case model.TextPart:
@@ -48,6 +51,9 @@ func encodeContents(msgs []*model.Message, canonToProv map[string]string) (*gena
 		var role string
 		switch msg.Role {
 		case model.ConversationRoleUser:
+			if hasVertexThoughtSignatures(msg.Meta) {
+				return nil, nil, errors.New("vertex: thought signature metadata is only supported on assistant messages")
+			}
 			role = "user"
 		case model.ConversationRoleAssistant:
 			role = "model"
@@ -56,22 +62,9 @@ func encodeContents(msgs []*model.Message, canonToProv map[string]string) (*gena
 		default:
 			return nil, nil, fmt.Errorf("vertex: unsupported message role %q", msg.Role)
 		}
-		parts := make([]*genai.Part, 0, len(msg.Parts))
-		for _, part := range msg.Parts {
-			if tu, ok := part.(model.ToolUsePart); ok && tu.ID != "" {
-				name, declared := canonToProv[tu.Name]
-				if !declared {
-					name = tu.Name
-				}
-				toolUseNames[tu.ID] = name
-			}
-			gp, err := encodePart(part, canonToProv, toolUseNames)
-			if err != nil {
-				return nil, nil, err
-			}
-			if gp != nil {
-				parts = append(parts, gp)
-			}
+		parts, err := encodeMessageParts(msg.Parts, msg.Meta, canonToProv, toolUseNames)
+		if err != nil {
+			return nil, nil, err
 		}
 		if len(parts) == 0 {
 			continue
@@ -83,6 +76,50 @@ func encodeContents(msgs []*model.Message, canonToProv map[string]string) (*gena
 		system = &genai.Content{Parts: []*genai.Part{{Text: strings.Join(systemTexts, "\n\n")}}}
 	}
 	return system, contents, nil
+}
+
+// encodeMessageParts translates one user or assistant message's canonical parts
+// into Gemini wire parts, reattaching any Vertex-private ThoughtSignature bytes
+// to their exact original text or standalone wire parts without placement
+// inference.
+func encodeMessageParts(msgParts []model.Part, meta map[string]any, canonToProv map[string]string, toolUseNames map[string]string) ([]*genai.Part, error) {
+	sigs, err := decodeVertexThoughtSignatures(meta, msgParts)
+	if err != nil {
+		return nil, err
+	}
+	parts := make([]*genai.Part, 0, len(msgParts))
+	for i, part := range msgParts {
+		if sigs != nil {
+			for _, rawSig := range sigs.standaloneBefore[i] {
+				parts = append(parts, &genai.Part{ThoughtSignature: rawSig})
+			}
+		}
+		if tu, ok := part.(model.ToolUsePart); ok && tu.ID != "" {
+			name, declared := canonToProv[tu.Name]
+			if !declared {
+				name = tu.Name
+			}
+			toolUseNames[tu.ID] = name
+		}
+		gp, err := encodePart(part, canonToProv, toolUseNames)
+		if err != nil {
+			return nil, err
+		}
+		if gp != nil {
+			if sigs != nil {
+				if rawSig := sigs.textByIndex[i]; len(rawSig) > 0 {
+					gp.ThoughtSignature = rawSig
+				}
+			}
+			parts = append(parts, gp)
+		}
+	}
+	if sigs != nil {
+		for _, rawSig := range sigs.standaloneBefore[len(msgParts)] {
+			parts = append(parts, &genai.Part{ThoughtSignature: rawSig})
+		}
+	}
+	return parts, nil
 }
 
 // encodePart translates one goa-ai message part into a Gemini part.
@@ -166,27 +203,22 @@ func encodePart(part model.Part, canonToProv map[string]string, toolUseNames map
 		if len(p.Redacted) > 0 {
 			return nil, errors.New("vertex: redacted thinking is not supported")
 		}
-		if p.Text == "" || p.Signature == "" {
-			return nil, errors.New("vertex: thinking replay requires plaintext and signature")
+		if p.Text == "" && p.Signature == "" {
+			return nil, errors.New("vertex: thinking replay requires text or signature")
 		}
-		// Signature contract: model.ThinkingPart.Signature is an opaque
-		// string, while genai.Part.ThoughtSignature is []byte. This adapter
-		// defines the string form as standard base64 of the raw signature
-		// bytes; the response translator (this same adapter) is the only
-		// producer of ThinkingPart.Signature and always encodes with
-		// base64.StdEncoding. Invalid base64 is therefore a broken
-		// invariant in this adapter's own translation, not a shape that can
-		// legitimately arrive from elsewhere; fail fast instead of falling
-		// back to raw string bytes.
-		gp := &genai.Part{Thought: true, Text: p.Text}
+		var sig []byte
 		if p.Signature != "" {
-			sig, err := base64.StdEncoding.DecodeString(p.Signature)
+			var err error
+			sig, err = base64.StdEncoding.DecodeString(p.Signature)
 			if err != nil {
 				return nil, fmt.Errorf("vertex: encode thinking part: signature is not valid base64: %w", err)
 			}
-			gp.ThoughtSignature = sig
 		}
-		return gp, nil
+		return &genai.Part{
+			Thought:          true,
+			Text:             p.Text,
+			ThoughtSignature: sig,
+		}, nil
 	case model.CacheCheckpointPart:
 		return nil, errors.New("vertex: cache checkpoints are not supported")
 	default:

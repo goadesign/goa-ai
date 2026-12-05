@@ -107,6 +107,7 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 	if cand.Content != nil {
 		msg := model.Message{Role: model.ConversationRoleAssistant}
 		thinkingIndex := 0
+		var sigs []vertexThoughtSignature
 		if callIDs == nil {
 			callIDs = newVertexToolCallIDAllocator(nil)
 		}
@@ -158,21 +159,34 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 					ThoughtSignature: encodeThoughtSignature(part.ThoughtSignature),
 				})
 			case part.Thought:
-				if part.Text == "" || len(part.ThoughtSignature) == 0 {
+				if part.Text == "" && len(part.ThoughtSignature) == 0 {
 					return nil, outputvalidation.New(
 						model.OutputValidationResponseShape,
-						errors.New("vertex: response thinking requires plaintext and signature"),
+						errors.New("vertex: response thinking has neither text nor signature"),
 					)
 				}
 				msg.Parts = append(msg.Parts, model.ThinkingPart{
 					Text:      part.Text,
-					Signature: base64.StdEncoding.EncodeToString(part.ThoughtSignature),
+					Signature: encodeThoughtSignature(part.ThoughtSignature),
 					Index:     thinkingIndex,
 					Final:     true,
 				})
 				thinkingIndex++
 			case part.Text != "":
 				msg.Parts = append(msg.Parts, model.TextPart{Text: part.Text})
+				if len(part.ThoughtSignature) > 0 {
+					sigs = append(sigs, vertexThoughtSignature{
+						Owner:     vertexThoughtSignatureOwnerText,
+						Index:     len(msg.Parts) - 1,
+						Signature: encodeThoughtSignature(part.ThoughtSignature),
+					})
+				}
+			case len(part.ThoughtSignature) > 0 && !hasUnsupportedPartPayload(part):
+				sigs = append(sigs, vertexThoughtSignature{
+					Owner:     vertexThoughtSignatureOwnerStandalone,
+					Index:     len(msg.Parts),
+					Signature: encodeThoughtSignature(part.ThoughtSignature),
+				})
 			default:
 				return nil, outputvalidation.New(
 					model.OutputValidationResponseShape,
@@ -186,7 +200,15 @@ func translateResponse(resp *genai.GenerateContentResponse, modelID string, clas
 		}
 		msg.Parts = grounded
 		if len(msg.Parts) > 0 {
+			if err := attachVertexThoughtSignatures(&msg, sigs); err != nil {
+				return nil, outputvalidation.New(model.OutputValidationResponseShape, err)
+			}
 			out.Content = append(out.Content, msg)
+		} else if len(sigs) > 0 {
+			return nil, outputvalidation.New(
+				model.OutputValidationResponseShape,
+				errors.New("vertex: response has thought signature without content parts"),
+			)
 		}
 	}
 	out.Usage = translateUsage(resp.UsageMetadata, modelID, class)
@@ -498,12 +520,29 @@ func (w *fixedJSONWriter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+// hasUnsupportedPartPayload reports whether part carries any provider payload
+// outside the text, thinking, function-call, and thought-signature surface
+// supported by this adapter.
+func hasUnsupportedPartPayload(part *genai.Part) bool {
+	return part.FunctionResponse != nil ||
+		part.InlineData != nil ||
+		part.FileData != nil ||
+		part.ExecutableCode != nil ||
+		part.CodeExecutionResult != nil ||
+		part.ToolCall != nil ||
+		part.ToolResponse != nil ||
+		part.VideoMetadata != nil ||
+		part.MediaResolution != nil ||
+		part.AudioTranscription != nil ||
+		part.MediaProcessing != "" ||
+		part.SpeechMetadata != nil ||
+		len(part.PartMetadata) > 0
+}
+
 // encodeThoughtSignature converts a genai Part's raw ThoughtSignature bytes
-// into the opaque base64 string carried on model.ToolCall/model.ToolUsePart.
-// Gemini 3-class models attach a signature to the same Part that carries a
-// FunctionCall; gemini-2.5-class targets never populate it, so an empty
-// input (the common case) yields an empty string, matching the "empty means
-// absent" contract.
+// into the opaque base64 string carried on model.ThinkingPart.Signature and
+// model.ToolCall/model.ToolUsePart.ThoughtSignature. Empty input yields an
+// empty string, matching the "empty means absent" contract.
 func encodeThoughtSignature(sig []byte) string {
 	if len(sig) == 0 {
 		return ""

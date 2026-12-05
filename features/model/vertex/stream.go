@@ -49,15 +49,15 @@ type (
 		err error
 
 		// thoughtText accumulates thought text across Thought parts until a
-		// signature finalizes the block. Pump-owned, no locking.
+		// Thought signature, non-thought part, or stream end finalizes the
+		// block. Pump-owned, no locking.
 		thoughtText strings.Builder
 		// thoughtIndex identifies the current reasoning block. It advances only
-		// after a signature closes that block.
+		// after a block is finalized.
 		thoughtIndex int
-
-		// completionText accumulates structured-output text for the canonical
-		// Completion chunk emitted at stream end. Pump-owned, no locking.
-		completionText strings.Builder
+		// thoughtSignatures records non-thought, non-functionCall signature
+		// ownership for replay metadata. Pump-owned, no locking.
+		thoughtSignatures []vertexThoughtSignature
 
 		// response is the canonical model response assembled by the pump.
 		response model.Response
@@ -246,6 +246,14 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 						s.setErr(err)
 						return
 					}
+				case len(part.ThoughtSignature) > 0 && !hasUnsupportedPartPayload(part):
+					if err := s.handleThoughtSignaturePart(part.ThoughtSignature); err != nil {
+						s.setErr(err)
+						return
+					}
+				case !hasUnsupportedPartPayload(part):
+					// Gemini 3 emits a zero-value Part{} placeholder on the
+					// terminal STOP frame after function calls.
 				default:
 					s.setErr(outputvalidation.New(
 						model.OutputValidationResponseShape,
@@ -274,24 +282,19 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 		s.setErr(rejected)
 		return
 	}
-	if s.thoughtText.Len() > 0 {
-		s.setErr(outputvalidation.New(
-			model.OutputValidationResponseShape,
-			errors.New("vertex: stream ended with unsigned thinking"),
-		))
-		return
-	}
+	s.flushUnsignedThought()
 	if err := s.flushFunctionCalls(); err != nil {
 		s.setErr(err)
 		return
 	}
 	if prep.structuredOutput != nil {
-		accumulated := s.completionText.String()
-		if err := s.retain(accumulated); err != nil {
-			s.setErr(err)
-			return
+		var accumulated strings.Builder
+		for _, part := range s.assistant.Parts {
+			if text, ok := part.(model.TextPart); ok {
+				accumulated.WriteString(text.Text)
+			}
 		}
-		payload, perr := finalStructuredCompletionPayload(accumulated)
+		payload, perr := finalStructuredCompletionPayload(accumulated.String())
 		if perr != nil {
 			if !vertexOutputLimited(stopReason) {
 				s.setErr(outputvalidation.New(
@@ -305,8 +308,31 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 				Name:    prep.structuredOutput.Name,
 				Payload: payload,
 			}})
-			s.assistant.Parts = append(s.assistant.Parts, model.TextPart{Text: string(payload)})
+			s.assistant.Parts, s.thoughtSignatures = collapseUnsignedCompletionText(
+				s.assistant.Parts,
+				s.thoughtSignatures,
+				payload,
+			)
 		}
+	}
+	grounded, err := applyGroundingMetadata(s.assistant.Parts, grounding)
+	if err != nil {
+		s.setErr(outputvalidation.New(model.OutputValidationResponseShape, err))
+		return
+	}
+	s.assistant.Parts = grounded
+	if len(s.assistant.Parts) > 0 {
+		if err := attachVertexThoughtSignatures(&s.assistant, s.thoughtSignatures); err != nil {
+			s.setErr(outputvalidation.New(model.OutputValidationResponseShape, err))
+			return
+		}
+		s.response.Content = []model.Message{s.assistant}
+	} else if len(s.thoughtSignatures) > 0 {
+		s.setErr(outputvalidation.New(
+			model.OutputValidationResponseShape,
+			errors.New("vertex: stream has thought signature without content parts"),
+		))
+		return
 	}
 	if usageSeen {
 		s.emit(model.UsageChunk{Usage: latestUsage})
@@ -330,15 +356,6 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 	} else {
 		s.response.Usage = translateUsage(nil, prep.modelID, prep.modelClass)
 	}
-	grounded, err := applyGroundingMetadata(s.assistant.Parts, grounding)
-	if err != nil {
-		s.setErr(outputvalidation.New(model.OutputValidationResponseShape, err))
-		return
-	}
-	s.assistant.Parts = grounded
-	if len(s.assistant.Parts) > 0 {
-		s.response.Content = []model.Message{s.assistant}
-	}
 	s.mu.Lock()
 	s.canonical = &s.response
 	s.mu.Unlock()
@@ -349,9 +366,58 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 // usage and verify a normal finish reason.
 func (s *geminiStreamer) discardSemanticOutput() {
 	s.thoughtText.Reset()
-	s.completionText.Reset()
+	s.thoughtSignatures = nil
 	s.assistant.Parts = nil
+	s.assistant.Meta = nil
 	s.pendingCalls = nil
+}
+
+// collapseUnsignedCompletionText folds one contiguous run of unsigned
+// structured-output TextParts into a single canonical TextPart so ordinary
+// unsigned and trailing-signature streams keep one JSON TextPart. Any signed
+// text fragment, interleaved non-text part, or mid-JSON standalone signature
+// leaves the original wire part boundaries intact.
+func collapseUnsignedCompletionText(
+	parts []model.Part,
+	sigs []vertexThoughtSignature,
+	payload rawjson.Message,
+) ([]model.Part, []vertexThoughtSignature) {
+	firstText, lastText := -1, -1
+	for i, part := range parts {
+		if _, ok := part.(model.TextPart); ok {
+			if firstText < 0 {
+				firstText = i
+			}
+			lastText = i
+		}
+	}
+	if firstText < 0 || lastText <= firstText {
+		return parts, sigs
+	}
+	for i := firstText; i <= lastText; i++ {
+		if _, ok := parts[i].(model.TextPart); !ok {
+			return parts, sigs
+		}
+	}
+	for _, sig := range sigs {
+		if sig.Owner == vertexThoughtSignatureOwnerText {
+			return parts, sigs
+		}
+		if sig.Owner == vertexThoughtSignatureOwnerStandalone && sig.Index > firstText && sig.Index <= lastText {
+			return parts, sigs
+		}
+	}
+	removed := lastText - firstText
+	collapsed := make([]model.Part, 0, len(parts)-removed)
+	collapsed = append(collapsed, parts[:firstText]...)
+	collapsed = append(collapsed, model.TextPart{Text: string(payload)})
+	collapsed = append(collapsed, parts[lastText+1:]...)
+	for i := range sigs {
+		if sigs[i].Index > lastText {
+			sigs[i].Index -= removed
+		}
+	}
+	return collapsed, sigs
 }
 
 // handleFunctionCallPart validates and retains one functionCall part. Emission
@@ -394,6 +460,7 @@ func (s *geminiStreamer) handleFunctionCallPart(part *genai.Part, prep *prepared
 	if err != nil {
 		return err
 	}
+	s.flushUnsignedThought()
 	partIndex := len(s.assistant.Parts)
 	s.pendingCalls = append(s.pendingCalls, pendingVertexCall{
 		name:             string(name),
@@ -436,11 +503,17 @@ func (s *geminiStreamer) flushFunctionCalls() error {
 
 // handleThoughtPart accumulates thought text across Thought parts (mirrors
 // the anthropic streamer's thinkingBuffer). Draft chunks are display-only
-// and only emitted for text-bearing parts, so a signature-only part
-// produces no empty-draft noise. When a signature arrives, the final
-// ThinkingPart carries the full accumulated text plus the signature required
-// by the canonical replay contract.
+// and only emitted for text-bearing parts, so a signature-only Thought part
+// produces no empty-draft noise. When a signature arrives on a Thought part,
+// the block finalizes immediately with that signature; otherwise it finalizes
+// unsigned when a non-thought part arrives or the stream ends.
 func (s *geminiStreamer) handleThoughtPart(part *genai.Part) error {
+	if part.Text == "" && len(part.ThoughtSignature) == 0 {
+		return outputvalidation.New(
+			model.OutputValidationResponseShape,
+			errors.New("vertex: response thinking has neither text nor signature"),
+		)
+	}
 	if part.Text != "" {
 		if err := s.retain(part.Text); err != nil {
 			return err
@@ -452,12 +525,6 @@ func (s *geminiStreamer) handleThoughtPart(part *genai.Part) error {
 		})
 	}
 	if len(part.ThoughtSignature) > 0 {
-		if s.thoughtText.Len() == 0 {
-			return outputvalidation.New(
-				model.OutputValidationResponseShape,
-				errors.New("vertex: thinking signature is missing plaintext content"),
-			)
-		}
 		signature, err := s.retainThoughtSignature(part.ThoughtSignature)
 		if err != nil {
 			return err
@@ -478,28 +545,69 @@ func (s *geminiStreamer) handleThoughtPart(part *genai.Part) error {
 	return nil
 }
 
-// handleTextPart emits assistant text, or a CompletionDelta preview when
-// the request declared structured output: structured-output requests
-// replace free-form assistant text with the typed completion contract (see
-// runtime/agent/completion) — text deltas become CompletionDelta previews
-// and the accumulated text is validated and emitted as one canonical
-// Completion chunk once the stream ends, mirroring the bedrock adapter.
+// flushUnsignedThought closes any open plaintext thought block unsigned before
+// non-thought content or stream end.
+func (s *geminiStreamer) flushUnsignedThought() {
+	if s.thoughtText.Len() == 0 {
+		return
+	}
+	final := model.ThinkingPart{
+		Text:  s.thoughtText.String(),
+		Index: s.thoughtIndex,
+		Final: true,
+	}
+	s.assistant.Parts = append(s.assistant.Parts, final)
+	s.emit(model.ThinkingChunk{
+		Message: model.Message{Role: model.ConversationRoleAssistant, Parts: []model.Part{final}},
+	})
+	s.thoughtText.Reset()
+	s.thoughtIndex++
+}
+
+// handleThoughtSignaturePart records a standalone empty-text non-thought
+// ThoughtSignature part in provider-private replay metadata at its exact wire
+// position without merging it onto adjacent text or thought parts.
+func (s *geminiStreamer) handleThoughtSignaturePart(sig []byte) error {
+	s.flushUnsignedThought()
+	signature, err := s.retainThoughtSignature(sig)
+	if err != nil {
+		return err
+	}
+	s.thoughtSignatures = append(s.thoughtSignatures, vertexThoughtSignature{
+		Owner:     vertexThoughtSignatureOwnerStandalone,
+		Index:     len(s.assistant.Parts),
+		Signature: signature,
+	})
+	return nil
+}
+
+// handleTextPart appends assistant text to the single ordered assistant.Parts
+// slice and emits either a TextChunk or a structured-output CompletionDelta
+// preview.
 func (s *geminiStreamer) handleTextPart(part *genai.Part, prep *preparedRequest) error {
+	s.flushUnsignedThought()
+	if err := s.retain(part.Text); err != nil {
+		return err
+	}
+	signature, err := s.retainThoughtSignature(part.ThoughtSignature)
+	if err != nil {
+		return err
+	}
+	s.assistant.Parts = append(s.assistant.Parts, model.TextPart{Text: part.Text})
+	if signature != "" {
+		s.thoughtSignatures = append(s.thoughtSignatures, vertexThoughtSignature{
+			Owner:     vertexThoughtSignatureOwnerText,
+			Index:     len(s.assistant.Parts) - 1,
+			Signature: signature,
+		})
+	}
 	if prep.structuredOutput != nil {
-		if err := s.retain(part.Text); err != nil {
-			return err
-		}
-		s.completionText.WriteString(part.Text)
 		s.emit(model.CompletionDeltaChunk{Delta: model.CompletionDelta{
 			Name:  prep.structuredOutput.Name,
 			Delta: part.Text,
 		}})
 		return nil
 	}
-	if err := s.retain(part.Text); err != nil {
-		return err
-	}
-	s.assistant.Parts = append(s.assistant.Parts, model.TextPart{Text: part.Text})
 	s.emit(model.TextChunk{
 		Message: model.Message{
 			Role:  model.ConversationRoleAssistant,
