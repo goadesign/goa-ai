@@ -19,11 +19,6 @@ import (
 	"goa.design/goa-ai/runtime/agent/model"
 )
 
-const (
-	vertexThoughtSignatureOwnerText       = "text"
-	vertexThoughtSignatureOwnerStandalone = "standalone"
-)
-
 type (
 	// vertexThoughtSignatures stores Vertex-private replay ownership for
 	// ThoughtSignature bytes that arrived on text parts or standalone empty-text
@@ -49,6 +44,11 @@ type (
 		textByIndex      map[int][]byte
 		standaloneBefore map[int][][]byte
 	}
+)
+
+const (
+	vertexThoughtSignatureOwnerText       = "text"
+	vertexThoughtSignatureOwnerStandalone = "standalone"
 )
 
 // hasVertexThoughtSignatures reports whether meta carries Vertex
