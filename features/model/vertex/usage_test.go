@@ -2,6 +2,8 @@ package vertex
 
 import (
 	"context"
+	"errors"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -217,9 +219,9 @@ func TestVertexUsageRejectsCachedExceedingPromptAndNegativeCounts(t *testing.T) 
 	}
 }
 
-// TestVertexUsageIgnoresTotalOnlyMetadata verifies that TotalTokenCount alone
-// is never read as observed or reported usage.
-func TestVertexUsageIgnoresTotalOnlyMetadata(t *testing.T) {
+// TestVertexUsagePreservesTotalOnlyMetadata verifies that a measured total survives without
+// crediting any input or output breakdown.
+func TestVertexUsagePreservesTotalOnlyMetadata(t *testing.T) {
 	md := &genai.GenerateContentResponseUsageMetadata{TotalTokenCount: 50}
 
 	t.Run("unary", func(t *testing.T) {
@@ -231,9 +233,11 @@ func TestVertexUsageIgnoresTotalOnlyMetadata(t *testing.T) {
 		out, err := client.Complete(context.Background(), vertexTextRequest())
 		require.NoError(t, err)
 		assert.False(t, out.UsageReported)
-		assert.False(t, out.UsageIncomplete)
-		assert.False(t, out.HasObservedUsage())
-		assert.Zero(t, out.Usage.TotalTokens)
+		assert.True(t, out.UsageIncomplete)
+		assert.True(t, out.HasObservedUsage())
+		assert.Equal(t, 50, out.Usage.TotalTokens)
+		assert.Zero(t, out.Usage.InputTokens)
+		assert.Zero(t, out.Usage.OutputTokens)
 	})
 
 	t.Run("stream", func(t *testing.T) {
@@ -251,16 +255,80 @@ func TestVertexUsageIgnoresTotalOnlyMetadata(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { require.NoError(t, stream.Close()) }()
 
+		var usageChunks int
 		for _, ch := range drain(t, stream) {
-			_, isUsage := ch.(model.UsageChunk)
-			assert.False(t, isUsage)
+			if usage, ok := ch.(model.UsageChunk); ok {
+				usageChunks++
+				assert.Equal(t, 50, usage.Usage.TotalTokens)
+			}
 		}
+		assert.Equal(t, 1, usageChunks)
 		require.NotNil(t, stream.Response())
 		assert.False(t, stream.Response().UsageReported)
-		assert.False(t, stream.Response().UsageIncomplete)
-		assert.False(t, stream.Response().HasObservedUsage())
-		assert.Zero(t, stream.Response().Usage.TotalTokens)
+		assert.True(t, stream.Response().UsageIncomplete)
+		assert.True(t, stream.Response().HasObservedUsage())
+		assert.Equal(t, 50, stream.Response().Usage.TotalTokens)
+		assert.Zero(t, stream.Response().Usage.InputTokens)
+		assert.Zero(t, stream.Response().Usage.OutputTokens)
 	})
+}
+
+// TestVertexStreamPreservesProviderLoadAcrossUsageFrames checks that the raw
+// counter uses the input and output snapshots together when total is absent.
+func TestVertexStreamPreservesProviderLoadAcrossUsageFrames(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		reported int32
+		want     int
+	}{
+		{name: "omitted total uses inclusive prompt and output", want: 119},
+		{name: "reported total survives a later partial frame", reported: 137, want: 137},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &stubGenerativeClient{streamChunks: []*genai.GenerateContentResponse{
+				{
+					Candidates: []*genai.Candidate{{Content: &genai.Content{Parts: []*genai.Part{{Text: "ok"}}}}},
+					UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+						PromptTokenCount:        100,
+						CachedContentTokenCount: 90,
+						ToolUsePromptTokenCount: 7,
+						TotalTokenCount:         tc.reported,
+					},
+				},
+				{
+					Candidates: []*genai.Candidate{{FinishReason: genai.FinishReasonStop}},
+					UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+						CandidatesTokenCount: 14,
+						ThoughtsTokenCount:   5,
+					},
+				},
+			}}
+			provider, err := NewProvider(stub, Options{DefaultModel: "gemini-3-flash-preview"})
+			require.NoError(t, err)
+			stream, err := provider.Stream(t.Context(), vertexTextRequest())
+			require.NoError(t, err)
+			defer func() { assert.NoError(t, stream.Close()) }()
+
+			var raw *model.TokenUsage
+			for {
+				chunk, err := stream.Recv()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				require.NoError(t, err)
+				if usage, ok := chunk.(model.UsageChunk); ok {
+					raw = &usage.Usage
+				}
+			}
+			require.NotNil(t, raw)
+			assert.Equal(t, tc.want, raw.TotalTokens)
+			assert.Equal(t, 17, raw.InputTokens)
+			assert.Equal(t, 90, raw.CacheReadTokens)
+			assert.Equal(t, 19, raw.OutputTokens)
+			assert.Equal(t, 5, raw.ReasoningTokens)
+			assert.Equal(t, *raw, stream.Response().Usage)
+		})
+	}
 }
 
 // TestVertexStreamInvalidLaterUsageClearsPartialSnapshot verifies that a

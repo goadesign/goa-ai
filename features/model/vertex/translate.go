@@ -520,7 +520,8 @@ func encodeThoughtSignature(sig []byte) string {
 // tracks tool-use prompt tokens separately, so standard InputTokens is
 // promptTokenCount - cachedContentTokenCount + toolUsePromptTokenCount.
 // Thought tokens are counted in OutputTokens and broken out in
-// ReasoningTokens. TotalTokens is left zero for model.Client to derive.
+// ReasoningTokens. Preserve the upstream total for middleware beneath
+// model.Client.
 func translateUsage(md *genai.GenerateContentResponseUsageMetadata, modelID string, class model.ModelClass) (model.TokenUsage, error) {
 	usage := model.TokenUsage{Model: modelID, ModelClass: class}
 	if md == nil {
@@ -530,7 +531,8 @@ func translateUsage(md *genai.GenerateContentResponseUsageMetadata, modelID stri
 		md.CachedContentTokenCount < 0 ||
 		md.ToolUsePromptTokenCount < 0 ||
 		md.CandidatesTokenCount < 0 ||
-		md.ThoughtsTokenCount < 0 {
+		md.ThoughtsTokenCount < 0 ||
+		md.TotalTokenCount < 0 {
 		return model.TokenUsage{}, outputvalidation.New(
 			model.OutputValidationUsage,
 			errors.New("vertex: token usage contains negative counts"),
@@ -550,7 +552,17 @@ func translateUsage(md *genai.GenerateContentResponseUsageMetadata, modelID stri
 	usage.CacheReadTokens = int(md.CachedContentTokenCount)
 	usage.OutputTokens = int(md.CandidatesTokenCount) + int(md.ThoughtsTokenCount)
 	usage.ReasoningTokens = int(md.ThoughtsTokenCount)
+	usage.TotalTokens = vertexUsageTotal(int(md.TotalTokenCount), int(md.PromptTokenCount), usage.OutputTokens)
 	return usage, nil
+}
+
+// vertexUsageTotal preserves the reported total or the limiter's previous
+// inclusive-prompt plus output estimate when the provider omitted it.
+func vertexUsageTotal(reported, prompt, output int) int {
+	if reported > 0 {
+		return reported
+	}
+	return prompt + output
 }
 
 // vertexUsageInputObserved reports whether Gemini usage metadata carries input
@@ -575,7 +587,8 @@ func vertexUsageOutputObserved(md *genai.GenerateContentResponseUsageMetadata) b
 // vertexUsageObserved reports whether Gemini usage metadata carries at least
 // one non-zero token count or modality breakdown.
 func vertexUsageObserved(md *genai.GenerateContentResponseUsageMetadata) bool {
-	return vertexUsageInputObserved(md) || vertexUsageOutputObserved(md)
+	return vertexUsageInputObserved(md) || vertexUsageOutputObserved(md) ||
+		(md != nil && md.TotalTokenCount > 0)
 }
 
 // vertexUsageComplete reports whether Gemini usage metadata carries both input

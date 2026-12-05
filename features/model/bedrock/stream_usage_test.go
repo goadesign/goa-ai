@@ -49,7 +49,7 @@ func TestChunkProcessorReportsDisjointCountsAndReasoning(t *testing.T) {
 		outTokens  int32 = 4
 		cacheRead  int32 = 3
 		cacheWrite int32 = 5
-		total      int32 = 10 + 4 + 3 + 5
+		total      int32 = 10 + 4
 	)
 
 	var chunks []model.Chunk
@@ -100,12 +100,12 @@ func TestChunkProcessorReportsDisjointCountsAndReasoning(t *testing.T) {
 		ModelClass:       model.ModelClassDefault,
 		InputTokens:      int(inTokens),
 		OutputTokens:     int(outTokens),
+		TotalTokens:      int(total),
 		CacheReadTokens:  int(cacheRead),
 		CacheWriteTokens: int(cacheWrite),
 		ReasoningTokens:  3,
 	}, usageChunk.Usage)
-	// The model client derives the stored total; it matches Bedrock's.
-	require.Equal(t, int(total), usageChunk.Usage.BilledTokens())
+	require.Equal(t, int(total+cacheRead+cacheWrite), usageChunk.Usage.BilledTokens())
 	stopChunk, ok := chunks[1].(model.StopChunk)
 	require.True(t, ok)
 	require.Equal(t, string(brtypes.StopReasonMaxTokens), stopChunk.Reason)

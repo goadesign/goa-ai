@@ -34,16 +34,15 @@ func TestBedrockOutputLimited(t *testing.T) {
 
 // TestTranslateResponseReportsDisjointCountsAndReasoning verifies the Converse
 // usage mapping. Converse already reports inputTokens without cached input, so
-// the counts map one to one and add up to the provider's own total. The
-// reasoning split comes from the model's native usage, which names it
-// differently per vendor.
+// the counts map one to one. The raw response preserves the reported total.
+// The reasoning split comes from the model's native usage.
 func TestTranslateResponseReportsDisjointCountsAndReasoning(t *testing.T) {
 	var (
 		inTokens   int32 = 31
 		outTokens  int32 = 504
 		cacheRead  int32 = 40
 		cacheWrite int32 = 19687
-		total      int32 = 31 + 504 + 40 + 19687
+		total      int32 = 31 + 504
 	)
 	for _, tc := range []struct {
 		name   string
@@ -90,12 +89,12 @@ func TestTranslateResponseReportsDisjointCountsAndReasoning(t *testing.T) {
 				ModelClass:       model.ModelClassDefault,
 				InputTokens:      int(inTokens),
 				OutputTokens:     int(outTokens),
+				TotalTokens:      int(total),
 				CacheReadTokens:  int(cacheRead),
 				CacheWriteTokens: int(cacheWrite),
 				ReasoningTokens:  tc.want,
 			}, resp.Usage)
-			// The model client derives the stored total; it matches Bedrock's.
-			require.Equal(t, int(total), resp.Usage.BilledTokens())
+			require.Equal(t, int(total+cacheRead+cacheWrite), resp.Usage.BilledTokens())
 			require.True(t, resp.OutputLimited)
 		})
 	}

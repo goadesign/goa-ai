@@ -237,6 +237,7 @@ func TestAnthropicStreamer_TextAndToolCall(t *testing.T) {
 		case model.UsageChunk:
 			emittedUsage.InputTokens += actual.Usage.InputTokens
 			emittedUsage.OutputTokens += actual.Usage.OutputTokens
+			emittedUsage.TotalTokens += actual.Usage.TotalTokens
 			emittedUsage.CacheReadTokens += actual.Usage.CacheReadTokens
 			emittedUsage.CacheWriteTokens += actual.Usage.CacheWriteTokens
 			emittedUsage.ReasoningTokens += actual.Usage.ReasoningTokens
@@ -249,8 +250,8 @@ func TestAnthropicStreamer_TextAndToolCall(t *testing.T) {
 	require.Equal(t, 5, response.Usage.CacheReadTokens)
 	require.Equal(t, 6, response.Usage.CacheWriteTokens)
 	require.Equal(t, 2, response.Usage.ReasoningTokens)
-	// The raw streamer reports the counts; the model client derives the total.
-	require.Zero(t, response.Usage.TotalTokens)
+	// The raw streamer preserves input plus output for admission.
+	require.Equal(t, 7, response.Usage.TotalTokens)
 	require.Equal(t, 18, response.Usage.BilledTokens())
 	// Deltas carry no identity of their own; the counts add up to the response.
 	emittedUsage.Model, emittedUsage.ModelClass = response.Usage.Model, response.Usage.ModelClass

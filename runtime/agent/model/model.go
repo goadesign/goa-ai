@@ -533,9 +533,9 @@ type (
 		// reasoning tokens that were not returned as text.
 		OutputTokens int
 
-		// TotalTokens is the sum of the observed billing counts, or the
-		// provider's measured total when it reports no breakdown. The model
-		// client computes it when the billing counts are available.
+		// TotalTokens carries the provider's reported total below the model
+		// client. The client computes the billed total from the observed
+		// breakdown, or keeps the provider's measured total if it has no split.
 		TotalTokens int
 
 		// CacheReadTokens counts input tokens the provider read from a prompt

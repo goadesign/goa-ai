@@ -78,7 +78,7 @@ func TestTranslateResponseTextAndToolCall(t *testing.T) {
 	assert.Equal(t, 100, out.Usage.InputTokens)
 	assert.Equal(t, 25, out.Usage.OutputTokens)
 	assert.Equal(t, 5, out.Usage.ReasoningTokens)
-	assert.Zero(t, out.Usage.TotalTokens)
+	assert.Equal(t, 125, out.Usage.TotalTokens)
 	assert.Equal(t, 125, out.Usage.BilledTokens())
 	assert.Equal(t, "gemini-2.5-pro", out.Usage.Model)
 	assert.Equal(t, model.ModelClassDefault, out.Usage.ModelClass)

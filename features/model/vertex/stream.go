@@ -166,6 +166,8 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 	var usageSeen bool
 	var sawInputUsage bool
 	var sawOutputUsage bool
+	var promptTokens int
+	var providerTotal int
 	latestUsage := model.TokenUsage{Model: prep.modelID, ModelClass: prep.modelClass}
 	var grounding *genai.GroundingMetadata
 	var rejected error
@@ -188,6 +190,7 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 			}
 			if vertexUsageObserved(resp.UsageMetadata) {
 				if vertexUsageInputObserved(resp.UsageMetadata) {
+					promptTokens = int(resp.UsageMetadata.PromptTokenCount)
 					latestUsage.InputTokens = frameUsage.InputTokens
 					latestUsage.CacheReadTokens = frameUsage.CacheReadTokens
 					sawInputUsage = true
@@ -197,6 +200,10 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 					latestUsage.ReasoningTokens = frameUsage.ReasoningTokens
 					sawOutputUsage = true
 				}
+				if resp.UsageMetadata.TotalTokenCount > 0 {
+					providerTotal = frameUsage.TotalTokens
+				}
+				latestUsage.TotalTokens = vertexUsageTotal(providerTotal, promptTokens, latestUsage.OutputTokens)
 				copied := latestUsage
 				s.mu.Lock()
 				s.rejectedUsage = &copied

@@ -554,6 +554,9 @@ func (s *validatedStreamer) finishReceive(err error) (Chunk, error) {
 	rawResponse := s.inner.Response()
 	s.responseEvidence.Present = rawResponse != nil
 	s.rejectedTotal = s.contract.validatedUsageEvidence(rawResponse)
+	if s.rejectedTotal != nil {
+		s.rejectedTotal.TotalTokens = s.rejectedTotal.canonicalTotal()
+	}
 	s.rejectedTotalIncomplete = rawResponse != nil && rawResponse.UsageIncomplete && s.rejectedTotal != nil
 	var responseBudget dynamicValueWalk
 	if preflightErr := preflightResponse(
@@ -602,7 +605,7 @@ func (s *validatedStreamer) Response() *Response {
 func (s *validatedStreamer) Close() error {
 	clear(s.pending)
 	s.pending = nil
-	return s.inner.Close()
+	return billRetainedUsage(s.inner.Close())
 }
 
 // streamChunkRequiresTerminalValidation reports whether a model-authored value
@@ -917,6 +920,7 @@ func (s *validatedStreamer) failValidation(kind OutputValidationKind, err error)
 // carried by a provider's OutputValidationError before the stream latches that
 // terminal error.
 func (s *validatedStreamer) captureProviderRejection(err error) error {
+	err = billRetainedUsage(err)
 	var outputErr *OutputValidationError
 	if !errors.As(err, &outputErr) {
 		return err

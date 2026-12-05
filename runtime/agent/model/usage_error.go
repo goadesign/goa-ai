@@ -20,6 +20,8 @@ type (
 // RetainUsage attaches the total reported usage of a failed invocation to err.
 // The original error remains available through errors.Is and errors.As. Counts
 // must include all completed provider requests, including earlier search steps.
+// The provider total remains available to middleware until the model client
+// validates the invocation.
 // Invalid counts add a validation error and are never exposed as valid usage.
 // Passing nil is a programming error: successful calls return Response.Usage.
 func RetainUsage(err error, usage TokenUsage) error {
@@ -73,8 +75,6 @@ func retainUsageWithCompleteness(err error, usage TokenUsage, incomplete bool) e
 	if invalid := validate(usage); invalid != nil {
 		return errors.Join(err, fmt.Errorf("model: invalid failed invocation usage: %w", invalid))
 	}
-	// Adapters report the billing counts; the model boundary owns the total.
-	usage.TotalTokens = usage.canonicalTotal()
 	// A complete output rejection keeps its concrete type for transports that
 	// distinguish it from a rejection joined with another operation failure.
 	// Keep the original error in the chain and leave its evidence unchanged.
@@ -86,6 +86,21 @@ func retainUsageWithCompleteness(err error, usage TokenUsage, incomplete bool) e
 		return &owned
 	}
 	return &usageError{cause: err, usage: usage, incomplete: incomplete}
+}
+
+// billRetainedUsage calculates the billed total after provider middleware has
+// consumed the raw total. Keep the original error and completeness evidence.
+func billRetainedUsage(err error) error {
+	usage, incomplete := usageFromError(err)
+	if usage == nil {
+		return err
+	}
+	total := usage.canonicalTotal()
+	if usage.TotalTokens == total {
+		return err
+	}
+	usage.TotalTokens = total
+	return retainUsageWithCompleteness(err, *usage, incomplete)
 }
 
 // usageFromError walks err in order so an outer retained total supersedes

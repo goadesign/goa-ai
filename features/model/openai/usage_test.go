@@ -19,14 +19,16 @@ import (
 // paths, verifying disjoint counts, ReasoningTokens, and client-derived totals.
 func TestOpenAIUsageDisjointCountsAndReasoning(t *testing.T) {
 	tests := []struct {
-		name      string
-		usageJSON string
-		want      model.TokenUsage
+		name          string
+		usageJSON     string
+		providerTotal int
+		want          model.TokenUsage
 	}{
 		{
 			name: "uncached with reasoning ignores provider total",
 			// Uncached report with reasoning tokens and a bogus provider total_tokens to prove client derivation.
-			usageJSON: `{"input_tokens":5711,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":45,"output_tokens_details":{"reasoning_tokens":40},"total_tokens":1}`,
+			usageJSON:     `{"input_tokens":5711,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":45,"output_tokens_details":{"reasoning_tokens":40},"total_tokens":1}`,
+			providerTotal: 1,
 			want: model.TokenUsage{
 				Model:            "us.amazon.ergo-1.0",
 				ModelClass:       model.ModelClassDefault,
@@ -41,7 +43,8 @@ func TestOpenAIUsageDisjointCountsAndReasoning(t *testing.T) {
 		{
 			name: "explicit cache write subtracts from input",
 			// 5711 total input = 42 standard + 5669 cache_write.
-			usageJSON: `{"input_tokens":5711,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":5669},"output_tokens":78,"output_tokens_details":{"reasoning_tokens":73},"total_tokens":99999}`,
+			usageJSON:     `{"input_tokens":5711,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":5669},"output_tokens":78,"output_tokens_details":{"reasoning_tokens":73},"total_tokens":99999}`,
+			providerTotal: 99999,
 			want: model.TokenUsage{
 				Model:            "us.amazon.ergo-1.0",
 				ModelClass:       model.ModelClassDefault,
@@ -56,7 +59,8 @@ func TestOpenAIUsageDisjointCountsAndReasoning(t *testing.T) {
 		{
 			name: "explicit cache read subtracts from input",
 			// 5711 total input = 42 standard + 5669 cached.
-			usageJSON: `{"input_tokens":5711,"input_tokens_details":{"cached_tokens":5669,"cache_write_tokens":0},"output_tokens":68,"output_tokens_details":{"reasoning_tokens":63},"total_tokens":0}`,
+			usageJSON:     `{"input_tokens":5711,"input_tokens_details":{"cached_tokens":5669,"cache_write_tokens":0},"output_tokens":68,"output_tokens_details":{"reasoning_tokens":63}}`,
+			providerTotal: 5779,
 			want: model.TokenUsage{
 				Model:            "us.amazon.ergo-1.0",
 				ModelClass:       model.ModelClassDefault,
@@ -69,8 +73,9 @@ func TestOpenAIUsageDisjointCountsAndReasoning(t *testing.T) {
 			},
 		},
 		{
-			name:      "mixed cache read and cache write subtract from input",
-			usageJSON: `{"input_tokens":100,"input_tokens_details":{"cached_tokens":7,"cache_write_tokens":11},"output_tokens":5,"output_tokens_details":{"reasoning_tokens":3},"total_tokens":105}`,
+			name:          "mixed cache read and cache write subtract from input",
+			usageJSON:     `{"input_tokens":100,"input_tokens_details":{"cached_tokens":7,"cache_write_tokens":11},"output_tokens":5,"output_tokens_details":{"reasoning_tokens":3},"total_tokens":105}`,
+			providerTotal: 105,
 			want: model.TokenUsage{
 				Model:            "us.amazon.ergo-1.0",
 				ModelClass:       model.ModelClassDefault,
@@ -85,6 +90,12 @@ func TestOpenAIUsageDisjointCountsAndReasoning(t *testing.T) {
 	}
 
 	for _, tc := range tests {
+		t.Run(tc.name+"/provider total", func(t *testing.T) {
+			response := mustResponse(t, `{"usage":`+tc.usageJSON+`}`)
+			got, err := translateUsage(response.Usage, tc.want.Model, tc.want.ModelClass)
+			require.NoError(t, err)
+			assert.Equal(t, tc.providerTotal, got.TotalTokens)
+		})
 		t.Run(tc.name+"/unary", func(t *testing.T) {
 			raw := `{"id":"resp_1","model":"us.amazon.ergo-1.0","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok","annotations":[],"logprobs":[]}]}],"usage":` + tc.usageJSON + `}`
 			client, err := New(Options{
@@ -326,9 +337,9 @@ func TestOpenAISearchSumsDisjointCountsAndReasoning(t *testing.T) {
 	})
 }
 
-// TestOpenAIUsageIgnoresTotalOnlyPayload verifies that a provider total_tokens
-// field alone does not count as observed or reported usage.
-func TestOpenAIUsageIgnoresTotalOnlyPayload(t *testing.T) {
+// TestOpenAIUsagePreservesTotalOnlyPayload verifies that a measured total survives without
+// crediting any input or output breakdown.
+func TestOpenAIUsagePreservesTotalOnlyPayload(t *testing.T) {
 	raw := `{"id":"resp_1","model":"gpt-5.4","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok","annotations":[],"logprobs":[]}]}],"usage":{"total_tokens":50}}`
 
 	t.Run("unary", func(t *testing.T) {
@@ -343,9 +354,11 @@ func TestOpenAIUsageIgnoresTotalOnlyPayload(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.False(t, resp.UsageReported)
-		assert.False(t, resp.UsageIncomplete)
-		assert.False(t, resp.HasObservedUsage())
-		assert.Zero(t, resp.Usage.TotalTokens)
+		assert.True(t, resp.UsageIncomplete)
+		assert.True(t, resp.HasObservedUsage())
+		assert.Equal(t, 50, resp.Usage.TotalTokens)
+		assert.Zero(t, resp.Usage.InputTokens)
+		assert.Zero(t, resp.Usage.OutputTokens)
 	})
 
 	t.Run("stream", func(t *testing.T) {
@@ -362,20 +375,26 @@ func TestOpenAIUsageIgnoresTotalOnlyPayload(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { require.NoError(t, stream.Close()) }()
 
+		var usageChunks int
 		for {
 			chunk, rerr := stream.Recv()
 			if errors.Is(rerr, io.EOF) {
 				break
 			}
 			require.NoError(t, rerr)
-			_, isUsage := chunk.(model.UsageChunk)
-			assert.False(t, isUsage)
+			if usage, ok := chunk.(model.UsageChunk); ok {
+				usageChunks++
+				assert.Equal(t, 50, usage.Usage.TotalTokens)
+			}
 		}
+		assert.Equal(t, 1, usageChunks)
 		require.NotNil(t, stream.Response())
 		assert.False(t, stream.Response().UsageReported)
-		assert.False(t, stream.Response().UsageIncomplete)
-		assert.False(t, stream.Response().HasObservedUsage())
-		assert.Zero(t, stream.Response().Usage.TotalTokens)
+		assert.True(t, stream.Response().UsageIncomplete)
+		assert.True(t, stream.Response().HasObservedUsage())
+		assert.Equal(t, 50, stream.Response().Usage.TotalTokens)
+		assert.Zero(t, stream.Response().Usage.InputTokens)
+		assert.Zero(t, stream.Response().Usage.OutputTokens)
 	})
 }
 

@@ -1890,6 +1890,7 @@ func translateBedrockUsage(output *bedrockruntime.ConverseOutput, modelID string
 	// excludes cache reads and cache writes.
 	usage.InputTokens = int(ptrValue(output.Usage.InputTokens))
 	usage.OutputTokens = int(ptrValue(output.Usage.OutputTokens))
+	usage.TotalTokens = int(ptrValue(output.Usage.TotalTokens))
 	usage.CacheReadTokens = int(ptrValue(output.Usage.CacheReadInputTokens))
 	usage.CacheWriteTokens = int(ptrValue(output.Usage.CacheWriteInputTokens))
 	usage.ReasoningTokens = nativeReasoningTokens(output.AdditionalModelResponseFields)

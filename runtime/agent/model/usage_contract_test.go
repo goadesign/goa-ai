@@ -67,14 +67,29 @@ func TestModelBoundarySetsUsageTotal(t *testing.T) {
 	})
 	t.Run("rejected provider output", func(t *testing.T) {
 		rejected := contract.RejectProviderOutput(OutputValidationResponseShape, &reported, errors.New("untranslatable"))
+		require.Equal(t, &reported, rejected.Usage())
+		client, err := NewClient(&observerTestProvider{completeErr: rejected})
+		require.NoError(t, err)
 
-		require.NotNil(t, rejected.Usage())
-		assert.Equal(t, want, rejected.Usage().TotalTokens)
-		assert.Equal(t, 363, rejected.Usage().ReasoningTokens)
+		_, err = client.Complete(t.Context(), &Request{})
+
+		require.ErrorIs(t, err, rejected)
+		usage := UsageFromError(err)
+		require.NotNil(t, usage)
+		assert.Equal(t, want, usage.TotalTokens)
+		assert.Equal(t, 363, usage.ReasoningTokens)
+		assert.Equal(t, &reported, rejected.Usage())
 	})
 	t.Run("failed invocation", func(t *testing.T) {
-		usage := UsageFromError(RetainUsage(context.DeadlineExceeded, reported))
+		raw := RetainUsage(context.DeadlineExceeded, reported)
+		require.Equal(t, &reported, UsageFromError(raw))
+		client, err := NewClient(&observerTestProvider{completeErr: raw})
+		require.NoError(t, err)
 
+		_, err = client.Complete(t.Context(), &Request{})
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		usage := UsageFromError(err)
 		require.NotNil(t, usage)
 		assert.Equal(t, want, usage.TotalTokens)
 	})

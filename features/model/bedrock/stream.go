@@ -755,12 +755,15 @@ func (p *chunkProcessor) Handle(event any) error {
 			return p.finishStream()
 		}
 		// Compute ints efficiently with direct nil checks (avoid helper + double cast)
-		var in, out, cacheRead, cacheWrite int
+		var in, out, total, cacheRead, cacheWrite int
 		if t := ev.Value.Usage.InputTokens; t != nil {
 			in = int(*t)
 		}
 		if t := ev.Value.Usage.OutputTokens; t != nil {
 			out = int(*t)
+		}
+		if t := ev.Value.Usage.TotalTokens; t != nil {
+			total = int(*t)
 		}
 		if t := ev.Value.Usage.CacheReadInputTokens; t != nil {
 			cacheRead = int(*t)
@@ -773,6 +776,7 @@ func (p *chunkProcessor) Handle(event any) error {
 			ModelClass:       p.modelClass,
 			InputTokens:      in,
 			OutputTokens:     out,
+			TotalTokens:      total,
 			CacheReadTokens:  cacheRead,
 			CacheWriteTokens: cacheWrite,
 			ReasoningTokens:  p.reasoningTokens,

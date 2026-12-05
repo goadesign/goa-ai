@@ -8,10 +8,9 @@ import (
 	"math"
 )
 
-// BilledTokens returns the number of tokens the usage was billed for:
-// InputTokens + CacheReadTokens + CacheWriteTokens + OutputTokens. Callers
-// below the model client, where TotalTokens is not yet set, use it instead of
-// the field. The sum saturates at the largest int instead of wrapping.
+// BilledTokens sums the known billing counts: InputTokens + CacheReadTokens +
+// CacheWriteTokens + OutputTokens. A total-only report has no breakdown to sum.
+// The sum saturates at the largest int instead of wrapping.
 func (u TokenUsage) BilledTokens() int {
 	sum := u.InputTokens
 	for _, count := range []int{u.CacheReadTokens, u.CacheWriteTokens, u.OutputTokens} {
