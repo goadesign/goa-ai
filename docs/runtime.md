@@ -899,8 +899,8 @@ grounding charge, are not part of `TokenUsage`.
 - **Vertex Gemini.** Tool-use prompt tokens are now counted in `InputTokens`.
 - **Spans.** `gen_ai.usage.input_tokens` on Claude spans now includes cached
   input, as it already did for OpenAI and Gemini.
-- **Rate limiting.** The adaptive rate limiter charges `BilledTokens()`, which
-  includes cached input on every provider.
+- **Rate limiting.** Token-capacity reconciliation uses the provider's raw
+  load estimate. The model client computes billing totals after middleware.
 - **Stored records.** Usage in hook events, run results, and checkpoints keeps
   its field names and gains `ReasoningTokens`, written only when it is not
   zero. Records written before the upgrade keep the values they had, including
