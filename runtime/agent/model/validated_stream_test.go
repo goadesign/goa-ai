@@ -779,6 +779,175 @@ func TestValidatedStreamObserveDoesNotExposeMutableOutput(t *testing.T) {
 	)
 }
 
+// TestValidatedStreamRejectionAccountsForObservedUsageOnce checks that usage
+// already exposed as chunks and usage held behind a tool call both reach the
+// observer and the caller exactly once when the stream is rejected.
+func TestValidatedStreamRejectionAccountsForObservedUsageOnce(t *testing.T) {
+	first := UsageChunk{Usage: TokenUsage{InputTokens: 4, TotalTokens: 4}}
+	attributed := UsageChunk{Usage: TokenUsage{Model: "provider-model", InputTokens: 4, TotalTokens: 4}}
+	second := UsageChunk{Usage: TokenUsage{OutputTokens: 3, TotalTokens: 3}}
+	badText := TextChunk{Message: Message{
+		Role:  ConversationRoleAssistant,
+		Parts: []Part{TextPart{Text: string([]byte{0xff})}},
+	}}
+	tool := ToolCallChunk{ToolCall: ToolCall{
+		Name:    "search",
+		ID:      "tool-1",
+		Payload: []byte(`{"query":"records"}`),
+	}}
+	failedUsage := UsageChunk{Usage: TokenUsage{
+		Model:        string(make([]byte, maxTokenUsageModelBytes+1)),
+		OutputTokens: 3,
+		TotalTokens:  3,
+	}}
+	transportErr := errors.New("provider connection lost")
+	retained := TokenUsage{InputTokens: 5, OutputTokens: 6, TotalTokens: 11}
+	tests := []struct {
+		name       string
+		chunks     []Chunk
+		recvErr    error
+		want       TokenUsage
+		incomplete bool
+	}{
+		{
+			name:       "non-usage rejection after delivered chunks",
+			chunks:     []Chunk{first, second, badText},
+			want:       TokenUsage{InputTokens: 4, OutputTokens: 3, TotalTokens: 7},
+			incomplete: true,
+		},
+		{
+			name:       "non-usage rejection with buffered usage",
+			chunks:     []Chunk{first, tool, second, badText},
+			want:       TokenUsage{InputTokens: 4, OutputTokens: 3, TotalTokens: 7},
+			incomplete: true,
+		},
+		{
+			name:       "real rejected usage follows earlier counts",
+			chunks:     []Chunk{attributed, failedUsage},
+			want:       TokenUsage{InputTokens: 4, OutputTokens: 3, TotalTokens: 7},
+			incomplete: true,
+		},
+		{
+			name:       "transport failure with buffered usage",
+			chunks:     []Chunk{first, tool, second},
+			recvErr:    transportErr,
+			want:       TokenUsage{InputTokens: 4, OutputTokens: 3, TotalTokens: 7},
+			incomplete: true,
+		},
+		{
+			name:    "provider retained usage already covers all chunks",
+			chunks:  []Chunk{first, tool, second},
+			recvErr: RetainUsage(transportErr, retained),
+			want:    retained,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := &validatedStreamFixture{chunks: tc.chunks, recvErr: tc.recvErr}
+			validated := mustValidateStream(t, raw, requestWithTool("search"))
+			observer := &recordingStreamObserver{}
+			stream, err := validated.Observe(observer)
+			require.NoError(t, err)
+			defer func() { assert.NoError(t, stream.Close()) }()
+
+			for err == nil {
+				_, err = stream.Recv()
+			}
+			require.NotErrorIs(t, err, io.EOF)
+			if tc.recvErr != nil {
+				require.ErrorIs(t, err, tc.recvErr)
+			}
+			assert.Equal(t, &tc.want, UsageFromError(err))
+			assert.Equal(t, tc.incomplete, UsageIncompleteFromError(err))
+
+			var accounted TokenUsage
+			for _, observation := range observer.observations {
+				if chunk, ok := observation.Chunk.(UsageChunk); ok {
+					accounted, err = AddTokenUsage(accounted, chunk.Usage)
+					require.NoError(t, err)
+				}
+				if observation.RejectedUsageDelta != nil {
+					accounted, err = AddTokenUsage(accounted, *observation.RejectedUsageDelta)
+					require.NoError(t, err)
+				}
+				if observation.RejectedUsageTotal != nil {
+					accounted = *observation.RejectedUsageTotal
+				}
+				if !IsStreamValidationError(observation.Err) {
+					if usage := UsageFromError(observation.Err); usage != nil {
+						accounted = *usage
+					}
+				}
+			}
+			assert.Equal(t, tc.want, accounted)
+		})
+	}
+}
+
+// TestValidatedStreamRejectionPreservesOverflowingDelta verifies that when a
+// rejected usage chunk cannot be combined with earlier accepted usage without
+// integer overflow, the stream leaves RejectedUsageDelta intact instead of
+// replacing it with the pre-overflow accumulator.
+func TestValidatedStreamRejectionPreservesOverflowingDelta(t *testing.T) {
+	maxInt := int(^uint(0) >> 1)
+	tests := []struct {
+		name      string
+		chunks    []Chunk
+		wantCause string
+	}{
+		{
+			name: "overflow rejected during stream accumulation",
+			chunks: []Chunk{
+				UsageChunk{Usage: TokenUsage{TotalTokens: maxInt}},
+				UsageChunk{Usage: TokenUsage{TotalTokens: 1}},
+			},
+			wantCause: "total token usage exceeds the supported integer range",
+		},
+		{
+			name: "rejected invalid model usage chunk overflows earlier counts",
+			chunks: []Chunk{
+				UsageChunk{Usage: TokenUsage{Model: "provider-model", TotalTokens: maxInt}},
+				UsageChunk{Usage: TokenUsage{
+					Model:       string(make([]byte, maxTokenUsageModelBytes+1)),
+					TotalTokens: 1,
+				}},
+			},
+			wantCause: "token usage model exceeds",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := &validatedStreamFixture{chunks: tc.chunks}
+			validated := mustValidateStream(t, raw, &Request{})
+			observer := &recordingStreamObserver{}
+			stream, err := validated.Observe(observer)
+			require.NoError(t, err)
+			defer func() { assert.NoError(t, stream.Close()) }()
+
+			firstChunk, err := stream.Recv()
+			require.NoError(t, err)
+			delivered, ok := firstChunk.(UsageChunk)
+			require.True(t, ok)
+
+			secondChunk, err := stream.Recv()
+			require.Nil(t, secondChunk)
+			requireOutputValidationKind(t, err, OutputValidationUsage)
+			require.ErrorContains(t, outputValidationCause(t, err), tc.wantCause)
+			assert.Equal(t, &TokenUsage{TotalTokens: 1}, UsageFromError(err))
+			assert.True(t, UsageIncompleteFromError(err))
+
+			require.Len(t, observer.observations, 2)
+			rejected := observer.observations[1]
+			assert.Nil(t, rejected.Chunk)
+			require.Equal(t, &TokenUsage{TotalTokens: 1}, rejected.RejectedUsageDelta)
+			assert.Nil(t, rejected.RejectedUsageTotal)
+
+			_, overflowErr := AddTokenUsage(delivered.Usage, *rejected.RejectedUsageDelta)
+			require.ErrorContains(t, overflowErr, "total token usage exceeds the supported integer range")
+		})
+	}
+}
+
 func TestValidatedStreamObserveBoundsRejectedUsageEvidence(t *testing.T) {
 	raw := &validatedStreamFixture{
 		chunks: []Chunk{UsageChunk{Usage: TokenUsage{

@@ -438,8 +438,8 @@ func rejectedStreamResponse(streamer Streamer) (*Response, error) {
 	return cloneResponseForValidation(response)
 }
 
-// rejectedStreamUsage returns valid numeric counts from a rejected usage chunk
-// without returning its invalid identity fields.
+// rejectedStreamUsage returns a rejected chunk's numeric counts or an
+// invocation total that replaces previously delivered usage chunks.
 func rejectedStreamUsage(streamer Streamer) (delta, total *TokenUsage) {
 	switch actual := streamer.(type) {
 	case *ValidatedStream:
@@ -528,10 +528,6 @@ func (s *validatedStreamer) Recv() (Chunk, error) {
 			}
 			return nil, s.failValidation(kind, validateErr)
 		}
-		if _, ok := owned.(UsageChunk); ok {
-			usage := s.validator.usage
-			s.rejectedDelta = &usage
-		}
 		if streamChunkRequiresTerminalValidation(owned) || len(s.pending) > 0 {
 			s.pending = append(s.pending, owned)
 			continue
@@ -545,6 +541,9 @@ func (s *validatedStreamer) Recv() (Chunk, error) {
 // validated stream.
 func (s *validatedStreamer) finishReceive(err error) (Chunk, error) {
 	if !modelcall.Exact(err, io.EOF) {
+		if s.validator.usageSeen && UsageFromError(err) == nil {
+			err = RetainIncompleteUsage(err, s.validator.usage)
+		}
 		err = s.captureProviderRejection(err)
 		s.finished = true
 		s.terminalErr = err
@@ -894,6 +893,7 @@ func (s *observedValidatedStreamer) observeClose(providerErr error) error {
 func (s *validatedStreamer) failValidation(kind OutputValidationKind, err error) error {
 	s.pending = nil
 	s.finished = true
+	s.retainObservedUsage()
 	validationErr := newOutputValidationError(
 		kind,
 		err,
@@ -907,6 +907,30 @@ func (s *validatedStreamer) failValidation(kind OutputValidationKind, err error)
 	}
 	s.terminalErr = validationErr
 	return s.terminalErr
+}
+
+// retainObservedUsage uses the accepted usage accumulator when the provider
+// supplied no terminal total. This includes usage held behind pending chunks.
+// Report it as a replacement total so observers do not add counts they already
+// received. Merge a rejected usage chunk's usable counts into that same total,
+// leaving the rejected delta available when checked combination fails.
+func (s *validatedStreamer) retainObservedUsage() {
+	if s.rejectedTotal != nil || !s.validator.usageSeen {
+		return
+	}
+	usage := s.validator.usage
+	if s.rejectedDelta != nil {
+		combined, err := addStreamUsage(usage, *s.rejectedDelta)
+		if err != nil {
+			return
+		}
+		// The rejected chunk's provider identity could not be attributed.
+		combined.Model = ""
+		usage = combined
+		s.rejectedDelta = nil
+	}
+	s.rejectedTotal = &usage
+	s.rejectedTotalIncomplete = true
 }
 
 // captureProviderRejection retains the bounded usage and response evidence
