@@ -553,7 +553,19 @@ func translateUsage(md *genai.GenerateContentResponseUsageMetadata, modelID stri
 	usage.OutputTokens = int(md.CandidatesTokenCount) + int(md.ThoughtsTokenCount)
 	usage.ReasoningTokens = int(md.ThoughtsTokenCount)
 	usage.TotalTokens = vertexUsageTotal(int(md.TotalTokenCount), int(md.PromptTokenCount), usage.OutputTokens)
+	usage.UnclassifiedTokens = vertexUnclassifiedTokens(usage, int(md.TotalTokenCount), vertexUsageComplete(md))
 	return usage, nil
+}
+
+// vertexUnclassifiedTokens retains measured usage that the current partial
+// snapshot cannot split. Recompute from the categorized counts so a later
+// frame that supplies the missing counters accounts for them only once.
+func vertexUnclassifiedTokens(usage model.TokenUsage, measuredTotal int, complete bool) int {
+	if complete {
+		return 0
+	}
+	usage.UnclassifiedTokens = 0
+	return max(0, measuredTotal-usage.BilledTokens())
 }
 
 // vertexUsageTotal preserves the reported total or the limiter's previous

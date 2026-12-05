@@ -19,9 +19,10 @@ import (
 // disjoint counts, ReasoningTokens, and client-derived totals.
 func TestVertexUsageDisjointCountsAndReasoning(t *testing.T) {
 	tests := []struct {
-		name string
-		md   *genai.GenerateContentResponseUsageMetadata
-		want model.TokenUsage
+		name       string
+		md         *genai.GenerateContentResponseUsageMetadata
+		want       model.TokenUsage
+		incomplete bool
 	}{
 		{
 			name: "cached content subtracted from prompt and thoughts reported as reasoning",
@@ -83,6 +84,23 @@ func TestVertexUsageDisjointCountsAndReasoning(t *testing.T) {
 				TotalTokens:     8061,
 			},
 		},
+		{
+			name: "measured total with missing output usage",
+			md: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount:        100,
+				CachedContentTokenCount: 70,
+				TotalTokenCount:         105,
+			},
+			want: model.TokenUsage{
+				Model:              "gemini-3-flash-preview",
+				ModelClass:         model.ModelClassDefault,
+				InputTokens:        30,
+				CacheReadTokens:    70,
+				UnclassifiedTokens: 5,
+				TotalTokens:        105,
+			},
+			incomplete: true,
+		},
 	}
 
 	for _, tc := range tests {
@@ -97,8 +115,8 @@ func TestVertexUsageDisjointCountsAndReasoning(t *testing.T) {
 			out, err := client.Complete(context.Background(), req)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, out.Usage)
-			assert.True(t, out.UsageReported)
-			assert.False(t, out.UsageIncomplete)
+			assert.Equal(t, !tc.incomplete, out.UsageReported)
+			assert.Equal(t, tc.incomplete, out.UsageIncomplete)
 		})
 
 		t.Run(tc.name+"/stream", func(t *testing.T) {
@@ -133,6 +151,7 @@ func TestVertexUsageDisjointCountsAndReasoning(t *testing.T) {
 			assert.Equal(t, tc.want, *usageChunk)
 			require.NotNil(t, stream.Response())
 			assert.Equal(t, tc.want, stream.Response().Usage)
+			assert.Equal(t, tc.incomplete, stream.Response().UsageIncomplete)
 		})
 	}
 }
@@ -333,6 +352,37 @@ func TestVertexStreamPreservesProviderLoadAcrossUsageFrames(t *testing.T) {
 
 // TestVertexStreamInvalidLaterUsageRetainsObservedSnapshot verifies that a
 // malformed final usage frame retains the last valid counts as incomplete.
+func TestVertexStreamClassifiesPreviouslyUnclassifiedUsage(t *testing.T) {
+	client, err := New(&stubGenerativeClient{streamChunks: []*genai.GenerateContentResponse{
+		{
+			Candidates: []*genai.Candidate{{Content: &genai.Content{
+				Parts: []*genai.Part{{Text: "ok"}},
+			}}},
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+				PromptTokenCount:        100,
+				CachedContentTokenCount: 70,
+				TotalTokenCount:         105,
+			},
+		},
+		{
+			Candidates:    []*genai.Candidate{{FinishReason: genai.FinishReasonStop}},
+			UsageMetadata: &genai.GenerateContentResponseUsageMetadata{CandidatesTokenCount: 5},
+		},
+	}}, Options{DefaultModel: "gemini-3-flash-preview"})
+	require.NoError(t, err)
+	stream, err := client.Stream(t.Context(), vertexTextRequest())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, stream.Close()) }()
+	drain(t, stream)
+
+	response := stream.Response()
+	require.NotNil(t, response)
+	assert.True(t, response.UsageReported)
+	assert.Equal(t, 105, response.Usage.TotalTokens)
+	assert.Equal(t, 5, response.Usage.OutputTokens)
+	assert.Zero(t, response.Usage.UnclassifiedTokens)
+}
+
 func TestVertexStreamInvalidLaterUsageRetainsObservedSnapshot(t *testing.T) {
 	stub := &stubGenerativeClient{streamChunks: []*genai.GenerateContentResponse{
 		{

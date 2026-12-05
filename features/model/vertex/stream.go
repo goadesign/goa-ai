@@ -203,10 +203,12 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 					providerTotal = frameUsage.TotalTokens
 				}
 				latestUsage.TotalTokens = vertexUsageTotal(providerTotal, promptTokens, latestUsage.OutputTokens)
+				complete := sawInputUsage && sawOutputUsage
+				latestUsage.UnclassifiedTokens = vertexUnclassifiedTokens(latestUsage, providerTotal, complete)
 				copied := latestUsage
 				s.mu.Lock()
 				s.rejectedUsage = &copied
-				s.rejectedUsageIncomplete = !sawInputUsage || !sawOutputUsage
+				s.rejectedUsageIncomplete = !complete
 				s.mu.Unlock()
 				usageSeen = true
 			}
