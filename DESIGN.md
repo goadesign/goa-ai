@@ -273,7 +273,7 @@ Tool("cancel_order", "Cancel an existing customer order", func() {
 When the model invokes a tool with a `Confirmation` policy (or a runtime-registered confirmation rule via `WithToolConfirmation`), the workflow does not execute the tool activity. Instead, it evaluates the confirmation rule against the validated payload:
 
 - If a runtime `ToolConfirmation.Prompt` or `ToolConfirmation.DeniedResult` callback returns an error implementing `planner.ToolFailureProvider`, the runtime refuses the call before prompting. In an agent turn, unconfirmed sibling tool calls still execute, the refused call is recorded as a failed `ToolResult` in original tool-call order without emitting `await_confirmation`, and the workflow resumes the planner directly if no other calls require confirmation. In a direct single-tool operation, the refusal emits scheduled/failed tool events and terminates the operation with the refusal's `ToolError`. Ordinary callback errors that do not implement `planner.ToolFailureProvider` remain fatal workflow errors.
-- Otherwise, the workflow renders `PromptTemplate` (or `Prompt`), publishes an `await_confirmation` event, persists a `goa-ai.run-suspension.v14` checkpoint, and exits the workflow cleanly. When the user approves or denies via `ProvideConfirmation`, a new workflow continuation either executes the tool with the exact checkpointed payload or injects the rendered `DeniedResultTemplate` into the transcript.
+- Otherwise, the workflow renders `PromptTemplate` (or `Prompt`), publishes an `await_confirmation` event, persists a `goa-ai.run-suspension.v15` checkpoint, and exits the workflow cleanly. When the user approves or denies via `ProvideConfirmation`, a new workflow continuation either executes the tool with the exact checkpointed payload or injects the rendered `DeniedResultTemplate` into the transcript.
 
 #### Tool Call and Result Hints (`runtime/agent/runtime/hints`)
 
@@ -445,12 +445,12 @@ Agent runs separate **Workflow Engine timeouts** from **RunPolicy budgets** (`ru
 - `MaxConsecutiveFailedToolCalls`: Maximum consecutive failed tool steps before the runtime halts tool execution and transitions to finalization.
 - `TimeBudget`: Wall-clock budget for active planner and tool execution within a single run segment.
 
-#### Zero-Wait Workflow Suspensions (`goa-ai.run-suspension.v14`)
+#### Zero-Wait Workflow Suspensions (`goa-ai.run-suspension.v15`)
 
 Goa-AI workflows **never** block inside a Temporal workflow awaiting human input (`await_clarification`, `await_confirmation`, or `await_external_tools`). Holding a workflow open across human think-time ties up worker deployment versions and complicates rollouts. Instead:
 
-1. **Suspend & Checkpoint**: When the planner (or confirmation gate) requests external input, the workflow invokes the `runtime.store` activity with the `Suspension` command, which writes an immutable **`goa-ai.run-suspension.v14`** checkpoint document to the session store (`session.Store`), emits the `await_*` stream event followed by `run_stream_end`, and returns from the Temporal workflow function (`COMPLETED` at the Temporal layer, `suspended` in `session.RunMeta`).
-2. **Prepare Continuation**: When the user or external caller supplies input via `ProvideClarification`, `ProvideConfirmation`, or `ProvideToolResults`, the service calls `PrepareContinuation` (`SeedBegin` -> `SeedAppend` -> `SeedPublish` / `PreparationBegin`), validating the supplied response ID and payload against the saved `goa-ai.run-suspension.v14` checkpoint.
+1. **Suspend & Checkpoint**: When the planner (or confirmation gate) requests external input, the workflow invokes the `runtime.store` activity with the `Suspension` command, which writes an immutable **`goa-ai.run-suspension.v15`** checkpoint document to the session store (`session.Store`), emits the `await_*` stream event followed by `run_stream_end`, and returns from the Temporal workflow function (`COMPLETED` at the Temporal layer, `suspended` in `session.RunMeta`).
+2. **Prepare Continuation**: When the user or external caller supplies input via `ProvideClarification`, `ProvideConfirmation`, or `ProvideToolResults`, the service calls `PrepareContinuation` (`SeedBegin` -> `SeedAppend` -> `SeedPublish` / `PreparationBegin`), validating the supplied response ID and payload against the saved `goa-ai.run-suspension.v15` checkpoint.
 3. **Resume on Current Workers**: The runtime launches a fresh Temporal workflow execution for the continuation turn on the currently active `WorkerDeploymentVersion`. The new workflow loads the prior transcript and validated continuation seed from the session store and resumes at `PlanResume`.
 
 #### Cancellation, Relinquishment, and Task Consumer Pending Execution
@@ -509,7 +509,7 @@ for the caller and upgrade contracts.
 
 `runtime/agent/telemetry` instruments every run, planner turn, model call, and tool execution following the OpenTelemetry Semantic Conventions for Generative AI (`gen_ai.*`):
 - **Span Hierarchy**: `gen_ai.agent.run` (root/child workflow) -> `gen_ai.planner.turn` -> `gen_ai.chat` (model invocation) and `gen_ai.execute_tool` (tool activity or child agent).
-- **Recorded Attributes**: `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.response.finish_reasons`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, and `goa_ai.run_id` / `goa_ai.session_id`.
+- **Recorded Attributes**: `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, the cache read, cache creation, and reasoning usage attributes described in [token usage](docs/runtime.md#token-usage), `gen_ai.response.finish_reasons`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, and `goa_ai.run_id` / `goa_ai.session_id`.
 
 ### Runtime Tracing Error Contract
 
@@ -701,7 +701,7 @@ var _ = Service("assistant", func() {
 
 - **Single-Edge Authorization and Context Propagation**: Validate OAuth bearer tokens, session ownership, and principal privileges at the HTTP/gRPC ingress boundary before calling `StartRun` or `PrepareContinuation`. Pass verified identity and scope identifiers via `run.Context` (`Inject`) or `ConsumerInputResolver` (`BindInput`) so the model can never forge tenant or account identifiers in tool arguments.
 - **Strict Schema and Boundary Rejection**: Never sanitize, coerce, or heuristically rewrite malformed model tool calls. Generated JSON Schemas and Goa codecs reject unknown fields, invalid enum variants, and out-of-range numbers at the boundary before any domain service method is invoked.
-- **Confirmation Gates for Mutating Tools**: Any tool that modifies external state or dispatches irreversible commands should declare a `Confirmation` block so the workflow suspends (`goa-ai.run-suspension.v14`) and requires an explicit, authenticated user `ProvideConfirmation` call bound to the exact checkpointed payload.
+- **Confirmation Gates for Mutating Tools**: Any tool that modifies external state or dispatches irreversible commands should declare a `Confirmation` block so the workflow suspends (`goa-ai.run-suspension.v15`) and requires an explicit, authenticated user `ProvideConfirmation` call bound to the exact checkpointed payload.
 
 ### Private OAuth credential storage
 
@@ -769,4 +769,4 @@ When a non-task Goa service method bound to a tool declares non-fault, non-timeo
 
 Goa-AI unifies **Goa's design-first code generation** with a **durable, production-grade agentic runtime**:
 - **Single Source of Truth**: Services, toolsets, agents, direct operations, typed completions, evaluation suites, and MCP servers are all declared in Goa DSL and compiled into zero-reflection Go packages.
-- **Strong Boundary Contracts**: Model inputs are validated against exact JSON Schemas and generated Goa codecs; human waits use zero-wait `goa-ai.run-suspension.v14` checkpoints; remote tool providers connect over Wire Protocol v15 streams; and real-time session streams (`session/<session_id>`) deliver audience-filtered updates with deterministic `run_stream_end` completion markers.
+- **Strong Boundary Contracts**: Model inputs are validated against exact JSON Schemas and generated Goa codecs; human waits use zero-wait `goa-ai.run-suspension.v15` checkpoints; remote tool providers connect over Wire Protocol v15 streams; and real-time session streams (`session/<session_id>`) deliver audience-filtered updates with deterministic `run_stream_end` completion markers.

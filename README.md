@@ -393,6 +393,10 @@ Read the [release and upgrade instructions](docs/releases/v0.89.0.md) before
 replacing existing deployments; a source rollback alone cannot undo new stored
 work.
 
+When upgrading to the current source, resolve suspended agent runs before
+replacing workers. The new token accounting requires a new checkpoint version
+for continuation. [Token usage upgrade details](docs/runtime.md#upgrading-usage-consumers)
+
 When binding generated service or Agent tools, the previous-registration reader
 returns the owner's exact `ResolvedToolset`, or nil without an error when the
 saved registration has no matching current resource. That query offers no new

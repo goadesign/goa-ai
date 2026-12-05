@@ -954,9 +954,9 @@ func TestValidatedStreamObserveBoundsRejectedUsageEvidence(t *testing.T) {
 			Model:            string(make([]byte, maxTokenUsageModelBytes+1)),
 			InputTokens:      1,
 			OutputTokens:     2,
-			TotalTokens:      3,
 			CacheReadTokens:  4,
 			CacheWriteTokens: 5,
+			ReasoningTokens:  1,
 		}}},
 	}
 	validated := mustValidateStream(t, raw, &Request{})
@@ -974,9 +974,10 @@ func TestValidatedStreamObserveBoundsRejectedUsageEvidence(t *testing.T) {
 	require.Equal(t, &TokenUsage{
 		InputTokens:      1,
 		OutputTokens:     2,
-		TotalTokens:      3,
+		TotalTokens:      12,
 		CacheReadTokens:  4,
 		CacheWriteTokens: 5,
+		ReasoningTokens:  1,
 	}, observer.observations[0].RejectedUsageDelta)
 	require.Nil(t, observer.observations[0].RejectedUsageTotal)
 }

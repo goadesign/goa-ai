@@ -351,7 +351,7 @@ func preflightChunkMessage(message *Message, walk *dynamicValueWalk, thinking bo
 // preflighted first, so these comparisons only decide which already-bounded
 // bytes are duplicates; final wrappers, metadata, and mismatched data consume
 // the remaining shared stream budget before ownership copying.
-func (v *streamValidator) preflightTerminalResponse(response *Response) error {
+func (v *streamValidator) preflightTerminalResponse(response *Response, usage TokenUsage, usageErr error) error {
 	walk := &v.budget
 	if err := walk.visit(); err != nil {
 		return err
@@ -469,9 +469,7 @@ func (v *streamValidator) preflightTerminalResponse(response *Response) error {
 			}
 		}
 	}
-	responseUsage := response.Usage
-	v.stampUsageIdentity(&responseUsage)
-	if !v.usageSeen || responseUsage != v.usage {
+	if !v.usageSeen || usageErr != nil || usage != v.usage {
 		if err := chargeString(walk, response.Usage.Model); err != nil {
 			return err
 		}

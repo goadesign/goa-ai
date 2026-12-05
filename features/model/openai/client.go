@@ -181,13 +181,38 @@ func (c *provider) Complete(ctx context.Context, req *model.Request) (*model.Res
 		reported := openAIResponseUsageReported(resp)
 		observed := openAIResponseUsageObserved(resp)
 		usageComplete := reported
+		if prepared.search != nil && prepared.search.usageObserved {
+			copied := prepared.search.usage
+			rejectedUsage = &copied
+			usageComplete = false
+		}
 		if resp != nil {
-			usage = translateUsage(
+			var usageErr error
+			usage, usageErr = translateUsage(
 				resp.Usage,
 				chooseModelID(resp.Model, prepared.resolvedModelID),
 				prepared.resolvedModelClass,
 			)
-			if observed {
+			if usageErr != nil {
+				if resp.Status == responses.ResponseStatusFailed || resp.Error.Message != "" {
+					failure := providerErrorFromResponseFailure(
+						"responses.create",
+						string(resp.Error.Code),
+						resp.Error.Message,
+						errors.New(resp.Error.Message),
+					)
+					if rejectedUsage != nil {
+						failure = model.RetainIncompleteUsage(failure, *rejectedUsage)
+					}
+					return nil, errors.Join(failure, usageErr)
+				}
+				rejected := contract.RejectProviderOutput(outputvalidation.RequiredKind(usageErr), rejectedUsage, usageErr)
+				if rejected.Usage() != nil {
+					return nil, model.RetainIncompleteUsage(rejected, *rejected.Usage())
+				}
+				return nil, rejected
+			}
+			if observed && prepared.search == nil {
 				copied := usage
 				rejectedUsage = &copied
 			}

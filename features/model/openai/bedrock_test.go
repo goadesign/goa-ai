@@ -59,8 +59,12 @@ func TestBedrockResponsesSDKRequestAndReplay(t *testing.T) {
 	require.Len(t, response.ToolCalls(), 1)
 	assert.Equal(t, "screen.select", response.ToolCalls()[0].Name.String())
 	assert.True(t, bytes.Equal([]byte(bedrockTestArguments), response.ToolCalls()[0].Payload), "tool arguments must remain byte-for-byte unchanged")
+	assert.Equal(t, 82, response.Usage.InputTokens)
 	assert.Equal(t, 11, response.Usage.CacheWriteTokens)
 	assert.Equal(t, 7, response.Usage.CacheReadTokens)
+	assert.Equal(t, 5, response.Usage.OutputTokens)
+	assert.Equal(t, 3, response.Usage.ReasoningTokens)
+	assert.Equal(t, 105, response.Usage.TotalTokens)
 	require.Len(t, response.Content, 2)
 	assert.JSONEq(t, bedrockReasoning, response.Content[0].Meta[openAIReasoningItemsMetaKey].([]string)[0])
 	for i := range response.Content {

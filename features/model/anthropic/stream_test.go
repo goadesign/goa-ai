@@ -159,7 +159,7 @@ func TestAnthropicStreamer_TextAndToolCall(t *testing.T) {
 	messageDelta := []byte(`{
   "type": "message_delta",
   "delta": { "stop_reason": "tool_use", "stop_sequence": null },
-  "usage": { "output_tokens": 3 }
+  "usage": { "output_tokens": 3, "output_tokens_details": { "thinking_tokens": 2 } }
 }`)
 	usageDelta := []byte(`{
   "type": "message_delta",
@@ -240,20 +240,22 @@ func TestAnthropicStreamer_TextAndToolCall(t *testing.T) {
 			emittedUsage.TotalTokens += actual.Usage.TotalTokens
 			emittedUsage.CacheReadTokens += actual.Usage.CacheReadTokens
 			emittedUsage.CacheWriteTokens += actual.Usage.CacheWriteTokens
+			emittedUsage.ReasoningTokens += actual.Usage.ReasoningTokens
 		}
 	}
 	response := s.Response()
 	require.NotNil(t, response)
 	require.Equal(t, 4, response.Usage.InputTokens)
 	require.Equal(t, 3, response.Usage.OutputTokens)
-	require.Equal(t, 7, response.Usage.TotalTokens)
 	require.Equal(t, 5, response.Usage.CacheReadTokens)
 	require.Equal(t, 6, response.Usage.CacheWriteTokens)
-	require.Equal(t, response.Usage.InputTokens, emittedUsage.InputTokens)
-	require.Equal(t, response.Usage.OutputTokens, emittedUsage.OutputTokens)
-	require.Equal(t, response.Usage.TotalTokens, emittedUsage.TotalTokens)
-	require.Equal(t, response.Usage.CacheReadTokens, emittedUsage.CacheReadTokens)
-	require.Equal(t, response.Usage.CacheWriteTokens, emittedUsage.CacheWriteTokens)
+	require.Equal(t, 2, response.Usage.ReasoningTokens)
+	// The raw streamer preserves input plus output for admission.
+	require.Equal(t, 7, response.Usage.TotalTokens)
+	require.Equal(t, 18, response.Usage.BilledTokens())
+	// Deltas carry no identity of their own; the counts add up to the response.
+	emittedUsage.Model, emittedUsage.ModelClass = response.Usage.Model, response.Usage.ModelClass
+	require.Equal(t, response.Usage, emittedUsage)
 	if !sawText {
 		t.Fatalf("expected text chunk")
 	}

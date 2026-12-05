@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
 	brtypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 
 	"goa.design/goa-ai/runtime/agent/model"
@@ -31,41 +32,104 @@ func TestBedrockOutputLimited(t *testing.T) {
 	}
 }
 
-func TestTranslateResponse_UsageIncludesCacheTokens(t *testing.T) {
+// TestTranslateResponseReportsDisjointCountsAndReasoning verifies the Converse
+// usage mapping. Converse already reports inputTokens without cached input, so
+// the counts map one to one. The raw response preserves the reported total.
+// The reasoning split comes from the model's native usage.
+func TestTranslateResponseReportsDisjointCountsAndReasoning(t *testing.T) {
 	var (
-		inTokens   int32 = 100
-		outTokens  int32 = 25
-		total      int32 = 125
+		inTokens   int32 = 31
+		outTokens  int32 = 504
 		cacheRead  int32 = 40
-		cacheWrite int32 = 60
+		cacheWrite int32 = 19687
+		total      int32 = 31 + 504
 	)
-
-	output := &bedrockruntime.ConverseOutput{
-		StopReason: brtypes.StopReasonMaxTokens,
-		Output: &brtypes.ConverseOutputMemberMessage{Value: brtypes.Message{
-			Role:    brtypes.ConversationRoleAssistant,
-			Content: []brtypes.ContentBlock{&brtypes.ContentBlockMemberText{Value: "done"}},
-		}},
-		Usage: &brtypes.TokenUsage{
-			InputTokens:           &inTokens,
-			OutputTokens:          &outTokens,
-			TotalTokens:           &total,
-			CacheReadInputTokens:  &cacheRead,
-			CacheWriteInputTokens: &cacheWrite,
+	for _, tc := range []struct {
+		name   string
+		native map[string]any
+		want   int
+	}{
+		{
+			name:   "Claude",
+			native: map[string]any{"usage": map[string]any{"output_tokens_details": map[string]any{"thinking_tokens": 363}}},
+			want:   363,
 		},
+		{
+			name:   "Ergo",
+			native: map[string]any{"usage": map[string]any{"output_tokens_details": map[string]any{"reasoning_tokens": 122}}},
+			want:   122,
+		},
+		{name: "model returned no split"},
+		{name: "split has another shape", native: map[string]any{"usage": "unavailable"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output := &bedrockruntime.ConverseOutput{
+				StopReason: brtypes.StopReasonMaxTokens,
+				Output: &brtypes.ConverseOutputMemberMessage{Value: brtypes.Message{
+					Role:    brtypes.ConversationRoleAssistant,
+					Content: []brtypes.ContentBlock{&brtypes.ContentBlockMemberText{Value: "done"}},
+				}},
+				Usage: &brtypes.TokenUsage{
+					InputTokens:           &inTokens,
+					OutputTokens:          &outTokens,
+					TotalTokens:           &total,
+					CacheReadInputTokens:  &cacheRead,
+					CacheWriteInputTokens: &cacheWrite,
+				},
+			}
+			if tc.native != nil {
+				output.AdditionalModelResponseFields = document.NewLazyDocument(tc.native)
+			}
+
+			resp, err := translateResponse(output, map[string]string{}, "test-model", model.ModelClassDefault)
+
+			require.NoError(t, err)
+			require.Equal(t, model.TokenUsage{
+				Model:            "test-model",
+				ModelClass:       model.ModelClassDefault,
+				InputTokens:      int(inTokens),
+				OutputTokens:     int(outTokens),
+				TotalTokens:      int(total),
+				CacheReadTokens:  int(cacheRead),
+				CacheWriteTokens: int(cacheWrite),
+				ReasoningTokens:  tc.want,
+			}, resp.Usage)
+			require.Equal(t, int(total+cacheRead+cacheWrite), resp.Usage.BilledTokens())
+			require.True(t, resp.OutputLimited)
+		})
 	}
+}
 
-	resp, err := translateResponse(output, map[string]string{}, "test-model", model.ModelClassDefault)
-	require.NoError(t, err)
+// TestConverseRequestsNativeReasoningUsage verifies that unary and streaming
+// requests ask Bedrock for the model's reasoning-token split, and that Nova,
+// whose reasoning this adapter does not translate, is not asked.
+func TestConverseRequestsNativeReasoningUsage(t *testing.T) {
+	for _, tc := range []struct {
+		modelID string
+		want    []string
+	}{
+		{modelID: "us.anthropic.claude-opus-4-8", want: []string{"/usage/output_tokens_details"}},
+		{modelID: "global.amazon.ergo-1.0", want: []string{"/usage/output_tokens_details"}},
+		{modelID: "amazon.nova-2-lite-v1:0"},
+	} {
+		t.Run(tc.modelID, func(t *testing.T) {
+			client := &provider{defaultModel: tc.modelID}
+			req := &model.Request{Messages: []*model.Message{{
+				Role:  model.ConversationRoleUser,
+				Parts: []model.Part{model.TextPart{Text: "hello"}},
+			}}}
+			parts, err := client.prepareRequest(req)
+			require.NoError(t, err)
 
-	require.Equal(t, int(inTokens), resp.Usage.InputTokens)
-	require.Equal(t, int(outTokens), resp.Usage.OutputTokens)
-	require.Equal(t, int(total), resp.Usage.TotalTokens)
-	require.Equal(t, int(cacheRead), resp.Usage.CacheReadTokens)
-	require.Equal(t, int(cacheWrite), resp.Usage.CacheWriteTokens)
-	require.Equal(t, "test-model", resp.Usage.Model)
-	require.Equal(t, model.ModelClassDefault, resp.Usage.ModelClass)
-	require.True(t, resp.OutputLimited)
+			unary, err := client.buildConverseInput(parts, req)
+			require.NoError(t, err)
+			stream, err := client.buildConverseStreamInput(parts, req)
+			require.NoError(t, err)
+
+			require.Equal(t, tc.want, unary.AdditionalModelResponseFieldPaths)
+			require.Equal(t, tc.want, stream.AdditionalModelResponseFieldPaths)
+		})
+	}
 }
 
 func TestCompleteRejectsMissingToolCallIDWithUsage(t *testing.T) {

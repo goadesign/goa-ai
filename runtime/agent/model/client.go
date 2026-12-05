@@ -199,6 +199,7 @@ func (c *validatedClient) Complete(ctx context.Context, req *Request) (*Response
 	}
 	request = preparedRequest(request, contract)
 	response, providerErr := c.provider.Complete(ctx, request)
+	providerErr = billRetainedUsage(providerErr)
 	var validationErr error
 	switch {
 	case isExactOutputValidation(providerErr):
@@ -261,10 +262,11 @@ func (c *validatedClient) Stream(ctx context.Context, req *Request) (*ValidatedS
 	}
 	request = preparedRequest(request, contract)
 	stream, err := c.provider.Stream(ctx, request)
+	err = billRetainedUsage(err)
 	lifecycle.outcome.ProviderCall = modelcall.Result{Called: true, Err: err}
 	if err != nil {
 		if !isNilStreamer(stream) {
-			closeErr := stream.Close()
+			closeErr := billRetainedUsage(stream.Close())
 			lifecycle.outcome.ProviderClose = modelcall.Result{Called: true, Err: closeErr}
 			err = joinClientErrors(err, closeErr)
 		}

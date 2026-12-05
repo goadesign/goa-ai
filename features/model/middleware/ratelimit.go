@@ -443,10 +443,7 @@ func (l *AdaptiveRateLimiter) settleIncomplete(reserved int, usage *model.TokenU
 	if _, err := model.AddTokenUsage(model.TokenUsage{}, *usage); err != nil {
 		return fmt.Errorf("adaptive rate limiting received invalid provider usage: %w", err)
 	}
-	actual := float64(usage.TotalTokens)
-	if actual == 0 {
-		actual = float64(usage.InputTokens) + float64(usage.OutputTokens)
-	}
+	actual := providerLoadTokens(*usage)
 	if actual <= float64(reserved) {
 		return nil
 	}
@@ -462,10 +459,7 @@ func (l *AdaptiveRateLimiter) settle(reserved int, usage *model.TokenUsage) erro
 	if _, err := model.AddTokenUsage(model.TokenUsage{}, *usage); err != nil {
 		return fmt.Errorf("adaptive rate limiting received invalid provider usage: %w", err)
 	}
-	actual := float64(usage.TotalTokens)
-	if actual == 0 {
-		actual = float64(usage.InputTokens) + float64(usage.OutputTokens)
-	}
+	actual := providerLoadTokens(*usage)
 	l.mu.Lock()
 	l.advanceBalance(time.Now())
 	l.balance += float64(reserved) - actual
@@ -475,6 +469,15 @@ func (l *AdaptiveRateLimiter) settle(reserved int, usage *model.TokenUsage) erro
 	l.signalBalanceChange()
 	l.mu.Unlock()
 	return nil
+}
+
+// providerLoadTokens uses the provider's raw total or the original input and
+// output estimate. The limiter sits below the client's billing calculation.
+func providerLoadTokens(usage model.TokenUsage) float64 {
+	if usage.TotalTokens != 0 {
+		return float64(usage.TotalTokens)
+	}
+	return float64(usage.InputTokens) + float64(usage.OutputTokens)
 }
 
 // signalBalanceChange wakes requests that were waiting for a prior model call

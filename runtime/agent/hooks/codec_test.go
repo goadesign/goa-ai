@@ -575,6 +575,58 @@ func TestDecodeFromRecordInput_RunCompletedRoundTripsLabels(t *testing.T) {
 	require.Equal(t, labels, got.Labels)
 }
 
+func TestUsageCodecPreservesStoredCounts(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		payload string
+	}{
+		{
+			name: "legacy input includes cached tokens",
+			payload: `{
+				"Model":"test-model", "ModelClass":"default",
+				"InputTokens":100, "OutputTokens":8, "TotalTokens":108,
+				"CacheReadTokens":80, "CacheWriteTokens":0
+			}`,
+		},
+		{
+			name: "disjoint counts with reasoning",
+			payload: `{
+				"Model":"test-model", "ModelClass":"default",
+				"InputTokens":20, "OutputTokens":8, "TotalTokens":108,
+				"CacheReadTokens":80, "CacheWriteTokens":0, "ReasoningTokens":5
+			}`,
+		},
+	}
+	subject := genrunidentity.RunSubject{
+		Executor: genrunidentity.NewRunExecutorAgent(
+			genrunidentity.RunExecutorBranchAgent("agent-1"),
+		),
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			event, err := DecodeFromRecordInput(&runlog.ActivityInput{
+				Type:      Usage,
+				RunID:     testRunID,
+				SessionID: testSessionID,
+				Subject:   subject,
+				Payload:   rawjson.Message(tt.payload),
+			})
+			require.NoError(t, err)
+
+			record, err := EncodeToRecordInput(event, EncodeOptions{
+				EventKey:    "usage-1",
+				TimestampMS: 105,
+			})
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.payload, string(record.Payload))
+		})
+	}
+}
+
 func TestDecodeFromRecordInputRunSuspendedRoundTrip(t *testing.T) {
 	event := NewRunSuspendedEvent(
 		testRunID,

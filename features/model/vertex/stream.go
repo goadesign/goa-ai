@@ -166,7 +166,9 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 	var usageSeen bool
 	var sawInputUsage bool
 	var sawOutputUsage bool
-	latestUsage := translateUsage(nil, prep.modelID, prep.modelClass)
+	var promptTokens int
+	var providerTotal int
+	latestUsage := model.TokenUsage{Model: prep.modelID, ModelClass: prep.modelClass}
 	var grounding *genai.GroundingMetadata
 	var rejected error
 	for resp, err := range seq {
@@ -174,28 +176,42 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 			s.setErr(wrapGeminiError("generate_content_stream", err))
 			return
 		}
-		if resp != nil && vertexUsageObserved(resp.UsageMetadata) {
+		if resp != nil && resp.UsageMetadata != nil {
 			// Usage is independent of candidate content and must survive any
 			// later translation rejection.
-			frameUsage := translateUsage(resp.UsageMetadata, prep.modelID, prep.modelClass)
-			if vertexUsageInputObserved(resp.UsageMetadata) {
-				latestUsage.InputTokens = frameUsage.InputTokens
-				latestUsage.CacheReadTokens = frameUsage.CacheReadTokens
-				sawInputUsage = true
+			frameUsage, err := translateUsage(resp.UsageMetadata, prep.modelID, prep.modelClass)
+			if err != nil {
+				s.mu.Lock()
+				s.rejectedUsageIncomplete = s.rejectedUsage != nil
+				s.mu.Unlock()
+				s.setErr(err)
+				return
 			}
-			if vertexUsageOutputObserved(resp.UsageMetadata) {
-				latestUsage.OutputTokens = frameUsage.OutputTokens
-				sawOutputUsage = true
+			if vertexUsageObserved(resp.UsageMetadata) {
+				if vertexUsageInputObserved(resp.UsageMetadata) {
+					promptTokens = int(resp.UsageMetadata.PromptTokenCount)
+					latestUsage.InputTokens = frameUsage.InputTokens
+					latestUsage.CacheReadTokens = frameUsage.CacheReadTokens
+					sawInputUsage = true
+				}
+				if vertexUsageOutputObserved(resp.UsageMetadata) {
+					latestUsage.OutputTokens = frameUsage.OutputTokens
+					latestUsage.ReasoningTokens = frameUsage.ReasoningTokens
+					sawOutputUsage = true
+				}
+				if resp.UsageMetadata.TotalTokenCount > 0 {
+					providerTotal = frameUsage.TotalTokens
+				}
+				latestUsage.TotalTokens = vertexUsageTotal(providerTotal, promptTokens, latestUsage.OutputTokens)
+				complete := sawInputUsage && sawOutputUsage
+				latestUsage.UnclassifiedTokens = vertexUnclassifiedTokens(latestUsage, providerTotal, complete)
+				copied := latestUsage
+				s.mu.Lock()
+				s.rejectedUsage = &copied
+				s.rejectedUsageIncomplete = !complete
+				s.mu.Unlock()
+				usageSeen = true
 			}
-			if resp.UsageMetadata.TotalTokenCount > 0 {
-				latestUsage.TotalTokens = frameUsage.TotalTokens
-			}
-			copied := latestUsage
-			s.mu.Lock()
-			s.rejectedUsage = &copied
-			s.rejectedUsageIncomplete = !sawInputUsage || !sawOutputUsage
-			s.mu.Unlock()
-			usageSeen = true
 		}
 		if resp == nil || len(resp.Candidates) == 0 {
 			continue
@@ -354,7 +370,7 @@ func (s *geminiStreamer) run(seq func(func(*genai.GenerateContentResponse, error
 		s.response.UsageReported = sawInputUsage && sawOutputUsage
 		s.response.UsageIncomplete = !s.response.UsageReported
 	} else {
-		s.response.Usage = translateUsage(nil, prep.modelID, prep.modelClass)
+		s.response.Usage = model.TokenUsage{Model: prep.modelID, ModelClass: prep.modelClass}
 	}
 	s.mu.Lock()
 	s.canonical = &s.response

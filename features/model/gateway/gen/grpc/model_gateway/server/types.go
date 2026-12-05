@@ -1625,13 +1625,15 @@ func transformCacheCheckpointDetailToProtoCacheCheckpointDetail(v *modelgateway.
 // *model_gatewaypb.TokenUsage from a value of type *modelgateway.TokenUsage.
 func transformTokenUsageToProtoTokenUsage(v *modelgateway.TokenUsage) *model_gatewaypb.TokenUsage {
 	res := &model_gatewaypb.TokenUsage{
-		Model:            &v.Model,
-		ModelClass:       &v.ModelClass,
-		InputTokens:      &v.InputTokens,
-		OutputTokens:     &v.OutputTokens,
-		TotalTokens:      &v.TotalTokens,
-		CacheReadTokens:  &v.CacheReadTokens,
-		CacheWriteTokens: &v.CacheWriteTokens,
+		Model:              &v.Model,
+		ModelClass:         &v.ModelClass,
+		InputTokens:        &v.InputTokens,
+		OutputTokens:       &v.OutputTokens,
+		TotalTokens:        &v.TotalTokens,
+		CacheReadTokens:    &v.CacheReadTokens,
+		CacheWriteTokens:   &v.CacheWriteTokens,
+		ReasoningTokens:    &v.ReasoningTokens,
+		UnclassifiedTokens: &v.UnclassifiedTokens,
 	}
 
 	return res

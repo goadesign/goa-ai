@@ -512,11 +512,8 @@ func (s *validatedStreamer) Recv() (Chunk, error) {
 		if cloneErr != nil {
 			return nil, s.failValidation(OutputValidationResponseShape, cloneErr)
 		}
-		if usage, ok := owned.(UsageChunk); ok {
-			s.validator.stampUsageIdentity(&usage.Usage)
-			owned = usage
-		}
-		if kind, validateErr := validateCanonicalChunkOutput(owned); validateErr != nil {
+		owned, kind, validateErr := s.validator.validateOwnedChunk(owned)
+		if validateErr != nil {
 			s.rejectedDelta = rejectedUsageEvidence(owned)
 			return nil, s.failValidation(kind, validateErr)
 		}
@@ -552,34 +549,53 @@ func (s *validatedStreamer) finishReceive(err error) (Chunk, error) {
 	}
 	rawResponse := s.inner.Response()
 	s.responseEvidence.Present = rawResponse != nil
-	s.rejectedTotal = s.contract.validatedUsageEvidence(rawResponse)
-	s.rejectedTotalIncomplete = rawResponse != nil && rawResponse.UsageIncomplete && s.rejectedTotal != nil
+	var usage TokenUsage
+	var usageErr error
+	if rawResponse != nil {
+		usage, usageErr = s.validator.terminalUsage(rawResponse.Usage)
+	}
+	reject := func(kind OutputValidationKind, cause error) (Chunk, error) {
+		s.rejectedTotal = s.contract.validatedUsageEvidence(rawResponse)
+		if s.rejectedTotal != nil {
+			if usageErr == nil {
+				s.rejectedTotal.TotalTokens = usage.TotalTokens
+			} else {
+				// A malformed identity may have been omitted from the
+				// bounded evidence. Project the remaining counts.
+				bounded, err := s.validator.terminalUsage(*s.rejectedTotal)
+				if err != nil {
+					s.rejectedTotal = nil
+				} else {
+					s.rejectedTotal = &bounded
+				}
+			}
+		}
+		s.rejectedTotalIncomplete = s.rejectedTotal != nil && rawResponse.UsageIncomplete
+		return nil, s.failValidation(kind, cause)
+	}
 	var responseBudget dynamicValueWalk
 	if preflightErr := preflightResponse(
 		rawResponse,
 		&responseBudget,
 		dynamicCloneEvidence,
 	); preflightErr != nil {
-		return nil, s.failValidation(requiredOutputValidationKind(preflightErr), preflightErr)
+		return reject(requiredOutputValidationKind(preflightErr), preflightErr)
 	}
-	if preflightErr := s.validator.preflightTerminalResponse(rawResponse); preflightErr != nil {
-		return nil, s.failValidation(requiredOutputValidationKind(preflightErr), preflightErr)
+	if preflightErr := s.validator.preflightTerminalResponse(rawResponse, usage, usageErr); preflightErr != nil {
+		return reject(requiredOutputValidationKind(preflightErr), preflightErr)
 	}
 	s.responseEvidence = responseEvidencePreflighted(rawResponse)
 	response, cloneErr := ownPreflightedResponse(rawResponse)
 	if cloneErr != nil {
-		return nil, s.failValidation(OutputValidationResponseShape, cloneErr)
+		return reject(OutputValidationResponseShape, cloneErr)
 	}
-	if response != nil {
-		s.validator.stampUsageIdentity(&response.Usage)
-	}
-	if finishErr := s.validator.finish(response); finishErr != nil {
+	if finishErr := s.validator.finish(response, usage, usageErr); finishErr != nil {
 		s.rejected = response
 		kind, ok := classifiedOutputValidation(finishErr)
 		if !ok {
 			panic("model: stream finalizer returned an unclassified output rejection")
 		}
-		return nil, s.failValidation(kind, finishErr)
+		return reject(kind, finishErr)
 	}
 	s.response = response
 	s.finished = true
@@ -601,7 +617,7 @@ func (s *validatedStreamer) Response() *Response {
 func (s *validatedStreamer) Close() error {
 	clear(s.pending)
 	s.pending = nil
-	return s.inner.Close()
+	return billRetainedUsage(s.inner.Close())
 }
 
 // streamChunkRequiresTerminalValidation reports whether a model-authored value
@@ -872,16 +888,22 @@ func rejectedUsageEvidence(chunk Chunk) *TokenUsage {
 		usage.Usage.OutputTokens < 0 ||
 		usage.Usage.TotalTokens < 0 ||
 		usage.Usage.CacheReadTokens < 0 ||
-		usage.Usage.CacheWriteTokens < 0 {
+		usage.Usage.CacheWriteTokens < 0 ||
+		usage.Usage.ReasoningTokens < 0 ||
+		usage.Usage.UnclassifiedTokens < 0 {
 		return nil
 	}
-	return &TokenUsage{
-		InputTokens:      usage.Usage.InputTokens,
-		OutputTokens:     usage.Usage.OutputTokens,
-		TotalTokens:      usage.Usage.TotalTokens,
-		CacheReadTokens:  usage.Usage.CacheReadTokens,
-		CacheWriteTokens: usage.Usage.CacheWriteTokens,
+	evidence := TokenUsage{
+		InputTokens:        usage.Usage.InputTokens,
+		OutputTokens:       usage.Usage.OutputTokens,
+		TotalTokens:        usage.Usage.TotalTokens,
+		CacheReadTokens:    usage.Usage.CacheReadTokens,
+		CacheWriteTokens:   usage.Usage.CacheWriteTokens,
+		ReasoningTokens:    usage.Usage.ReasoningTokens,
+		UnclassifiedTokens: usage.Usage.UnclassifiedTokens,
 	}
+	evidence.TotalTokens = evidence.canonicalTotal()
+	return &evidence
 }
 
 // observeClose invokes one close callback with the unchanged provider result.
@@ -937,6 +959,7 @@ func (s *validatedStreamer) retainObservedUsage() {
 // carried by a provider's OutputValidationError before the stream latches that
 // terminal error.
 func (s *validatedStreamer) captureProviderRejection(err error) error {
+	err = billRetainedUsage(err)
 	var outputErr *OutputValidationError
 	if !errors.As(err, &outputErr) {
 		return err

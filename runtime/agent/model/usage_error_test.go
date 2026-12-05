@@ -36,11 +36,21 @@ func TestRetainUsagePreservesFailureAndOwnsCounts(t *testing.T) {
 	err := RetainUsage(context.Canceled, TokenUsage{InputTokens: -1})
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, UsageFromError(err))
+
+	counts := TokenUsage{OutputTokens: 10, ReasoningTokens: 11}
+	err = RetainUsage(context.Canceled, counts)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "reports 11 reasoning tokens but only 10 output tokens")
+	assert.Nil(t, UsageFromError(err))
+
+	err = RetainIncompleteUsage(context.Canceled, counts)
+	assert.True(t, UsageIncompleteFromError(err))
+	assert.Equal(t, &counts, UsageFromError(err))
 }
 
 func TestRetainUsageKeepsExactOutputRejection(t *testing.T) {
 	originalUsage := TokenUsage{InputTokens: 3}
-	total := TokenUsage{InputTokens: 10, OutputTokens: 2}
+	total := TokenUsage{InputTokens: 10, OutputTokens: 2, CacheReadTokens: 5, TotalTokens: 12}
 	cause := errors.New("malformed native output")
 	rejected, err := RestoreOutputValidationError(OutputValidationResponseShape, cause, ResponseEvidence{}, &originalUsage)
 	require.NoError(t, err)
@@ -63,6 +73,34 @@ func TestRetainUsageKeepsExactOutputRejection(t *testing.T) {
 	assert.Equal(t, 20, UsageFromError(updated).InputTokens)
 }
 
+func TestBillRetainedUsageNormalizesRejectedResponse(t *testing.T) {
+	contract, err := NewRequestContract(&Request{ModelClass: ModelClassSmall})
+	require.NoError(t, err)
+	response := canonicalTextResponse()
+	response.Usage = TokenUsage{InputTokens: 4, OutputTokens: 8, CacheReadTokens: 3, TotalTokens: 12}
+	rejected := contract.RejectResponse(
+		OutputValidationResponseShape, response, errors.New("untranslatable"),
+	)
+	want := response.Usage
+	want.ModelClass = ModelClassSmall
+	want.TotalTokens = 15
+
+	err = billRetainedUsage(rejected)
+
+	require.ErrorIs(t, err, rejected)
+	var billed *OutputValidationError
+	require.ErrorAs(t, err, &billed)
+	assert.Equal(t, &want, billed.Usage())
+	retained, err := billed.RejectedResponse()
+	require.NoError(t, err)
+	require.NotNil(t, retained)
+	assert.Equal(t, want, retained.Usage)
+	raw, err := rejected.RejectedResponse()
+	require.NoError(t, err)
+	require.NotNil(t, raw)
+	assert.Equal(t, response.Usage, raw.Usage)
+}
+
 func TestAddTokenUsageRejectsOverflowAndInvalidCounts(t *testing.T) {
 	sum, err := AddTokenUsage(
 		TokenUsage{Model: "first", InputTokens: 8, OutputTokens: 2, TotalTokens: 10},
@@ -77,10 +115,9 @@ func TestAddTokenUsageRejectsOverflowAndInvalidCounts(t *testing.T) {
 }
 
 func TestRetainIncompleteUsageAndOmittedResponseUsageEvidence(t *testing.T) {
-	partial := TokenUsage{InputTokens: 15}
-	err := RetainIncompleteUsage(context.DeadlineExceeded, partial)
+	err := RetainIncompleteUsage(context.DeadlineExceeded, TokenUsage{InputTokens: 15})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.Equal(t, &partial, UsageFromError(err))
+	require.Equal(t, &TokenUsage{InputTokens: 15}, UsageFromError(err))
 	require.True(t, UsageIncompleteFromError(err))
 
 	// A rejected response that omitted usage counters entirely (even when

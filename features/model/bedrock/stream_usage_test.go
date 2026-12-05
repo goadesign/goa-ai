@@ -9,6 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/stretchr/testify/require"
 
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
 	brtypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	"goa.design/goa-ai/features/model/internal/outputvalidation"
 	"goa.design/goa-ai/runtime/agent/model"
@@ -39,13 +40,16 @@ func (r *nonIdempotentBedrockReader) Err() error {
 	return nil
 }
 
-func TestChunkProcessorUsageIncludesCacheTokens(t *testing.T) {
+// TestChunkProcessorReportsDisjointCountsAndReasoning verifies the streaming
+// usage mapping: the reasoning split arrives on the message stop event and is
+// reported with the usage that the metadata event carries afterwards.
+func TestChunkProcessorReportsDisjointCountsAndReasoning(t *testing.T) {
 	var (
 		inTokens   int32 = 10
 		outTokens  int32 = 4
-		total      int32 = 14
 		cacheRead  int32 = 3
 		cacheWrite int32 = 5
+		total      int32 = 10 + 4
 	)
 
 	var chunks []model.Chunk
@@ -65,7 +69,12 @@ func TestChunkProcessorUsageIncludesCacheTokens(t *testing.T) {
 	err := cp.Handle(&brtypes.ConverseStreamOutputMemberMessageStart{})
 	require.NoError(t, err)
 	err = cp.Handle(&brtypes.ConverseStreamOutputMemberMessageStop{
-		Value: brtypes.MessageStopEvent{StopReason: brtypes.StopReasonMaxTokens},
+		Value: brtypes.MessageStopEvent{
+			StopReason: brtypes.StopReasonMaxTokens,
+			AdditionalModelResponseFields: document.NewLazyDocument(map[string]any{
+				"usage": map[string]any{"output_tokens_details": map[string]any{"thinking_tokens": 3}},
+			}),
+		},
 	})
 	require.NoError(t, err)
 	event := &brtypes.ConverseStreamOutputMemberMetadata{
@@ -86,13 +95,17 @@ func TestChunkProcessorUsageIncludesCacheTokens(t *testing.T) {
 	require.Len(t, chunks, 2)
 	usageChunk, ok := chunks[0].(model.UsageChunk)
 	require.True(t, ok)
-	require.Equal(t, int(inTokens), usageChunk.Usage.InputTokens)
-	require.Equal(t, int(outTokens), usageChunk.Usage.OutputTokens)
-	require.Equal(t, int(total), usageChunk.Usage.TotalTokens)
-	require.Equal(t, int(cacheRead), usageChunk.Usage.CacheReadTokens)
-	require.Equal(t, int(cacheWrite), usageChunk.Usage.CacheWriteTokens)
-	require.Equal(t, "test-model-id", usageChunk.Usage.Model)
-	require.Equal(t, model.ModelClassDefault, usageChunk.Usage.ModelClass)
+	require.Equal(t, model.TokenUsage{
+		Model:            "test-model-id",
+		ModelClass:       model.ModelClassDefault,
+		InputTokens:      int(inTokens),
+		OutputTokens:     int(outTokens),
+		TotalTokens:      int(total),
+		CacheReadTokens:  int(cacheRead),
+		CacheWriteTokens: int(cacheWrite),
+		ReasoningTokens:  3,
+	}, usageChunk.Usage)
+	require.Equal(t, int(total+cacheRead+cacheWrite), usageChunk.Usage.BilledTokens())
 	stopChunk, ok := chunks[1].(model.StopChunk)
 	require.True(t, ok)
 	require.Equal(t, string(brtypes.StopReasonMaxTokens), stopChunk.Reason)

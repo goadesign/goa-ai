@@ -814,6 +814,104 @@ Upgrade model gateway clients and servers together. The gRPC
 `budget_tokens` with required `effort` and `summaries` fields at new field
 numbers. Mixed versions reject requests carrying thinking options.
 
+## Token usage
+
+`model.TokenUsage` reports measured token counts for one model call. Adapters
+use the same fields for standard input, cache reads, cache writes, and output.
+Prices and any pricing breakdown within those categories depend on the provider.
+
+| Field | Meaning |
+| --- | --- |
+| `InputTokens` | Input billed at the model's standard input price. It excludes cached input. |
+| `CacheReadTokens` | Input the provider read from a prompt cache. |
+| `CacheWriteTokens` | Input the provider wrote to a prompt cache. |
+| `OutputTokens` | Everything the model generated, including reasoning that was not returned as text. |
+| `ReasoningTokens` | The part of `OutputTokens` spent reasoning. It is a breakdown and is never added to a total. |
+| `UnclassifiedTokens` | Measured tokens whose input, output, or cache category is unavailable. A search can preserve these tokens alongside classified counts from other requests. |
+| `TotalTokens` | The sum of the disjoint counts, including unclassified tokens. A provider that reports only a total can supply it directly. |
+
+The four billing categories and the unclassified count are disjoint. For example,
+a request whose 19,687-token system prompt is read from the
+cache, followed by a 31-token question and a 504-token answer of which 363
+tokens were reasoning, reports:
+
+```go
+model.TokenUsage{
+    InputTokens:     31,
+    CacheReadTokens: 19687,
+    OutputTokens:    504,
+    ReasoningTokens: 363,
+    TotalTokens:     20222,
+}
+```
+
+`ReasoningTokens` is zero when the provider reports no split. That does not
+mean the model did not reason: the reasoning is still counted in
+`OutputTokens`. Models that reason by default bill reasoning tokens even when
+`Summaries` is off and no reasoning text is returned.
+
+The model client sets `TotalTokens` consistently for responses, stream deltas,
+and usage retained on a failed call. When a provider supplies a total alone,
+the client preserves that count and leaves the breakdown empty.
+
+### How adapters map provider usage
+
+Providers report overlapping counts in different ways. Each adapter converts
+them:
+
+| Adapter | Input | Cache read and write | Reasoning |
+| --- | --- | --- | --- |
+| Anthropic Messages | `input_tokens`, which already excludes cached input | `cache_read_input_tokens`, `cache_creation_input_tokens` | `output_tokens_details.thinking_tokens` |
+| Bedrock Converse | `inputTokens`, which already excludes cached input | `cacheReadInputTokens`, `cacheWriteInputTokens` | The model's native output token details, which the adapter asks Bedrock to return |
+| OpenAI Responses | `input_tokens` minus `cached_tokens` and `cache_write_tokens` | `cached_tokens`, `cache_write_tokens` | `output_tokens_details.reasoning_tokens` |
+| Vertex Gemini | `promptTokenCount` minus `cachedContentTokenCount`, plus `toolUsePromptTokenCount` | `cachedContentTokenCount`; Gemini bills no cache write | `thoughtsTokenCount`, which the adapter also adds to output |
+
+Bedrock returns the native details for Claude on unary and streaming calls and
+for Amazon Ergo on unary calls. Ergo streams carry no reasoning split.
+
+### Where usage is reported
+
+- `model.Response.Usage` and `model.UsageChunk` carry usage for one call.
+  Stream deltas add up to the final response usage.
+- The runtime publishes one usage event per model call, with the model that
+  produced it, and reports the run's sum in `RunOutput.Usage`. A run that
+  continues a suspended run includes the usage of the run it continues. An
+  agent called as a tool reports usage on its own run, not on its caller's.
+- Model-call spans record usage with the OpenTelemetry GenAI attributes.
+  Those attributes define input differently: `gen_ai.usage.input_tokens`
+  counts all input, so the runtime records
+  `InputTokens + CacheReadTokens + CacheWriteTokens` there, beside
+  `gen_ai.usage.cache_read.input_tokens` and
+  `gen_ai.usage.cache_creation.input_tokens`.
+  `gen_ai.usage.reasoning.output_tokens` is recorded when a provider reports
+  the split.
+
+Per-request fees that are not tokens, such as a provider's web search or
+grounding charge, are not part of `TokenUsage`.
+
+### Upgrading usage consumers
+
+- **OpenAI Responses and Vertex Gemini.** `InputTokens` used to include cached
+  input. It now excludes it. Add `CacheReadTokens` and `CacheWriteTokens` to
+  get the old value.
+- **Anthropic Messages, including Claude on Vertex and
+  `bedrock.NewAnthropic`.** `TotalTokens` used to be input plus output only.
+  It now includes cache reads and cache writes.
+- **Vertex Gemini.** Tool-use prompt tokens are now counted in `InputTokens`.
+- **Spans.** `gen_ai.usage.input_tokens` on Claude spans now includes cached
+  input, as it already did for OpenAI and Gemini.
+- **Rate limiting.** Token-capacity reconciliation uses the provider's raw
+  load estimate. The model client computes billing totals after middleware.
+- **Stored records.** Usage in hook events, run results, and checkpoints keeps
+  its field names and gains `ReasoningTokens`, written only when it is not
+  zero. Records written before the upgrade keep the values they had, including
+  the old provider-specific meanings. Continuation requires
+  `goa-ai.run-suspension.v15` so a run cannot add old counters to the new
+  billing counts. Resolve outstanding suspensions before upgrading and
+  deploy all workers together.
+- **Model gateway.** The usage message gains required `reasoning_tokens` and
+  `unclassified_tokens` fields. Upgrade gateway servers and clients together.
+
 ## OpenAI Adapter Matrix
 
 The `features/model/openai` adapter uses the official `openai-go/v3` Responses
@@ -1946,7 +2044,7 @@ directly:
   `codegen.CapsData.MaxRecoveryTurns`.
 
 These names and their serialized field names are intentionally breaking.
-Suspensions written by this runtime use `goa-ai.run-suspension.v14`. Earlier
+Suspensions written by this runtime use `goa-ai.run-suspension.v15`. Earlier
 versions cannot resume on this runtime. Current checkpoints reference an exact
 saved history position; see [Runtime Store](#runtime-store-storagestore) for
 preparation and checkpoint upgrade requirements. They retain the recovery contract: the advertised catalog is stored for every accepted recovery
@@ -5324,7 +5422,7 @@ For runtime storage and workflow adapters:
 - Stop setting `policy.CapsState.ExpiresAt`. The workflow owns its budget and
   hard deadlines directly.
 - Treat saved suspensions from versions before
-  `goa-ai.run-suspension.v14` as incompatible. They cannot be resumed by this
+  `goa-ai.run-suspension.v15` as incompatible. They cannot be resumed by this
   runtime.
 
 Install the Goa revision required by this module before regenerating:
@@ -5346,7 +5444,7 @@ For a release that changes generated or persisted runtime shapes:
    new work.
 
 Completed run history keeps the same meaning. Suspensions restored for
-continuation must use the current `goa-ai.run-suspension.v14` contract. Historical
+continuation must use the current `goa-ai.run-suspension.v15` contract. Historical
 reporting does not restore private checkpoint state; see
 [Runtime Store](#runtime-store-storagestore). A host may still need to convert
 its physical records or collections so the new store can read them. That
@@ -5362,17 +5460,12 @@ workflow still requires attachment by exact ID. Deploy every workflow starter
 together before admission resumes. A queryable execution without the reserved
 recipe memo is a conflict; the runtime never infers its original start request.
 
-`goa-ai.run-suspension.v14` is the only accepted suspension schema for
-continuation restoration. Version eleven and earlier are rejected without an
-omission fallback. Before coordinated
-worker upgrade, finish old-format saved work under its owning runtime; if any
-must remain unfinished, obtain a separate host-owned preservation decision.
-This change supplies no migration command and never deletes, cancels, or
-rewrites saved work. Every
-model-authored await item preserves
-its runtime `ToolCallID` separately from the provider `ModelToolCallID`: runtime
-records and continuation responses use the former, while provider transcript
-reconstruction uses the latter.
+`goa-ai.run-suspension.v15` is the only accepted agent suspension schema for
+continuation. Complete or close outstanding suspensions before upgrading
+workers. Historical reads retain the saved records. Each model-authored await
+item stores the runtime tool call ID separately from the provider's ID. Run
+records and continuation responses use the runtime ID. Provider transcript
+reconstruction uses the provider ID.
 
 Ending a session stops future work but retains its run metadata for inspection.
 When the owning application permanently deletes the session's application data, it
@@ -5756,7 +5849,7 @@ type Sink interface {
 | `planner_thought` | `PlannerThoughtPayload` (live planner notes and provider thinking for a trusted host to translate) |
 | `await_clarification` | `AwaitClarificationPayload` |
 | `await_external_tools` | `AwaitExternalToolsPayload` |
-| `usage` | `UsagePayload` (input_tokens, output_tokens) |
+| `usage` | `UsagePayload` (one model call's [token usage](#token-usage) with its model) |
 | `workflow` | `WorkflowPayload` (phase, status, error_kind, retryable, error, debug_error) |
 | `child_run_linked` | `ChildRunLinkedPayload` (child run link) |
 
@@ -8829,7 +8922,7 @@ repeat an external side effect.
 This is a breaking upgrade. Remove the DSL `ProtocolVersion` option and
 regenerate all packages. Deploy clients and servers using the same current
 protocol. Resolve incompatible suspended runs on their owning worker version
-before installing the new runtime. Only `goa-ai.run-suspension.v14` is accepted;
+before installing the new runtime. Only `goa-ai.run-suspension.v15` is accepted;
 earlier checkpoints have no legacy reader or conversion path. Rollback requires
 compatible binaries, generated contracts and stored data; current suspensions
 cannot be resumed by the previous runtime. See the
