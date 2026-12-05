@@ -2092,8 +2092,8 @@ func (x *ModelResponse) GetOutputLimited() bool {
 	return false
 }
 
-// Tokens one model invocation was billed for. The input, cache read, cache
-// write, and output counts are disjoint.
+// Token usage for a model invocation or stream delta. The input, cache read,
+// cache write, and output counts are disjoint.
 type TokenUsage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Resolved provider model identifier.
@@ -2105,8 +2105,9 @@ type TokenUsage struct {
 	InputTokens *int64 `protobuf:"zigzag64,3,opt,name=input_tokens,json=inputTokens,proto3,oneof" json:"input_tokens,omitempty"`
 	// All generated tokens, including reasoning.
 	OutputTokens *int64 `protobuf:"zigzag64,4,opt,name=output_tokens,json=outputTokens,proto3,oneof" json:"output_tokens,omitempty"`
-	// Sum of input_tokens, cache_read_tokens, cache_write_tokens, and
-	// output_tokens.
+	// Provider-reported total or adapter load estimate for this usage report. The
+	// validated model client computes the billed total from the available token
+	// counts.
 	TotalTokens *int64 `protobuf:"zigzag64,5,opt,name=total_tokens,json=totalTokens,proto3,oneof" json:"total_tokens,omitempty"`
 	// Input tokens read from a prompt cache.
 	CacheReadTokens *int64 `protobuf:"zigzag64,6,opt,name=cache_read_tokens,json=cacheReadTokens,proto3,oneof" json:"cache_read_tokens,omitempty"`

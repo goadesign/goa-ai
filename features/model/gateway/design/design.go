@@ -269,12 +269,12 @@ var ModelRequest = Type("ModelRequest", func() {
 
 // TokenUsage reports token consumption for a model invocation.
 var TokenUsage = Type("TokenUsage", func() {
-	Description("Tokens one model invocation was billed for. The input, cache read, cache write, and output counts are disjoint.")
+	Description("Token usage for a model invocation or stream delta. The input, cache read, cache write, and output counts are disjoint.")
 	Field(1, "model", String, "Resolved provider model identifier.")
 	Field(2, "model_class", String, "Logical model family.")
 	Field(3, "input_tokens", Int64, "Input tokens billed at the standard input price: neither read from a prompt cache nor written to one.")
 	Field(4, "output_tokens", Int64, "All generated tokens, including reasoning.")
-	Field(5, "total_tokens", Int64, "Sum of input_tokens, cache_read_tokens, cache_write_tokens, and output_tokens.")
+	Field(5, "total_tokens", Int64, "Provider-reported total or adapter load estimate for this usage report. The validated model client computes the billed total from the available token counts.")
 	Field(6, "cache_read_tokens", Int64, "Input tokens read from a prompt cache.")
 	Field(7, "cache_write_tokens", Int64, "Input tokens written to a prompt cache.")
 	Field(8, "reasoning_tokens", Int64, "Part of output_tokens spent reasoning. Zero when the provider reports no split.")

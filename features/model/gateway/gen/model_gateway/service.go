@@ -429,8 +429,8 @@ type TokenCount struct {
 	Exact bool
 }
 
-// Tokens one model invocation was billed for. The input, cache read, cache
-// write, and output counts are disjoint.
+// Token usage for a model invocation or stream delta. The input, cache read,
+// cache write, and output counts are disjoint.
 type TokenUsage struct {
 	// Resolved provider model identifier.
 	Model string
@@ -441,8 +441,9 @@ type TokenUsage struct {
 	InputTokens int64
 	// All generated tokens, including reasoning.
 	OutputTokens int64
-	// Sum of input_tokens, cache_read_tokens, cache_write_tokens, and
-	// output_tokens.
+	// Provider-reported total or adapter load estimate for this usage report. The
+	// validated model client computes the billed total from the available token
+	// counts.
 	TotalTokens int64
 	// Input tokens read from a prompt cache.
 	CacheReadTokens int64

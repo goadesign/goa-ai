@@ -317,8 +317,8 @@ message ModelResponse {
 	// Whether generation stopped at its token or context limit.
 	optional bool output_limited = 6;
 }
-// Tokens one model invocation was billed for. The input, cache read, cache
-// write, and output counts are disjoint.
+// Token usage for a model invocation or stream delta. The input, cache read,
+// cache write, and output counts are disjoint.
 message TokenUsage {
 	// Resolved provider model identifier.
 	optional string model = 1;
@@ -329,8 +329,9 @@ message TokenUsage {
 	optional sint64 input_tokens = 3;
 	// All generated tokens, including reasoning.
 	optional sint64 output_tokens = 4;
-	// Sum of input_tokens, cache_read_tokens, cache_write_tokens, and
-// output_tokens.
+	// Provider-reported total or adapter load estimate for this usage report. The
+// validated model client computes the billed total from the available token
+// counts.
 	optional sint64 total_tokens = 5;
 	// Input tokens read from a prompt cache.
 	optional sint64 cache_read_tokens = 6;
