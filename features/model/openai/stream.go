@@ -279,12 +279,9 @@ func (s *openAIStreamer) nextSearchStream(p *openAIChunkProcessor) error {
 	return nil
 }
 
-// withUsage preserves totals from completed search requests when the logical
-// stream subsequently ends with a transport error or cancellation.
+// withUsage preserves usage from a failed terminal response or earlier search
+// rounds. Output validation errors already carry their usage.
 func (s *openAIStreamer) withUsage(err error) error {
-	if s.prepared.search == nil {
-		return err
-	}
 	var rejected *model.OutputValidationError
 	if errors.As(err, &rejected) {
 		return err
