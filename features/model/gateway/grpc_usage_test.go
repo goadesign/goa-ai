@@ -35,14 +35,15 @@ func (c vertexCacheUsageClient) GenerateContent(
 // placements settle from raw usage while client calls report billed usage.
 func TestGRPCLimiterUsesProviderLoadBeforeBilling(t *testing.T) {
 	providerUsage := model.TokenUsage{
-		InputTokens:     10_000,
-		OutputTokens:    10_000,
-		CacheReadTokens: 630_000,
-		ReasoningTokens: 3_000,
-		TotalTokens:     20_000,
+		InputTokens:        10_000,
+		OutputTokens:       10_000,
+		CacheReadTokens:    630_000,
+		ReasoningTokens:    3_000,
+		UnclassifiedTokens: 17,
+		TotalTokens:        20_000,
 	}
 	billed := providerUsage
-	billed.TotalTokens = 650_000
+	billed.TotalTokens = 650_000 + 17
 	answer := model.Message{
 		Role:  model.ConversationRoleAssistant,
 		Parts: []model.Part{model.TextPart{Text: "ok"}},
@@ -80,6 +81,8 @@ func TestGRPCLimiterUsesProviderLoadBeforeBilling(t *testing.T) {
 				if outcome == "omitted total cache hit" {
 					req.Model = "gemini-3-flash-preview"
 					want.Model = req.Model
+					want.UnclassifiedTokens = 0
+					want.TotalTokens = 650_000
 					rawVertex, err := vertex.NewProvider(vertexCacheUsageClient{
 						response: &genai.GenerateContentResponse{
 							Candidates: []*genai.Candidate{{

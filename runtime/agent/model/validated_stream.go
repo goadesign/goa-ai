@@ -890,16 +890,18 @@ func rejectedUsageEvidence(chunk Chunk) *TokenUsage {
 		usage.Usage.TotalTokens < 0 ||
 		usage.Usage.CacheReadTokens < 0 ||
 		usage.Usage.CacheWriteTokens < 0 ||
-		usage.Usage.ReasoningTokens < 0 {
+		usage.Usage.ReasoningTokens < 0 ||
+		usage.Usage.UnclassifiedTokens < 0 {
 		return nil
 	}
 	evidence := TokenUsage{
-		InputTokens:      usage.Usage.InputTokens,
-		OutputTokens:     usage.Usage.OutputTokens,
-		TotalTokens:      usage.Usage.TotalTokens,
-		CacheReadTokens:  usage.Usage.CacheReadTokens,
-		CacheWriteTokens: usage.Usage.CacheWriteTokens,
-		ReasoningTokens:  usage.Usage.ReasoningTokens,
+		InputTokens:        usage.Usage.InputTokens,
+		OutputTokens:       usage.Usage.OutputTokens,
+		TotalTokens:        usage.Usage.TotalTokens,
+		CacheReadTokens:    usage.Usage.CacheReadTokens,
+		CacheWriteTokens:   usage.Usage.CacheWriteTokens,
+		ReasoningTokens:    usage.Usage.ReasoningTokens,
+		UnclassifiedTokens: usage.Usage.UnclassifiedTokens,
 	}
 	evidence.TotalTokens = evidence.canonicalTotal()
 	return &evidence

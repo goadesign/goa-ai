@@ -337,6 +337,57 @@ func TestOpenAISearchSumsDisjointCountsAndReasoning(t *testing.T) {
 	})
 }
 
+func TestOpenAISearchPreservesMeasuredTotalWithoutBreakdown(t *testing.T) {
+	first := mustResponse(t, `{"id":"resp_1","model":"gpt-5.4","status":"completed","output":[`+searchCallJSON+`],"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":6},"output_tokens":5,"total_tokens":15}}`)
+	second := mustResponse(t, `{"id":"resp_2","model":"gpt-5.4","status":"completed","output":[`+searchTextJSON+`],"usage":{"total_tokens":17}}`)
+
+	t.Run("unary", func(t *testing.T) {
+		client, err := New(Options{
+			DefaultModel: "gpt-5.4",
+			transport:    &searchTransport{responses: []*responses.Response{first, second}},
+		})
+		require.NoError(t, err)
+		req := searchRequest()
+		req.MaxTokens = 500
+		response, err := client.Complete(t.Context(), req)
+		require.NoError(t, err)
+		assert.True(t, response.UsageIncomplete)
+		assert.Equal(t, 15+17, response.Usage.TotalTokens)
+		assert.Equal(t, 17, response.Usage.UnclassifiedTokens)
+	})
+
+	t.Run("stream", func(t *testing.T) {
+		firstStream := &mockStream{events: []responses.ResponseStreamEventUnion{
+			mustStreamEvent(t, `{"type":"response.completed","response":`+first.RawJSON()+`}`),
+		}}
+		secondStream := &mockStream{events: []responses.ResponseStreamEventUnion{
+			mustStreamEvent(t, `{"type":"response.completed","response":`+second.RawJSON()+`}`),
+		}}
+		client, err := New(Options{
+			DefaultModel: "gpt-5.4",
+			transport:    &searchStreamTransport{streams: []responseStream{firstStream, secondStream}},
+		})
+		require.NoError(t, err)
+		req := searchRequest()
+		req.MaxTokens = 500
+		stream, err := client.Stream(t.Context(), req)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, stream.Close()) }()
+		for {
+			_, err := stream.Recv()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			require.NoError(t, err)
+		}
+		response := stream.Response()
+		require.NotNil(t, response)
+		assert.True(t, response.UsageIncomplete)
+		assert.Equal(t, 15+17, response.Usage.TotalTokens)
+		assert.Equal(t, 17, response.Usage.UnclassifiedTokens)
+	})
+}
+
 // TestOpenAIUsagePreservesTotalOnlyPayload verifies that a measured total survives without
 // crediting any input or output breakdown.
 func TestOpenAIUsagePreservesTotalOnlyPayload(t *testing.T) {
@@ -357,6 +408,7 @@ func TestOpenAIUsagePreservesTotalOnlyPayload(t *testing.T) {
 		assert.True(t, resp.UsageIncomplete)
 		assert.True(t, resp.HasObservedUsage())
 		assert.Equal(t, 50, resp.Usage.TotalTokens)
+		assert.Equal(t, 50, resp.Usage.UnclassifiedTokens)
 		assert.Zero(t, resp.Usage.InputTokens)
 		assert.Zero(t, resp.Usage.OutputTokens)
 	})
@@ -393,6 +445,7 @@ func TestOpenAIUsagePreservesTotalOnlyPayload(t *testing.T) {
 		assert.True(t, stream.Response().UsageIncomplete)
 		assert.True(t, stream.Response().HasObservedUsage())
 		assert.Equal(t, 50, stream.Response().Usage.TotalTokens)
+		assert.Equal(t, 50, stream.Response().Usage.UnclassifiedTokens)
 		assert.Zero(t, stream.Response().Usage.InputTokens)
 		assert.Zero(t, stream.Response().Usage.OutputTokens)
 	})

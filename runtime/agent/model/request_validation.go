@@ -506,7 +506,8 @@ func (c *RequestContract) validatedUsageValue(providerUsage *TokenUsage) *TokenU
 		usage.TotalTokens < 0 ||
 		usage.CacheReadTokens < 0 ||
 		usage.CacheWriteTokens < 0 ||
-		usage.ReasoningTokens < 0 {
+		usage.ReasoningTokens < 0 ||
+		usage.UnclassifiedTokens < 0 {
 		return nil
 	}
 	if len(usage.Model) > maxTokenUsageModelBytes ||

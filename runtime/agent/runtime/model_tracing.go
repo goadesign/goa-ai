@@ -283,6 +283,7 @@ func (s *tracedStream) ObserveStreamRecv(observation model.StreamObservation) er
 		s.usage.CacheReadTokens += usage.Usage.CacheReadTokens
 		s.usage.CacheWriteTokens += usage.Usage.CacheWriteTokens
 		s.usage.ReasoningTokens += usage.Usage.ReasoningTokens
+		s.usage.UnclassifiedTokens += usage.Usage.UnclassifiedTokens
 		s.mu.Unlock()
 	}
 	if isFirstGenAIOutputChunk(observation.Chunk.Kind()) {
@@ -385,11 +386,12 @@ func modelUsageAttrs(usage model.TokenUsage) []attribute.KeyValue {
 	if usage.Model != "" {
 		attrs = append(attrs, telemetry.AttrGenAIResponseModel.String(usage.Model))
 	}
-	if usage.BilledTokens() != 0 || usage.ReasoningTokens != 0 {
+	input := usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens
+	if input != 0 || usage.OutputTokens != 0 || usage.ReasoningTokens != 0 {
 		// TokenUsage keeps cached input out of InputTokens; the span attribute
 		// counts all input, so the three input counts are added back together.
 		attrs = append(attrs, telemetry.GenAIUsageAttrs(
-			usage.InputTokens+usage.CacheReadTokens+usage.CacheWriteTokens,
+			input,
 			usage.OutputTokens,
 			usage.CacheReadTokens,
 			usage.CacheWriteTokens,

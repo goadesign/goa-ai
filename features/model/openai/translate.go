@@ -555,27 +555,33 @@ func translateUsage(usage responses.ResponseUsage, modelID string, modelClass mo
 			),
 		)
 	}
+	if usage.InputTokens > math.MaxInt64-usage.OutputTokens {
+		return model.TokenUsage{}, outputvalidation.New(
+			model.OutputValidationUsage,
+			errors.New("openai: total token usage exceeds the supported integer range"),
+		)
+	}
+	categorized := usage.InputTokens + usage.OutputTokens
 	total := usage.TotalTokens
 	if total == 0 {
-		// The limiter historically estimated load from inclusive input and
-		// output when the provider omitted its total.
-		if usage.InputTokens > math.MaxInt64-usage.OutputTokens {
-			return model.TokenUsage{}, outputvalidation.New(
-				model.OutputValidationUsage,
-				errors.New("openai: total token usage exceeds the supported integer range"),
-			)
-		}
-		total = usage.InputTokens + usage.OutputTokens
+		total = categorized
+	}
+	var unclassified int64
+	if !openAIUsageReported(usage) && total > categorized {
+		// OpenAI's total measures the entire response. Count any part it
+		// reported without assigning it to a missing billing category.
+		unclassified = total - categorized
 	}
 	return model.TokenUsage{
-		Model:            modelID,
-		ModelClass:       modelClass,
-		InputTokens:      int(usage.InputTokens - cached - cacheWrite),
-		OutputTokens:     int(usage.OutputTokens),
-		TotalTokens:      int(total),
-		CacheReadTokens:  int(cached),
-		CacheWriteTokens: int(cacheWrite),
-		ReasoningTokens:  int(reasoning),
+		Model:              modelID,
+		ModelClass:         modelClass,
+		InputTokens:        int(usage.InputTokens - cached - cacheWrite),
+		OutputTokens:       int(usage.OutputTokens),
+		TotalTokens:        int(total),
+		CacheReadTokens:    int(cached),
+		CacheWriteTokens:   int(cacheWrite),
+		ReasoningTokens:    int(reasoning),
+		UnclassifiedTokens: int(unclassified),
 	}, nil
 }
 

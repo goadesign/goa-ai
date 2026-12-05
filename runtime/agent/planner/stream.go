@@ -201,13 +201,14 @@ func addUsage(current, delta model.TokenUsage) model.TokenUsage {
 		current.ModelClass = delta.ModelClass
 	}
 	return model.TokenUsage{
-		Model:            current.Model,
-		ModelClass:       current.ModelClass,
-		InputTokens:      current.InputTokens + delta.InputTokens,
-		OutputTokens:     current.OutputTokens + delta.OutputTokens,
-		TotalTokens:      current.TotalTokens + delta.TotalTokens,
-		CacheReadTokens:  current.CacheReadTokens + delta.CacheReadTokens,
-		CacheWriteTokens: current.CacheWriteTokens + delta.CacheWriteTokens,
-		ReasoningTokens:  current.ReasoningTokens + delta.ReasoningTokens,
+		Model:              current.Model,
+		ModelClass:         current.ModelClass,
+		InputTokens:        current.InputTokens + delta.InputTokens,
+		OutputTokens:       current.OutputTokens + delta.OutputTokens,
+		TotalTokens:        current.TotalTokens + delta.TotalTokens,
+		CacheReadTokens:    current.CacheReadTokens + delta.CacheReadTokens,
+		CacheWriteTokens:   current.CacheWriteTokens + delta.CacheWriteTokens,
+		ReasoningTokens:    current.ReasoningTokens + delta.ReasoningTokens,
+		UnclassifiedTokens: current.UnclassifiedTokens + delta.UnclassifiedTokens,
 	}
 }

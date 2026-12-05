@@ -819,14 +819,15 @@ func fromGenChunk(in *genmodelgateway.StreamChunk) (model.Chunk, error) {
 // toGenUsage converts model.TokenUsage into its Goa-generated wire representation.
 func toGenUsage(u model.TokenUsage) *genmodelgateway.TokenUsage {
 	return &genmodelgateway.TokenUsage{
-		Model:            u.Model,
-		ModelClass:       string(u.ModelClass),
-		InputTokens:      int64(u.InputTokens),
-		OutputTokens:     int64(u.OutputTokens),
-		TotalTokens:      int64(u.TotalTokens),
-		CacheReadTokens:  int64(u.CacheReadTokens),
-		CacheWriteTokens: int64(u.CacheWriteTokens),
-		ReasoningTokens:  int64(u.ReasoningTokens),
+		Model:              u.Model,
+		ModelClass:         string(u.ModelClass),
+		InputTokens:        int64(u.InputTokens),
+		OutputTokens:       int64(u.OutputTokens),
+		TotalTokens:        int64(u.TotalTokens),
+		CacheReadTokens:    int64(u.CacheReadTokens),
+		CacheWriteTokens:   int64(u.CacheWriteTokens),
+		ReasoningTokens:    int64(u.ReasoningTokens),
+		UnclassifiedTokens: int64(u.UnclassifiedTokens),
 	}
 }
 
@@ -859,15 +860,20 @@ func fromGenUsage(in *genmodelgateway.TokenUsage) (model.TokenUsage, error) {
 	if err != nil {
 		return model.TokenUsage{}, err
 	}
+	unclassified, err := int64ToInt(in.UnclassifiedTokens, "usage.unclassified_tokens")
+	if err != nil {
+		return model.TokenUsage{}, err
+	}
 	return model.TokenUsage{
-		Model:            in.Model,
-		ModelClass:       model.ModelClass(in.ModelClass),
-		InputTokens:      inTokens,
-		OutputTokens:     outTokens,
-		TotalTokens:      totalTokens,
-		CacheReadTokens:  cacheRead,
-		CacheWriteTokens: cacheWrite,
-		ReasoningTokens:  reasoning,
+		Model:              in.Model,
+		ModelClass:         model.ModelClass(in.ModelClass),
+		InputTokens:        inTokens,
+		OutputTokens:       outTokens,
+		TotalTokens:        totalTokens,
+		CacheReadTokens:    cacheRead,
+		CacheWriteTokens:   cacheWrite,
+		ReasoningTokens:    reasoning,
+		UnclassifiedTokens: unclassified,
 	}, nil
 }
 

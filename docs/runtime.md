@@ -827,10 +827,11 @@ Prices and any pricing breakdown within those categories depend on the provider.
 | `CacheWriteTokens` | Input the provider wrote to a prompt cache. |
 | `OutputTokens` | Everything the model generated, including reasoning that was not returned as text. |
 | `ReasoningTokens` | The part of `OutputTokens` spent reasoning. It is a breakdown and is never added to a total. |
-| `TotalTokens` | `InputTokens + CacheReadTokens + CacheWriteTokens + OutputTokens` when the provider reports a breakdown. Otherwise, the measured total the provider reported. |
+| `UnclassifiedTokens` | Measured tokens whose input, output, or cache category is unavailable. A search can preserve these tokens alongside classified counts from other requests. |
+| `TotalTokens` | The sum of the disjoint counts, including unclassified tokens. A provider that reports only a total can supply it directly. |
 
-The first four counts are disjoint: every billed token is in exactly one of
-them. For example, a request whose 19,687-token system prompt is read from the
+The four billing categories and the unclassified count are disjoint. For example,
+a request whose 19,687-token system prompt is read from the
 cache, followed by a 31-token question and a 504-token answer of which 363
 tokens were reasoning, reports:
 
@@ -908,8 +909,8 @@ grounding charge, are not part of `TokenUsage`.
   `goa-ai.run-suspension.v15` so a run cannot add old counters to the new
   billing counts. Resolve outstanding suspensions before upgrading and
   deploy all workers together.
-- **Model gateway.** The usage message gains a required `reasoning_tokens`
-  field. Upgrade gateway servers and clients together.
+- **Model gateway.** The usage message gains required `reasoning_tokens` and
+  `unclassified_tokens` fields. Upgrade gateway servers and clients together.
 
 ## OpenAI Adapter Matrix
 

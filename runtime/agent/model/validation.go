@@ -296,7 +296,8 @@ func ValidateCitationsPart(part CitationsPart) error {
 // TotalTokens with the other counts.
 func validateTokenUsage(usage TokenUsage) error {
 	if usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.TotalTokens < 0 ||
-		usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.ReasoningTokens < 0 {
+		usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 ||
+		usage.ReasoningTokens < 0 || usage.UnclassifiedTokens < 0 {
 		return errors.New("model: token usage cannot be negative")
 	}
 	if usage.BilledTokens() == math.MaxInt {

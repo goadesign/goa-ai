@@ -501,12 +501,10 @@ type (
 	// TokenUsage reports the tokens one model invocation was billed for, with
 	// the same meaning on every provider.
 	//
-	// InputTokens, CacheReadTokens, CacheWriteTokens, and OutputTokens are
-	// disjoint: every billed token is counted in exactly one of them, the one
-	// whose price the provider charges for it. ReasoningTokens is a breakdown
-	// of OutputTokens and is never added to a total. Adapters convert provider
-	// counts that overlap, such as an input count that includes cached tokens,
-	// into this shape and leave TotalTokens to the model client.
+	// The input, cache read, cache write, output, and unclassified counts are
+	// disjoint. ReasoningTokens is a breakdown of OutputTokens. Adapters
+	// convert overlapping provider counts into this shape, and the model
+	// client computes the billed total.
 	//
 	// The counts are additive across invocations. The identity fields (Model,
 	// ModelClass) describe the source of one report and are not aggregated by
@@ -550,6 +548,11 @@ type (
 		// reasoning. It is zero when the provider reports no such split, which
 		// does not mean the model did not reason.
 		ReasoningTokens int `json:",omitempty"` //nolint:tagliatelle // Durable usage JSON retains Go field names.
+
+		// UnclassifiedTokens counts measured tokens whose input, output, or
+		// cache category the provider did not report. It preserves those
+		// tokens when several provider requests are combined.
+		UnclassifiedTokens int `json:",omitempty"` //nolint:tagliatelle // Durable usage JSON retains Go field names.
 	}
 
 	// TokenCount reports preflight input-token usage for a model request.
@@ -1189,7 +1192,8 @@ func HasObservedTokenCounts(usage TokenUsage) bool {
 		usage.TotalTokens != 0 ||
 		usage.CacheReadTokens != 0 ||
 		usage.CacheWriteTokens != 0 ||
-		usage.ReasoningTokens != 0
+		usage.ReasoningTokens != 0 ||
+		usage.UnclassifiedTokens != 0
 }
 
 // NewToolDefinitionFromSpec converts a Goa tool specification into the contract

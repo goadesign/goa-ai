@@ -8,12 +8,12 @@ import (
 	"math"
 )
 
-// BilledTokens sums the known billing counts: InputTokens + CacheReadTokens +
-// CacheWriteTokens + OutputTokens. A total-only report has no breakdown to sum.
+// BilledTokens sums the known billing counts, including measured unclassified
+// tokens. A report with only TotalTokens has no breakdown to sum.
 // The sum saturates at the largest int instead of wrapping.
 func (u TokenUsage) BilledTokens() int {
 	sum := u.InputTokens
-	for _, count := range []int{u.CacheReadTokens, u.CacheWriteTokens, u.OutputTokens} {
+	for _, count := range []int{u.CacheReadTokens, u.CacheWriteTokens, u.OutputTokens, u.UnclassifiedTokens} {
 		if count > math.MaxInt-sum {
 			return math.MaxInt
 		}
@@ -35,12 +35,13 @@ func AddTokenUsage(current, delta TokenUsage) (TokenUsage, error) {
 		return TokenUsage{}, err
 	}
 	sum := TokenUsage{
-		InputTokens:      current.InputTokens + delta.InputTokens,
-		OutputTokens:     current.OutputTokens + delta.OutputTokens,
-		TotalTokens:      current.TotalTokens + delta.TotalTokens,
-		CacheReadTokens:  current.CacheReadTokens + delta.CacheReadTokens,
-		CacheWriteTokens: current.CacheWriteTokens + delta.CacheWriteTokens,
-		ReasoningTokens:  current.ReasoningTokens + delta.ReasoningTokens,
+		InputTokens:        current.InputTokens + delta.InputTokens,
+		OutputTokens:       current.OutputTokens + delta.OutputTokens,
+		TotalTokens:        current.TotalTokens + delta.TotalTokens,
+		CacheReadTokens:    current.CacheReadTokens + delta.CacheReadTokens,
+		CacheWriteTokens:   current.CacheWriteTokens + delta.CacheWriteTokens,
+		ReasoningTokens:    current.ReasoningTokens + delta.ReasoningTokens,
+		UnclassifiedTokens: current.UnclassifiedTokens + delta.UnclassifiedTokens,
 	}
 	var overflow string
 	switch {
@@ -56,6 +57,8 @@ func AddTokenUsage(current, delta TokenUsage) (TokenUsage, error) {
 		overflow = "cache write"
 	case sum.ReasoningTokens < current.ReasoningTokens:
 		overflow = "reasoning"
+	case sum.UnclassifiedTokens < current.UnclassifiedTokens:
+		overflow = "unclassified"
 	}
 	if overflow != "" {
 		return TokenUsage{}, fmt.Errorf("%s token usage exceeds the supported integer range", overflow)

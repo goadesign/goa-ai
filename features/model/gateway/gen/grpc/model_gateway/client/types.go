@@ -902,6 +902,9 @@ func validatemodel_5F_gateway_model_5F_gateway_TokenUsage_At_usage(usage *model_
 	if usage.ReasoningTokens == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("reasoning_tokens", "usage"))
 	}
+	if usage.UnclassifiedTokens == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("unclassified_tokens", "usage"))
+	}
 	return
 }
 
@@ -1248,6 +1251,9 @@ func validatemodel_5F_gateway_model_5F_gateway_TokenUsage_Target_retainedUsage_C
 	}
 	if retainedUsage.ReasoningTokens == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("reasoning_tokens", "retained_usage"))
+	}
+	if retainedUsage.UnclassifiedTokens == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("unclassified_tokens", "retained_usage"))
 	}
 	return
 }
@@ -2551,14 +2557,15 @@ func transformProtoModelResponseToModelResponse(v *model_gatewaypb.ModelResponse
 // *modelgateway.TokenUsage from a value of type *model_gatewaypb.TokenUsage.
 func transformProtoTokenUsageToTokenUsage(v *model_gatewaypb.TokenUsage) *modelgateway.TokenUsage {
 	res := &modelgateway.TokenUsage{
-		Model:            *v.Model,
-		ModelClass:       *v.ModelClass,
-		InputTokens:      *v.InputTokens,
-		OutputTokens:     *v.OutputTokens,
-		TotalTokens:      *v.TotalTokens,
-		CacheReadTokens:  *v.CacheReadTokens,
-		CacheWriteTokens: *v.CacheWriteTokens,
-		ReasoningTokens:  *v.ReasoningTokens,
+		Model:              *v.Model,
+		ModelClass:         *v.ModelClass,
+		InputTokens:        *v.InputTokens,
+		OutputTokens:       *v.OutputTokens,
+		TotalTokens:        *v.TotalTokens,
+		CacheReadTokens:    *v.CacheReadTokens,
+		CacheWriteTokens:   *v.CacheWriteTokens,
+		ReasoningTokens:    *v.ReasoningTokens,
+		UnclassifiedTokens: *v.UnclassifiedTokens,
 	}
 
 	return res

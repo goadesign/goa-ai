@@ -688,15 +688,20 @@ func addStreamUsage(current, delta TokenUsage) (TokenUsage, error) {
 	if err != nil {
 		return TokenUsage{}, err
 	}
+	unclassified, err := addStreamTokenCount("unclassified", current.UnclassifiedTokens, delta.UnclassifiedTokens)
+	if err != nil {
+		return TokenUsage{}, err
+	}
 	return TokenUsage{
-		Model:            current.Model,
-		ModelClass:       current.ModelClass,
-		InputTokens:      input,
-		OutputTokens:     output,
-		TotalTokens:      total,
-		CacheReadTokens:  cacheRead,
-		CacheWriteTokens: cacheWrite,
-		ReasoningTokens:  reasoning,
+		Model:              current.Model,
+		ModelClass:         current.ModelClass,
+		InputTokens:        input,
+		OutputTokens:       output,
+		TotalTokens:        total,
+		CacheReadTokens:    cacheRead,
+		CacheWriteTokens:   cacheWrite,
+		ReasoningTokens:    reasoning,
+		UnclassifiedTokens: unclassified,
 	}, nil
 }
 
