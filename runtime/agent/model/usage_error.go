@@ -96,6 +96,21 @@ func billRetainedUsage(err error) error {
 		return err
 	}
 	total := usage.canonicalTotal()
+	if rejected, exact := err.(*OutputValidationError); exact && rejected.rejected != nil { //nolint:errorlint // Retain the exact rejection classification.
+		response := *rejected.rejected
+		response.Usage.TotalTokens = response.Usage.canonicalTotal()
+		if usage.ModelClass != "" {
+			response.Usage.ModelClass = usage.ModelClass
+		}
+		if response.Usage != rejected.rejected.Usage {
+			owned := *rejected
+			owned.cause = rejected
+			owned.rejected = &response
+			owned.usage = usage
+			usage.TotalTokens = total
+			return &owned
+		}
+	}
 	if usage.TotalTokens == total {
 		return err
 	}

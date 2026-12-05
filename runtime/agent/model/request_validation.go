@@ -170,10 +170,12 @@ func (c *RequestContract) ValidateResponse(response *Response) (*Response, error
 	if err != nil {
 		return nil, reject(OutputValidationResponseShape, err, nil)
 	}
+	if owned != nil {
+		c.stampUsage(&owned.Usage)
+	}
 	if kind, err := c.validateOwnedResponse(owned); err != nil {
 		return nil, reject(kind, err, owned)
 	}
-	c.stampUsage(&owned.Usage)
 	return owned, nil
 }
 

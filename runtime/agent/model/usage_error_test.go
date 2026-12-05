@@ -73,6 +73,34 @@ func TestRetainUsageKeepsExactOutputRejection(t *testing.T) {
 	assert.Equal(t, 20, UsageFromError(updated).InputTokens)
 }
 
+func TestBillRetainedUsageNormalizesRejectedResponse(t *testing.T) {
+	contract, err := NewRequestContract(&Request{ModelClass: ModelClassSmall})
+	require.NoError(t, err)
+	response := canonicalTextResponse()
+	response.Usage = TokenUsage{InputTokens: 4, OutputTokens: 8, CacheReadTokens: 3, TotalTokens: 12}
+	rejected := contract.RejectResponse(
+		OutputValidationResponseShape, response, errors.New("untranslatable"),
+	)
+	want := response.Usage
+	want.ModelClass = ModelClassSmall
+	want.TotalTokens = 15
+
+	err = billRetainedUsage(rejected)
+
+	require.ErrorIs(t, err, rejected)
+	var billed *OutputValidationError
+	require.ErrorAs(t, err, &billed)
+	assert.Equal(t, &want, billed.Usage())
+	retained, err := billed.RejectedResponse()
+	require.NoError(t, err)
+	require.NotNil(t, retained)
+	assert.Equal(t, want, retained.Usage)
+	raw, err := rejected.RejectedResponse()
+	require.NoError(t, err)
+	require.NotNil(t, raw)
+	assert.Equal(t, response.Usage, raw.Usage)
+}
+
 func TestAddTokenUsageRejectsOverflowAndInvalidCounts(t *testing.T) {
 	sum, err := AddTokenUsage(
 		TokenUsage{Model: "first", InputTokens: 8, OutputTokens: 2, TotalTokens: 10},

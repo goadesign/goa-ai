@@ -502,6 +502,16 @@ func TestTracedClientCompleteEmitsGenAIAttrs(t *testing.T) {
 	assert.Equal(t, []string{"stop"}, attrs[telemetry.AttrGenAIResponseFinishReasons].AsStringSlice())
 }
 
+func TestModelUsageAttrsOmitsUnknownBreakdown(t *testing.T) {
+	attrs := attrsByKey(modelUsageAttrs(model.TokenUsage{Model: "provider-model", TotalTokens: 17}))
+	assert.Equal(t, "provider-model", attrs[telemetry.AttrGenAIResponseModel].AsString())
+	assert.NotContains(t, attrs, telemetry.AttrGenAIUsageInputTokens)
+	assert.NotContains(t, attrs, telemetry.AttrGenAIUsageOutputTokens)
+	assert.NotContains(t, attrs, telemetry.AttrGenAIUsageCacheReadTokens)
+	assert.NotContains(t, attrs, telemetry.AttrGenAIUsageCacheCreationToken)
+	assert.NotContains(t, attrs, telemetry.AttrGenAIUsageReasoningTokens)
+}
+
 func TestTracedStreamUsesResponseUsageWhenNoUsageChunk(t *testing.T) {
 	t.Parallel()
 

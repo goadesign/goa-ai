@@ -385,7 +385,7 @@ func modelUsageAttrs(usage model.TokenUsage) []attribute.KeyValue {
 	if usage.Model != "" {
 		attrs = append(attrs, telemetry.AttrGenAIResponseModel.String(usage.Model))
 	}
-	if model.HasObservedTokenCounts(usage) {
+	if usage.BilledTokens() != 0 || usage.ReasoningTokens != 0 {
 		// TokenUsage keeps cached input out of InputTokens; the span attribute
 		// counts all input, so the three input counts are added back together.
 		attrs = append(attrs, telemetry.GenAIUsageAttrs(
