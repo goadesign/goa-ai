@@ -884,6 +884,70 @@ func TestValidatedStreamRejectionAccountsForObservedUsageOnce(t *testing.T) {
 	}
 }
 
+// TestValidatedStreamRejectionPreservesOverflowingDelta verifies that when a
+// rejected usage chunk cannot be combined with earlier accepted usage without
+// integer overflow, the stream leaves RejectedUsageDelta intact instead of
+// replacing it with the pre-overflow accumulator.
+func TestValidatedStreamRejectionPreservesOverflowingDelta(t *testing.T) {
+	maxInt := int(^uint(0) >> 1)
+	tests := []struct {
+		name      string
+		chunks    []Chunk
+		wantCause string
+	}{
+		{
+			name: "overflow rejected during stream accumulation",
+			chunks: []Chunk{
+				UsageChunk{Usage: TokenUsage{TotalTokens: maxInt}},
+				UsageChunk{Usage: TokenUsage{TotalTokens: 1}},
+			},
+			wantCause: "total token usage exceeds the supported integer range",
+		},
+		{
+			name: "rejected invalid model usage chunk overflows earlier counts",
+			chunks: []Chunk{
+				UsageChunk{Usage: TokenUsage{Model: "provider-model", TotalTokens: maxInt}},
+				UsageChunk{Usage: TokenUsage{
+					Model:       string(make([]byte, maxTokenUsageModelBytes+1)),
+					TotalTokens: 1,
+				}},
+			},
+			wantCause: "token usage model exceeds",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := &validatedStreamFixture{chunks: tc.chunks}
+			validated := mustValidateStream(t, raw, &Request{})
+			observer := &recordingStreamObserver{}
+			stream, err := validated.Observe(observer)
+			require.NoError(t, err)
+			defer func() { assert.NoError(t, stream.Close()) }()
+
+			firstChunk, err := stream.Recv()
+			require.NoError(t, err)
+			delivered, ok := firstChunk.(UsageChunk)
+			require.True(t, ok)
+
+			secondChunk, err := stream.Recv()
+			require.Nil(t, secondChunk)
+			requireOutputValidationKind(t, err, OutputValidationUsage)
+			require.ErrorContains(t, outputValidationCause(t, err), tc.wantCause)
+			assert.Equal(t, &TokenUsage{TotalTokens: 1}, UsageFromError(err))
+			assert.True(t, UsageIncompleteFromError(err))
+
+			require.Len(t, observer.observations, 2)
+			rejected := observer.observations[1]
+			assert.Nil(t, rejected.Chunk)
+			require.Equal(t, &TokenUsage{TotalTokens: 1}, rejected.RejectedUsageDelta)
+			assert.Nil(t, rejected.RejectedUsageTotal)
+
+			_, overflowErr := AddTokenUsage(delivered.Usage, *rejected.RejectedUsageDelta)
+			require.ErrorContains(t, overflowErr, "total token usage exceeds the supported integer range")
+		})
+	}
+}
+
 func TestValidatedStreamObserveBoundsRejectedUsageEvidence(t *testing.T) {
 	raw := &validatedStreamFixture{
 		chunks: []Chunk{UsageChunk{Usage: TokenUsage{
