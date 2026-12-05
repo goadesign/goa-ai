@@ -892,20 +892,20 @@ grounding charge, are not part of `TokenUsage`.
 ### Upgrading usage consumers
 
 - **OpenAI Responses and Vertex Gemini.** `InputTokens` used to include cached
-  input. It now excludes it. Add `CacheReadTokens` and `CacheWriteTokens` to
-  get the old value.
+  input. It now excludes it. For OpenAI Responses, add `CacheReadTokens` and
+  `CacheWriteTokens` to compare with the previous input count. Vertex Gemini
+  also counts tool-use prompt tokens in `InputTokens`.
 - **Anthropic Messages, including Claude on Vertex and
   `bedrock.NewAnthropic`.** `TotalTokens` used to be input plus output only.
   It now includes cache reads and cache writes.
-- **Vertex Gemini.** Tool-use prompt tokens are now counted in `InputTokens`.
 - **Spans.** `gen_ai.usage.input_tokens` on Claude spans now includes cached
   input, as it already did for OpenAI and Gemini.
 - **Rate limiting.** Token-capacity reconciliation uses the provider's raw
   load estimate. The model client computes billing totals after middleware.
 - **Stored records.** Usage in hook events, run results, and checkpoints keeps
-  its field names and gains `ReasoningTokens`, written only when it is not
-  zero. Records written before the upgrade keep the values they had, including
-  the old provider-specific meanings. Continuation requires
+  its field names and adds `ReasoningTokens` and `UnclassifiedTokens` when
+  their values are nonzero. Records written before the upgrade keep their
+  saved values and provider-specific meanings. Continuation requires
   `goa-ai.run-suspension.v15` so a run cannot add old counters to the new
   billing counts. Resolve outstanding suspensions before upgrading and
   deploy all workers together.
@@ -8899,10 +8899,11 @@ the agent runtime. Generated registry providers send the same host requests
 through registry wire protocol 15; the consumer returns the existing unfinished
 execution outcome. Only the completed branch runs tool-result transforms,
 bounds and server-only data conversion.
-The runtime saves the original tool arguments and opaque state in a version-14
-run suspension, then publishes `await_mcp_input` to the trusted host. The host
-resumes the exact saved suspension with `PendingInputResponse.MCP`, containing
-the tool call ID and a response for each requested input ID. The runtime validates
+The runtime saves the original tool arguments and opaque state in the current
+agent suspension format (`goa-ai.run-suspension.v15`), then publishes
+`await_mcp_input` to the trusted host. The host resumes the exact saved
+suspension with `PendingInputResponse.MCP`, containing the tool call ID and a
+response for each requested input ID. The runtime validates
 the answers and executes the next round of the same call. The model never authors
 transport IDs or server state. A state-only round has an empty request map; the
 host decides when to resume it with an empty response map. An empty request
