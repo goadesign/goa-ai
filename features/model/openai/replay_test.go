@@ -1,6 +1,5 @@
-// These tests use the official SDK with in-memory HTTP responses to prove that
-// stateless requests ask for replay metadata independently of reasoning effort.
-// No provider is contacted and no claim is made about model-generated content.
+// These tests use the official SDK with in-memory HTTP responses to verify
+// which provider output items survive validation and stateless replay.
 package openai
 
 import (
@@ -21,6 +20,9 @@ import (
 	"goa.design/goa-ai/runtime/agent/model"
 )
 
+// replayTestAnswer follows a reasoning item in the ordinary replay fixture.
+const replayTestAnswer = `{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Answer.","annotations":[]}]}`
+
 func TestResponsesSDKStatelessReplay(t *testing.T) {
 	for _, bedrock := range []bool{false, true} {
 		for _, streaming := range []bool{false, true} {
@@ -33,7 +35,7 @@ func TestResponsesSDKStatelessReplay(t *testing.T) {
 							return nil, err
 						}
 						bodies = append(bodies, body)
-						return replayTestResponse(bedrockReasoning, streaming), nil
+						return replayTestResponse(bedrockReasoning+","+replayTestAnswer, streaming), nil
 					}))
 					request := replayTestRequest(thinking)
 					response, err := completeReplayTest(t, client, request, streaming)
@@ -90,13 +92,107 @@ func TestResponsesSDKRejectsEmptyReasoning(t *testing.T) {
 		for _, streaming := range []bool{false, true} {
 			t.Run(fmt.Sprintf("bedrock_%t/stream_%t", bedrock, streaming), func(t *testing.T) {
 				client := newReplayTestClient(t, bedrock, Options{}, bedrockRoundTripFunc(func(*http.Request) (*http.Response, error) {
-					return replayTestResponse(`{"type":"reasoning","id":"rs_empty","summary":[]}`, streaming), nil
+					return replayTestResponse(`{"type":"reasoning","id":"rs_empty","summary":[]},`+replayTestAnswer, streaming), nil
 				}))
 				_, err := completeReplayTest(t, client, replayTestRequest("nil"), streaming)
 				var invalid *model.OutputValidationError
 				require.ErrorAs(t, err, &invalid)
 				assert.Equal(t, model.OutputValidationResponseShape, invalid.Kind())
 				assert.ErrorContains(t, invalid.Unwrap(), "reasoning item has no summary or encrypted content")
+			})
+		}
+	}
+}
+
+// TestResponsesSDKReplaysPastEmptyOutputText uses a complete provider response
+// with an empty message after reasoning and an empty text block in the answer.
+func TestResponsesSDKReplaysPastEmptyOutputText(t *testing.T) {
+	const placeholder = `{"type":"message","id":"msg_empty","role":"assistant","status":"completed","content":[
+		{"type":"output_text","text":"","annotations":[]}
+	]}`
+	const answer = `{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[
+		{"type":"output_text","text":"","annotations":[]},
+		{"type":"output_text","text":" Answer. ","annotations":[]},
+		{"type":"output_text","text":"Source.","annotations":[
+			{"type":"url_citation","url":"https://example.com/guide","title":"Guide","start_index":0,"end_index":7}
+		]}
+	]}`
+	for _, streaming := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream_%t", streaming), func(t *testing.T) {
+			var bodies [][]byte
+			client := newReplayTestClient(t, false, Options{}, bedrockRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				body, err := io.ReadAll(req.Body)
+				if err != nil {
+					return nil, err
+				}
+				bodies = append(bodies, body)
+				return replayTestResponse(bedrockReasoning+","+placeholder+","+answer, streaming), nil
+			}))
+			request := replayTestRequest("nil")
+			response, err := completeReplayTest(t, client, request, streaming)
+			require.NoError(t, err)
+			require.Len(t, response.Content, 1)
+			message := &response.Content[0]
+			assert.Equal(t, []model.Part{
+				model.ThinkingPart{Final: true, Redacted: []byte(`opaque+/=\unchanged`)},
+				model.TextPart{Text: " Answer. "},
+				model.CitationsPart{Text: "Source.", Citations: []model.Citation{
+					{Source: "https://example.com/guide", Title: "Guide"},
+				}},
+			}, message.Parts)
+
+			request.Messages = append(request.Messages, message, &model.Message{
+				Role:  model.ConversationRoleUser,
+				Parts: []model.Part{model.TextPart{Text: "Continue."}},
+			})
+			_, err = completeReplayTest(t, client, request, streaming)
+			require.NoError(t, err)
+			require.Len(t, bodies, 2)
+			var wire struct {
+				Input []json.RawMessage `json:"input"`
+			}
+			require.NoError(t, json.Unmarshal(bodies[1], &wire))
+			require.Len(t, wire.Input, 4)
+			assert.JSONEq(t, bedrockReasoning, string(wire.Input[1]))
+			assert.JSONEq(t, answer, string(wire.Input[2]))
+		})
+	}
+}
+
+// TestResponsesSDKRejectsMissingOutputText distinguishes wire placeholders
+// from malformed text and checks that placeholder-only responses stay invalid.
+func TestResponsesSDKRejectsMissingOutputText(t *testing.T) {
+	const emptyText = `{"type":"output_text","text":"","annotations":[]}`
+	for _, tc := range []struct {
+		name   string
+		before string
+		part   string
+		after  string
+	}{
+		{name: "only_placeholder", part: emptyText},
+		{name: "reasoning_then_placeholder", before: bedrockReasoning + ",", part: emptyText},
+		{name: "missing_text", part: `{"type":"output_text","annotations":[]}`, after: "," + replayTestAnswer},
+		{name: "null_text", part: `{"type":"output_text","text":null,"annotations":[]}`, after: "," + replayTestAnswer},
+		{
+			name: "empty_citation",
+			part: `{"type":"output_text","text":"","annotations":[
+				{"type":"url_citation","url":"https://example.com/guide","title":"Guide","start_index":0,"end_index":0}
+			]}`,
+			after: "," + replayTestAnswer,
+		},
+	} {
+		for _, streaming := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream_%t", tc.name, streaming), func(t *testing.T) {
+				output := tc.before +
+					`{"type":"message","id":"msg_empty","role":"assistant","status":"completed","content":[` +
+					tc.part + "]}" + tc.after
+				client := newReplayTestClient(t, false, Options{}, bedrockRoundTripFunc(func(*http.Request) (*http.Response, error) {
+					return replayTestResponse(output, streaming), nil
+				}))
+				_, err := completeReplayTest(t, client, replayTestRequest("nil"), streaming)
+				var invalid *model.OutputValidationError
+				require.ErrorAs(t, err, &invalid)
+				assert.Equal(t, model.OutputValidationResponseShape, invalid.Kind())
 			})
 		}
 	}
@@ -159,11 +255,13 @@ func completeReplayTest(t *testing.T, client model.Client, request *model.Reques
 	}
 }
 
-func replayTestResponse(reasoning string, streaming bool) *http.Response {
-	body := `{"id":"resp_1","model":"` + bedrockTestModel + `","status":"completed","output":[` + reasoning + `,{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Answer.","annotations":[]}]}],"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}`
+func replayTestResponse(output string, streaming bool) *http.Response {
+	body := `{"id":"resp_1","model":"` + bedrockTestModel + `","status":"completed","output":[` + output +
+		`],"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}`
 	if !streaming {
 		return bedrockJSONResponse(body)
 	}
+	body = strings.ReplaceAll(body, "\n", "")
 	sse := "data: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":" + body + "}\n\ndata: [DONE]\n\n"
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(sse))}
 }

@@ -485,6 +485,15 @@ Streaming adapters for Anthropic, Bedrock, OpenAI Responses, and Vertex enforce 
 2. **Cryptographic Thought Signatures**: When a reasoning model returns signed or redacted thinking, the adapter preserves the exact signature and opaque bytes in `ThinkingPart`. Subsequent requests to the same provider replay those blocks so the provider can verify them across tool turns.
 3. **Explicit Stop Reason and Usage Accounting**: Every valid model stream must close with an explicit `ChunkTypeStop` carrying the canonical stop reason (`end_turn`, `tool_use`, `max_tokens`, `content_filtered`) and reconciled token `Usage` (input, output, cache read, and cache write tokens). Premature EOF without a stop chunk is classified as a transport error.
 
+When the OpenAI Responses API returns an explicit empty text block without
+annotations, the adapter omits that placeholder from the reply a caller sees.
+A message containing only placeholders leaves any preceding reasoning with
+the next output. Both streaming and non-streaming completions retain the
+original provider items for visible messages and reasoning so later requests
+can replay them in order. The model client rejects a reply with no remaining
+assistant content. A placeholder-only answer fails even when the provider
+includes reasoning.
+
 ### Model Clients, Adaptive Rate Limiting, and Capability Gates
 
 - **Adaptive Token-Bucket Rate Limiter (`features/model/middleware`)**: `AdaptiveRateLimiter` wraps any `model.Client` with cluster-coordinated (Pulse `rmap`) or process-local AIMD (Additive Increase / Multiplicative Decrease) token budgeting:
