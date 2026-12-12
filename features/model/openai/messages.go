@@ -551,7 +551,7 @@ func validateOutputMessageAgreement(meta map[string]any, visibleParts []model.Pa
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(translated.Parts, visibleParts) {
+	if len(translated.Parts) == 0 || !reflect.DeepEqual(translated.Parts, visibleParts) {
 		return errors.New("openai: assistant parts diverged from provider output metadata")
 	}
 	return nil

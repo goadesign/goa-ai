@@ -377,9 +377,13 @@ yours. See the [coding-agent workflow](https://goa.design/docs/ai-development/).
 ## Take it to production
 
 Choose model adapters for OpenAI, Anthropic, Amazon Bedrock, Google Vertex AI,
-or a model gateway. [Provider support](docs/runtime.md#model-clients) varies by
-model and API. Optional integrations include MongoDB for memory and prompt
-overrides, and Redis/Pulse for streams and registries.
+or a model gateway. Support varies by model and API. Model adapters validate
+replies and preserve the information needed for follow-up turns.
+[Provider support](docs/runtime.md#model-clients) ·
+[Response validation and replay](DESIGN.md#provider-stream-integrity-contract)
+
+Optional integrations include MongoDB for memory and prompt overrides, and
+Redis/Pulse for streams and registries.
 
 Your application owns planners, service behavior, authorization, side-effect
 idempotency, durable storage, and deployment. Configure the Temporal engine

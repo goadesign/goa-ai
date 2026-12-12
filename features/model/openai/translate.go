@@ -108,6 +108,10 @@ func translateResponse(
 			if err != nil {
 				return nil, err
 			}
+			if len(message.Parts) == 0 {
+				// Keep reasoning in order for the next real output item.
+				continue
+			}
 			appendMessage(message)
 			pendingThinking = nil
 			reasoningRaw = nil
@@ -212,6 +216,8 @@ func openAIOutputLimited(response *responses.Response) bool {
 		response.IncompleteDetails.Reason == openAIMaxOutputTokensReason
 }
 
+// translateAssistantMessage returns no parts for a provider placeholder
+// message. The caller retains any preceding reasoning until real output.
 func translateAssistantMessage(
 	message responses.ResponseOutputMessage,
 	thinking []model.Part,
@@ -222,6 +228,9 @@ func translateAssistantMessage(
 	for _, content := range message.Content {
 		switch actual := content.AsAny().(type) {
 		case responses.ResponseOutputText:
+			if actual.Text == "" && actual.JSON.Text.Valid() && len(actual.Annotations) == 0 {
+				continue
+			}
 			part, err := translateTextContent(actual)
 			if err != nil {
 				return model.Message{}, err
@@ -235,6 +244,9 @@ func translateAssistantMessage(
 				fmt.Errorf("openai: unsupported assistant content item %T", actual),
 			)
 		}
+	}
+	if len(message.Content) > 0 && len(parts) == len(thinking) {
+		return model.Message{}, nil
 	}
 	if len(parts) == 0 {
 		return model.Message{}, outputvalidation.New(
