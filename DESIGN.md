@@ -491,7 +491,8 @@ A message containing only placeholders leaves any preceding reasoning with
 the next output. Both streaming and non-streaming completions retain the
 original provider items for visible messages and reasoning so later requests
 can replay them in order. The model client rejects a reply with no remaining
-assistant content.
+assistant content. A placeholder-only answer fails even when the provider
+includes reasoning.
 
 ### Model Clients, Adaptive Rate Limiting, and Capability Gates
 

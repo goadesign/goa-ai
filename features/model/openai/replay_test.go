@@ -162,26 +162,30 @@ func TestResponsesSDKReplaysPastEmptyOutputText(t *testing.T) {
 // TestResponsesSDKRejectsMissingOutputText distinguishes wire placeholders
 // from malformed text and checks that placeholder-only responses stay invalid.
 func TestResponsesSDKRejectsMissingOutputText(t *testing.T) {
+	const emptyText = `{"type":"output_text","text":"","annotations":[]}`
 	for _, tc := range []struct {
-		name string
-		part string
-		tail string
+		name   string
+		before string
+		part   string
+		after  string
 	}{
-		{name: "only_placeholder", part: `{"type":"output_text","text":"","annotations":[]}`},
-		{name: "missing_text", part: `{"type":"output_text","annotations":[]}`, tail: "," + replayTestAnswer},
-		{name: "null_text", part: `{"type":"output_text","text":null,"annotations":[]}`, tail: "," + replayTestAnswer},
+		{name: "only_placeholder", part: emptyText},
+		{name: "reasoning_then_placeholder", before: bedrockReasoning + ",", part: emptyText},
+		{name: "missing_text", part: `{"type":"output_text","annotations":[]}`, after: "," + replayTestAnswer},
+		{name: "null_text", part: `{"type":"output_text","text":null,"annotations":[]}`, after: "," + replayTestAnswer},
 		{
 			name: "empty_citation",
 			part: `{"type":"output_text","text":"","annotations":[
 				{"type":"url_citation","url":"https://example.com/guide","title":"Guide","start_index":0,"end_index":0}
 			]}`,
-			tail: "," + replayTestAnswer,
+			after: "," + replayTestAnswer,
 		},
 	} {
 		for _, streaming := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream_%t", tc.name, streaming), func(t *testing.T) {
-				output := `{"type":"message","id":"msg_empty","role":"assistant","status":"completed","content":[` +
-					tc.part + "]}" + tc.tail
+				output := tc.before +
+					`{"type":"message","id":"msg_empty","role":"assistant","status":"completed","content":[` +
+					tc.part + "]}" + tc.after
 				client := newReplayTestClient(t, false, Options{}, bedrockRoundTripFunc(func(*http.Request) (*http.Response, error) {
 					return replayTestResponse(output, streaming), nil
 				}))

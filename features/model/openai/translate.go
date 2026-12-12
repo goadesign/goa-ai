@@ -58,9 +58,11 @@ func translateResponse(
 		UsageIncomplete: !reported && observed,
 	}
 	var (
-		pendingThinking []model.Part
-		reasoningRaw    []string
-		thinkingIndex   int
+		pendingThinking    []model.Part
+		reasoningRaw       []string
+		thinkingIndex      int
+		skippedPlaceholder bool
+		hasAnswerOrCall    bool
 	)
 	if search != nil {
 		thinkingIndex = search.thinking
@@ -110,8 +112,10 @@ func translateResponse(
 			}
 			if len(message.Parts) == 0 {
 				// Keep reasoning in order for the next real output item.
+				skippedPlaceholder = true
 				continue
 			}
+			hasAnswerOrCall = hasAnswerOrCall || len(message.Parts) > len(pendingThinking)
 			appendMessage(message)
 			pendingThinking = nil
 			reasoningRaw = nil
@@ -134,6 +138,7 @@ func translateResponse(
 							actual.Name, actual.Name, actual.Namespace))
 				}
 			}
+			hasAnswerOrCall = true
 			appendMessage(model.Message{
 				Role: model.ConversationRoleAssistant,
 				Parts: []model.Part{model.ToolUsePart{
@@ -156,6 +161,7 @@ func translateResponse(
 			if err := search.record(actual); err != nil {
 				return nil, outputvalidation.New(model.OutputValidationResponseShape, err)
 			}
+			hasAnswerOrCall = true
 		default:
 			return nil, outputvalidation.New(
 				model.OutputValidationResponseShape,
@@ -164,6 +170,13 @@ func translateResponse(
 		}
 	}
 	flushThinking()
+	if skippedPlaceholder && !hasAnswerOrCall && len(translated.Content) > 0 {
+		// Reasoning alone cannot stand in for an empty assistant message.
+		return nil, outputvalidation.New(
+			model.OutputValidationResponseShape,
+			errors.New("openai: response contains only reasoning and empty assistant text"),
+		)
+	}
 	if search != nil {
 		search.thinking = thinkingIndex
 	}
