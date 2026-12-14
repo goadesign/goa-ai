@@ -1288,250 +1288,6 @@ func validateInputToolResultOriginal(value *InputToolResult) (err error) {
 			err = goa.MergeErrors(err, goa.MissingFieldError("value.blocks", "[*]"))
 		}
 		if e != nil {
-			if err2 := validateToolContentBlockOriginal2(e); err2 != nil {
-				err = goa.MergeErrors(err, err2)
-			}
-		}
-	}
-
-	if err2 := value.Outcome.Validate(); err2 != nil {
-		err = goa.MergeErrors(err, err2)
-	} else {
-		switch string(value.Outcome.Kind()) {
-		case "failure":
-			actual, _ := value.Outcome.AsFailure()
-			if actual != nil {
-				if err2 := validateInputToolFailureOriginal(actual); err2 != nil {
-					err = goa.MergeErrors(err, err2)
-				}
-			}
-		}
-	}
-
-	return err
-}
-
-// validateToolContentBlockOriginal2 checks the original typed value before JSON conversion.
-func validateToolContentBlockOriginal2(value *toolcontent.ToolContentBlock) (err error) {
-	if value.Content.Kind() == "" {
-		err = goa.MergeErrors(err, goa.MissingFieldError("content", "value"))
-	}
-
-	if err2 := value.Content.Validate(); err2 != nil {
-		err = goa.MergeErrors(err, err2)
-	} else {
-		switch string(value.Content.Kind()) {
-		case "text":
-			actual, _ := value.Content.AsText()
-			if actual != nil {
-				if err2 := validateToolTextContentOriginal2(actual); err2 != nil {
-					err = goa.MergeErrors(err, err2)
-				}
-			}
-		case "image":
-			actual, _ := value.Content.AsImage()
-			if actual != nil {
-				if err2 := validateToolImageContentOriginal2(actual); err2 != nil {
-					err = goa.MergeErrors(err, err2)
-				}
-			}
-		case "audio":
-			actual, _ := value.Content.AsAudio()
-			if actual != nil {
-				if err2 := validateToolAudioContentOriginal2(actual); err2 != nil {
-					err = goa.MergeErrors(err, err2)
-				}
-			}
-		case "resource_link":
-			actual, _ := value.Content.AsResourceLink()
-			if actual != nil {
-				if err2 := validateToolResourceLinkOriginal2(actual); err2 != nil {
-					err = goa.MergeErrors(err, err2)
-				}
-			}
-		case "resource":
-			actual, _ := value.Content.AsResource()
-			if actual != nil {
-				if err2 := validateToolEmbeddedResourceOriginal2(actual); err2 != nil {
-					err = goa.MergeErrors(err, err2)
-				}
-			}
-		}
-	}
-
-	return err
-}
-
-// validateToolTextContentOriginal2 checks the original typed value before JSON conversion.
-func validateToolTextContentOriginal2(value *toolcontent.ToolTextContent) (err error) {
-	if value.Annotations != nil {
-		if err2 := validateToolContentAnnotationsOriginal2(value.Annotations); err2 != nil {
-			err = goa.MergeErrors(err, err2)
-		}
-	}
-	return err
-}
-
-// validateToolContentAnnotationsOriginal2 checks the original typed value before JSON conversion.
-func validateToolContentAnnotationsOriginal2(value *toolcontent.ToolContentAnnotations) (err error) {
-	for _, e := range value.Audience {
-		if !(e == "user" || e == "assistant") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.audience[*]", e, []any{"user", "assistant"}))
-		}
-	}
-	if value.Priority != nil {
-		if *value.Priority < 0 {
-			err = goa.MergeErrors(err, goa.InvalidRangeError("value.priority", *value.Priority, 0, true))
-		}
-		if *value.Priority > 1 {
-			err = goa.MergeErrors(err, goa.InvalidRangeError("value.priority", *value.Priority, 1, false))
-		}
-	}
-	return err
-}
-
-// validateToolImageContentOriginal2 checks the original typed value before JSON conversion.
-func validateToolImageContentOriginal2(value *toolcontent.ToolImageContent) (err error) {
-	if value.Annotations != nil {
-		if err2 := validateToolContentAnnotationsOriginal2(value.Annotations); err2 != nil {
-			err = goa.MergeErrors(err, err2)
-		}
-	}
-	return err
-}
-
-// validateToolAudioContentOriginal2 checks the original typed value before JSON conversion.
-func validateToolAudioContentOriginal2(value *toolcontent.ToolAudioContent) (err error) {
-	if value.Annotations != nil {
-		if err2 := validateToolContentAnnotationsOriginal2(value.Annotations); err2 != nil {
-			err = goa.MergeErrors(err, err2)
-		}
-	}
-	return err
-}
-
-// validateToolResourceLinkOriginal2 checks the original typed value before JSON conversion.
-func validateToolResourceLinkOriginal2(value *toolcontent.ToolResourceLink) (err error) {
-	err = goa.MergeErrors(err, goa.ValidateFormat("value.uri", value.URI, goa.FormatURI))
-	if value.Size != nil {
-		if *value.Size < 0 {
-			err = goa.MergeErrors(err, goa.InvalidRangeError("value.size", *value.Size, 0, true))
-		}
-	}
-	for _, e := range value.Icons {
-		if e == nil {
-			err = goa.MergeErrors(err, goa.MissingFieldError("value.icons", "[*]"))
-		}
-		if e != nil {
-			if err2 := validateToolContentIconOriginal2(e); err2 != nil {
-				err = goa.MergeErrors(err, err2)
-			}
-		}
-	}
-	if value.Annotations != nil {
-		if err2 := validateToolContentAnnotationsOriginal2(value.Annotations); err2 != nil {
-			err = goa.MergeErrors(err, err2)
-		}
-	}
-	return err
-}
-
-// validateToolContentIconOriginal2 checks the original typed value before JSON conversion.
-func validateToolContentIconOriginal2(value *toolcontent.ToolContentIcon) (err error) {
-	err = goa.MergeErrors(err, goa.ValidateFormat("value.src", value.Src, goa.FormatURI))
-	if value.Theme != nil {
-		if !(*value.Theme == "light" || *value.Theme == "dark") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.theme", *value.Theme, []any{"light", "dark"}))
-		}
-	}
-	return err
-}
-
-// validateToolEmbeddedResourceOriginal2 checks the original typed value before JSON conversion.
-func validateToolEmbeddedResourceOriginal2(value *toolcontent.ToolEmbeddedResource) (err error) {
-	if value.Resource.Kind() == "" {
-		err = goa.MergeErrors(err, goa.MissingFieldError("resource", "value"))
-	}
-
-	if err2 := value.Resource.Validate(); err2 != nil {
-		err = goa.MergeErrors(err, err2)
-	} else {
-		switch string(value.Resource.Kind()) {
-		case "text":
-			actual, _ := value.Resource.AsText()
-			if actual != nil {
-				if err2 := validateToolTextResourceOriginal(actual); err2 != nil {
-					err = goa.MergeErrors(err, err2)
-				}
-			}
-		case "blob":
-			actual, _ := value.Resource.AsBlob()
-			if actual != nil {
-				if err2 := validateToolBlobResourceOriginal(actual); err2 != nil {
-					err = goa.MergeErrors(err, err2)
-				}
-			}
-		}
-	}
-
-	if value.Annotations != nil {
-		if err2 := validateToolContentAnnotationsOriginal2(value.Annotations); err2 != nil {
-			err = goa.MergeErrors(err, err2)
-		}
-	}
-	return err
-}
-
-// validateToolTextResourceOriginal checks the original typed value before JSON conversion.
-func validateToolTextResourceOriginal(value *toolcontent.ToolTextResource) (err error) {
-	err = goa.MergeErrors(err, goa.ValidateFormat("value.uri", value.URI, goa.FormatURI))
-	return err
-}
-
-// validateToolBlobResourceOriginal checks the original typed value before JSON conversion.
-func validateToolBlobResourceOriginal(value *toolcontent.ToolBlobResource) (err error) {
-	err = goa.MergeErrors(err, goa.ValidateFormat("value.uri", value.URI, goa.FormatURI))
-	return err
-}
-
-// validateInputToolFailureOriginal checks the original typed value before JSON conversion.
-func validateInputToolFailureOriginal(value *InputToolFailure) (err error) {
-	if !(value.Kind == "invalid_call" || value.Kind == "domain_rejection" || value.Kind == "unavailable" || value.Kind == "rate_limited" || value.Kind == "timeout" || value.Kind == "malformed_result" || value.Kind == "internal") {
-		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.kind", value.Kind, []any{"invalid_call", "domain_rejection", "unavailable", "rate_limited", "timeout", "malformed_result", "internal"}))
-	}
-	if !(value.Action == "correct_call" || value.Action == "replan" || value.Action == "finish") {
-		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.action", value.Action, []any{"correct_call", "replan", "finish"}))
-	}
-	for _, e := range value.Issues {
-		if e == nil {
-			err = goa.MergeErrors(err, goa.MissingFieldError("value.issues", "[*]"))
-		}
-	}
-	return err
-}
-
-// validateRunInputAnswerBranchExternalToolsOriginal checks the original typed value before JSON conversion.
-func validateRunInputAnswerBranchExternalToolsOriginal(value RunInputAnswerBranchExternalTools) (err error) {
-	for _, v := range value {
-		if v != nil {
-			if err2 := validateInputToolResultOriginal2(v); err2 != nil {
-				err = goa.MergeErrors(err, err2)
-			}
-		}
-	}
-	return err
-}
-
-// validateInputToolResultOriginal2 checks the original typed value before JSON conversion.
-func validateInputToolResultOriginal2(value *InputToolResult) (err error) {
-	if value.Outcome.Kind() == "" {
-		err = goa.MergeErrors(err, goa.MissingFieldError("outcome", "value"))
-	}
-	for _, e := range value.Blocks {
-		if e == nil {
-			err = goa.MergeErrors(err, goa.MissingFieldError("value.blocks", "[*]"))
-		}
-		if e != nil {
 			if err2 := validateToolContentBlockOriginal(e); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
@@ -1545,7 +1301,7 @@ func validateInputToolResultOriginal2(value *InputToolResult) (err error) {
 		case "failure":
 			actual, _ := value.Outcome.AsFailure()
 			if actual != nil {
-				if err2 := validateInputToolFailureOriginal2(actual); err2 != nil {
+				if err2 := validateInputToolFailureOriginal(actual); err2 != nil {
 					err = goa.MergeErrors(err, err2)
 				}
 			}
@@ -1704,14 +1460,14 @@ func validateToolEmbeddedResourceOriginal(value *toolcontent.ToolEmbeddedResourc
 		case "text":
 			actual, _ := value.Resource.AsText()
 			if actual != nil {
-				if err2 := validateToolTextResourceOriginal2(actual); err2 != nil {
+				if err2 := validateToolTextResourceOriginal(actual); err2 != nil {
 					err = goa.MergeErrors(err, err2)
 				}
 			}
 		case "blob":
 			actual, _ := value.Resource.AsBlob()
 			if actual != nil {
-				if err2 := validateToolBlobResourceOriginal2(actual); err2 != nil {
+				if err2 := validateToolBlobResourceOriginal(actual); err2 != nil {
 					err = goa.MergeErrors(err, err2)
 				}
 			}
@@ -1726,20 +1482,20 @@ func validateToolEmbeddedResourceOriginal(value *toolcontent.ToolEmbeddedResourc
 	return err
 }
 
-// validateToolTextResourceOriginal2 checks the original typed value before JSON conversion.
-func validateToolTextResourceOriginal2(value *toolcontent.ToolTextResource) (err error) {
+// validateToolTextResourceOriginal checks the original typed value before JSON conversion.
+func validateToolTextResourceOriginal(value *toolcontent.ToolTextResource) (err error) {
 	err = goa.MergeErrors(err, goa.ValidateFormat("value.uri", value.URI, goa.FormatURI))
 	return err
 }
 
-// validateToolBlobResourceOriginal2 checks the original typed value before JSON conversion.
-func validateToolBlobResourceOriginal2(value *toolcontent.ToolBlobResource) (err error) {
+// validateToolBlobResourceOriginal checks the original typed value before JSON conversion.
+func validateToolBlobResourceOriginal(value *toolcontent.ToolBlobResource) (err error) {
 	err = goa.MergeErrors(err, goa.ValidateFormat("value.uri", value.URI, goa.FormatURI))
 	return err
 }
 
-// validateInputToolFailureOriginal2 checks the original typed value before JSON conversion.
-func validateInputToolFailureOriginal2(value *InputToolFailure) (err error) {
+// validateInputToolFailureOriginal checks the original typed value before JSON conversion.
+func validateInputToolFailureOriginal(value *InputToolFailure) (err error) {
 	if !(value.Kind == "invalid_call" || value.Kind == "domain_rejection" || value.Kind == "unavailable" || value.Kind == "rate_limited" || value.Kind == "timeout" || value.Kind == "malformed_result" || value.Kind == "internal") {
 		err = goa.MergeErrors(err, goa.InvalidEnumValueError("value.kind", value.Kind, []any{"invalid_call", "domain_rejection", "unavailable", "rate_limited", "timeout", "malformed_result", "internal"}))
 	}
@@ -1749,6 +1505,18 @@ func validateInputToolFailureOriginal2(value *InputToolFailure) (err error) {
 	for _, e := range value.Issues {
 		if e == nil {
 			err = goa.MergeErrors(err, goa.MissingFieldError("value.issues", "[*]"))
+		}
+	}
+	return err
+}
+
+// validateRunInputAnswerBranchExternalToolsOriginal checks the original typed value before JSON conversion.
+func validateRunInputAnswerBranchExternalToolsOriginal(value RunInputAnswerBranchExternalTools) (err error) {
+	for _, v := range value {
+		if v != nil {
+			if err2 := validateInputToolResultOriginal(v); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
 		}
 	}
 	return err
@@ -1874,60 +1642,10 @@ func validateHostURLParamsOriginal(value *hostinput.HostURLParams) (err error) {
 func validateRunInputRequestBranchExternalToolsOriginal(value RunInputRequestBranchExternalTools) (err error) {
 	for _, v := range value {
 		if v != nil {
-			if err2 := validateInputToolCallOriginal2(v); err2 != nil {
+			if err2 := validateInputToolCallOriginal(v); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
 		}
-	}
-	return err
-}
-
-// validateInputToolCallOriginal2 checks the original typed value before JSON conversion.
-func validateInputToolCallOriginal2(value *InputToolCall) (err error) {
-	if value.Payload == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("payload", "value"))
-	}
-	if value.ResultContract == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("result_contract", "value"))
-	}
-	if value.ResultContract != nil {
-		if err2 := validateInputResultContractOriginal2(value.ResultContract); err2 != nil {
-			err = goa.MergeErrors(err, err2)
-		}
-	}
-	return err
-}
-
-// validateInputResultContractOriginal2 checks the original typed value before JSON conversion.
-func validateInputResultContractOriginal2(value *InputResultContract) (err error) {
-	if value.Bounds != nil {
-		if err2 := validateToolBoundsOriginal2(value.Bounds); err2 != nil {
-			err = goa.MergeErrors(err, err2)
-		}
-	}
-	return err
-}
-
-// validateToolBoundsOriginal2 checks the original typed value before JSON conversion.
-func validateToolBoundsOriginal2(value *registry.ToolBounds) (err error) {
-	if value.Paging != nil {
-		if err2 := validateToolPagingOriginal2(value.Paging); err2 != nil {
-			err = goa.MergeErrors(err, err2)
-		}
-	}
-	return err
-}
-
-// validateToolPagingOriginal2 checks the original typed value before JSON conversion.
-func validateToolPagingOriginal2(value *registry.ToolPaging) (err error) {
-	if value.RetainedFields == nil {
-		err = goa.MergeErrors(err, goa.MissingFieldError("retained_fields", "value"))
-	}
-	if utf8.RuneCountInString(value.CursorField) < 1 {
-		err = goa.MergeErrors(err, goa.InvalidLengthError("value.cursor_field", value.CursorField, utf8.RuneCountInString(value.CursorField), 1, true))
-	}
-	if utf8.RuneCountInString(value.NextCursorField) < 1 {
-		err = goa.MergeErrors(err, goa.InvalidLengthError("value.next_cursor_field", value.NextCursorField, utf8.RuneCountInString(value.NextCursorField), 1, true))
 	}
 	return err
 }

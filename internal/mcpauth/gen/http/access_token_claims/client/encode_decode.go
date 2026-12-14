@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 
 	accesstokenclaims "goa.design/goa-ai/internal/mcpauth/gen/access_token_claims"
 	goahttp "goa.design/goa/v3/http"
@@ -23,6 +24,9 @@ import (
 // set to call the "access_token_claims" service "decode" endpoint
 func (c *Client) BuildDecodeRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: DecodeAccessTokenClaimsPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_token_claims", "decode", u.String(), err)

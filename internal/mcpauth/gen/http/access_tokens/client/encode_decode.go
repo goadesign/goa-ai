@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 
 	accesstokens "goa.design/goa-ai/internal/mcpauth/gen/access_tokens"
@@ -24,6 +25,9 @@ import (
 // to call the "access_tokens" service "code" endpoint
 func (c *Client) BuildCodeRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: CodeAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "code", u.String(), err)
@@ -135,6 +139,9 @@ func DecodeCodeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBod
 // set to call the "access_tokens" service "refresh" endpoint
 func (c *Client) BuildRefreshRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: RefreshAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "refresh", u.String(), err)
@@ -238,6 +245,9 @@ func DecodeRefreshResponse(decoder func(*http.Response) goahttp.Decoder, restore
 // set to call the "access_tokens" service "redeem" endpoint
 func (c *Client) BuildRedeemRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: RedeemAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "redeem", u.String(), err)
@@ -345,6 +355,9 @@ func DecodeRedeemResponse(decoder func(*http.Response) goahttp.Decoder, restoreB
 // set to call the "access_tokens" service "basic" endpoint
 func (c *Client) BuildBasicRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: BasicAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "basic", u.String(), err)
@@ -445,6 +458,9 @@ func DecodeBasicResponse(decoder func(*http.Response) goahttp.Decoder, restoreBo
 // path set to call the "access_tokens" service "basic_code" endpoint
 func (c *Client) BuildBasicCodeRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: BasicCodeAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "basic_code", u.String(), err)
@@ -553,6 +569,9 @@ func DecodeBasicCodeResponse(decoder func(*http.Response) goahttp.Decoder, resto
 // path set to call the "access_tokens" service "basic_refresh" endpoint
 func (c *Client) BuildBasicRefreshRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: BasicRefreshAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "basic_refresh", u.String(), err)
@@ -653,6 +672,9 @@ func DecodeBasicRefreshResponse(decoder func(*http.Response) goahttp.Decoder, re
 // path set to call the "access_tokens" service "basic_redeem" endpoint
 func (c *Client) BuildBasicRedeemRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: BasicRedeemAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "basic_redeem", u.String(), err)
@@ -757,6 +779,9 @@ func DecodeBasicRedeemResponse(decoder func(*http.Response) goahttp.Decoder, res
 // set to call the "access_tokens" service "secret" endpoint
 func (c *Client) BuildSecretRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SecretAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "secret", u.String(), err)
@@ -864,6 +889,9 @@ func DecodeSecretResponse(decoder func(*http.Response) goahttp.Decoder, restoreB
 // path set to call the "access_tokens" service "secret_code" endpoint
 func (c *Client) BuildSecretCodeRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SecretCodeAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "secret_code", u.String(), err)
@@ -979,6 +1007,9 @@ func DecodeSecretCodeResponse(decoder func(*http.Response) goahttp.Decoder, rest
 // path set to call the "access_tokens" service "secret_refresh" endpoint
 func (c *Client) BuildSecretRefreshRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SecretRefreshAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "secret_refresh", u.String(), err)
@@ -1086,6 +1117,9 @@ func DecodeSecretRefreshResponse(decoder func(*http.Response) goahttp.Decoder, r
 // path set to call the "access_tokens" service "secret_redeem" endpoint
 func (c *Client) BuildSecretRedeemRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SecretRedeemAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "secret_redeem", u.String(), err)
@@ -1197,6 +1231,9 @@ func DecodeSecretRedeemResponse(decoder func(*http.Response) goahttp.Decoder, re
 // path set to call the "access_tokens" service "assertion" endpoint
 func (c *Client) BuildAssertionRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: AssertionAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "assertion", u.String(), err)
@@ -1304,6 +1341,9 @@ func DecodeAssertionResponse(decoder func(*http.Response) goahttp.Decoder, resto
 // path set to call the "access_tokens" service "signed_code" endpoint
 func (c *Client) BuildSignedCodeRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SignedCodeAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "signed_code", u.String(), err)
@@ -1419,6 +1459,9 @@ func DecodeSignedCodeResponse(decoder func(*http.Response) goahttp.Decoder, rest
 // path set to call the "access_tokens" service "signed_refresh" endpoint
 func (c *Client) BuildSignedRefreshRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SignedRefreshAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "signed_refresh", u.String(), err)
@@ -1526,6 +1569,9 @@ func DecodeSignedRefreshResponse(decoder func(*http.Response) goahttp.Decoder, r
 // path set to call the "access_tokens" service "signed_redeem" endpoint
 func (c *Client) BuildSignedRedeemRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SignedRedeemAccessTokensPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("access_tokens", "signed_redeem", u.String(), err)
