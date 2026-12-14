@@ -2322,63 +2322,11 @@ func validateRequestedInputJSONValue9(path string, value any, description string
 		if typed[key] == nil {
 			continue
 		}
-		if err := validateRequestedInputJSONValue10(
+		if err := validateInputToolCallJSONValue(
 			generatedJSONChildPath(path, key, true),
 			typed[key], description,
 		); err != nil {
 			return err
-		}
-	}
-	return nil
-}
-
-// validateRequestedInputJSONValue10 checks one value whose JSON shape is fixed by the generated Goa type.
-func validateRequestedInputJSONValue10(path string, value any, description string) error {
-	field := path
-	if field == "" {
-		field = "$payload"
-	}
-	if value == nil {
-		return invalidGeneratedFieldTypeError(field, "object", "null", description)
-	}
-	typed, ok := value.(map[string]any)
-	if !ok {
-		return invalidGeneratedFieldTypeError(field, "object", decodedJSONType(value), description)
-	}
-	keys := make([]string, 0, len(typed))
-	for key := range typed {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		switch key {
-		case "name":
-			if err := validateInputClarificationJSONValue4(
-				generatedJSONChildPath(path, key, false),
-				typed[key], "Exact requested tool name.",
-			); err != nil {
-				return err
-			}
-		case "payload":
-			if err := validateInputClarificationJSONValue2(
-				generatedJSONChildPath(path, key, false),
-				typed[key], "Original tool arguments.",
-			); err != nil {
-				return err
-			}
-		case "result_contract":
-			if err := validateInputQuestionsJSONValue3(
-				generatedJSONChildPath(path, key, false),
-				typed[key], "Saved contract for the submitted result.",
-			); err != nil {
-				return err
-			}
-		default:
-			return unknownJSONFieldError(path, key, []string{
-				"name",
-				"payload",
-				"result_contract",
-			})
 		}
 	}
 	return nil
@@ -3638,29 +3586,8 @@ func checkRequestedInputRunInputRequestExternalToolsValue(in RunInputRequestBran
 		if !utf8.ValidString(string(key0)) {
 			return "", fmt.Errorf("invalid UTF-8 map key")
 		}
-		if suffix, err := checkRequestedInputInputToolCallValue(item0, active); err != nil {
+		if suffix, err := checkInputToolCallInputToolCallValue(item0, active); err != nil {
 			return generatedJSONChildPath("", string(key0), true) + suffix, err
-		}
-	}
-	return "", nil
-}
-
-// checkRequestedInputInputToolCallValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
-func checkRequestedInputInputToolCallValue(in *InputToolCall, active map[any]bool) (string, error) {
-	if in == nil {
-		return "", nil
-	}
-	if active[in] {
-		return "", fmt.Errorf("cyclic Go value")
-	}
-	active[in] = true
-	defer delete(active, in)
-	if in != nil {
-		if !utf8.ValidString(string(in.Name)) {
-			return generatedJSONChildPath("", "name", false), fmt.Errorf("invalid UTF-8")
-		}
-		if suffix, err := checkInputQuestionsInputResultContractValue(in.ResultContract, active); err != nil {
-			return generatedJSONChildPath("", "result_contract", false) + suffix, err
 		}
 	}
 	return "", nil

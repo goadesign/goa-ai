@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 
 	identitygrants "goa.design/goa-ai/internal/mcpauth/gen/identity_grants"
@@ -24,6 +25,9 @@ import (
 // set to call the "identity_grants" service "exchange" endpoint
 func (c *Client) BuildExchangeRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ExchangeIdentityGrantsPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("identity_grants", "exchange", u.String(), err)
@@ -143,6 +147,9 @@ func DecodeExchangeResponse(decoder func(*http.Response) goahttp.Decoder, restor
 // to call the "identity_grants" service "saml" endpoint
 func (c *Client) BuildSamlRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SamlIdentityGrantsPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("identity_grants", "saml", u.String(), err)
@@ -254,6 +261,9 @@ func DecodeSamlResponse(decoder func(*http.Response) goahttp.Decoder, restoreBod
 // path set to call the "identity_grants" service "basic_exchange" endpoint
 func (c *Client) BuildBasicExchangeRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: BasicExchangeIdentityGrantsPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("identity_grants", "basic_exchange", u.String(), err)
@@ -370,6 +380,9 @@ func DecodeBasicExchangeResponse(decoder func(*http.Response) goahttp.Decoder, r
 // path set to call the "identity_grants" service "basic_saml" endpoint
 func (c *Client) BuildBasicSamlRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: BasicSamlIdentityGrantsPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("identity_grants", "basic_saml", u.String(), err)
@@ -478,6 +491,9 @@ func DecodeBasicSamlResponse(decoder func(*http.Response) goahttp.Decoder, resto
 // and path set to call the "identity_grants" service "secret_exchange" endpoint
 func (c *Client) BuildSecretExchangeRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SecretExchangeIdentityGrantsPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("identity_grants", "secret_exchange", u.String(), err)
@@ -601,6 +617,9 @@ func DecodeSecretExchangeResponse(decoder func(*http.Response) goahttp.Decoder, 
 // path set to call the "identity_grants" service "secret_saml" endpoint
 func (c *Client) BuildSecretSamlRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SecretSamlIdentityGrantsPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("identity_grants", "secret_saml", u.String(), err)
@@ -716,6 +735,9 @@ func DecodeSecretSamlResponse(decoder func(*http.Response) goahttp.Decoder, rest
 // and path set to call the "identity_grants" service "signed_exchange" endpoint
 func (c *Client) BuildSignedExchangeRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SignedExchangeIdentityGrantsPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("identity_grants", "signed_exchange", u.String(), err)
@@ -839,6 +861,9 @@ func DecodeSignedExchangeResponse(decoder func(*http.Response) goahttp.Decoder, 
 // path set to call the "identity_grants" service "signed_saml" endpoint
 func (c *Client) BuildSignedSamlRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SignedSamlIdentityGrantsPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("identity_grants", "signed_saml", u.String(), err)

@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 
 	tokenintrospection "goa.design/goa-ai/internal/mcpauth/gen/token_introspection"
@@ -24,6 +25,9 @@ import (
 // to call the "token_introspection" service "read" endpoint
 func (c *Client) BuildReadRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ReadTokenIntrospectionPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("token_introspection", "read", u.String(), err)

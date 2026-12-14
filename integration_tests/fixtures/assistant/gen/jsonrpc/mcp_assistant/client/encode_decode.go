@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 
 	mcpassistant "example.com/assistant/gen/mcp_assistant"
 	"github.com/google/uuid"
@@ -27,6 +28,9 @@ import (
 // and path set to call the "mcp_assistant" service "server/discover" endpoint
 func (c *Client) BuildServerDiscoverRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ServerDiscoverMcpAssistantPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("mcp_assistant", "server/discover", u.String(), err)
@@ -128,6 +132,9 @@ func DecodeServerDiscoverResponse(decoder func(*http.Response) goahttp.Decoder, 
 // path set to call the "mcp_assistant" service "tools/list" endpoint
 func (c *Client) BuildToolsListRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ToolsListMcpAssistantPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("mcp_assistant", "tools/list", u.String(), err)
@@ -256,6 +263,9 @@ func DecodeToolsListResponse(decoder func(*http.Response) goahttp.Decoder, resto
 // path set to call the "mcp_assistant" service "tools/call" endpoint
 func (c *Client) BuildToolsCallRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ToolsCallMcpAssistantPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("mcp_assistant", "tools/call", u.String(), err)
@@ -452,6 +462,9 @@ func DecodeToolsCallResponse(decoder func(*http.Response) goahttp.Decoder, resto
 // path set to call the "mcp_assistant" service "resources/list" endpoint
 func (c *Client) BuildResourcesListRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ResourcesListMcpAssistantPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("mcp_assistant", "resources/list", u.String(), err)
@@ -580,6 +593,9 @@ func DecodeResourcesListResponse(decoder func(*http.Response) goahttp.Decoder, r
 // path set to call the "mcp_assistant" service "resources/read" endpoint
 func (c *Client) BuildResourcesReadRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ResourcesReadMcpAssistantPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("mcp_assistant", "resources/read", u.String(), err)
@@ -770,6 +786,9 @@ func DecodeResourcesReadResponse(decoder func(*http.Response) goahttp.Decoder, r
 // "resources/templates/list" endpoint
 func (c *Client) BuildResourcesTemplatesListRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ResourcesTemplatesListMcpAssistantPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("mcp_assistant", "resources/templates/list", u.String(), err)
@@ -899,6 +918,9 @@ func DecodeResourcesTemplatesListResponse(decoder func(*http.Response) goahttp.D
 // path set to call the "mcp_assistant" service "prompts/list" endpoint
 func (c *Client) BuildPromptsListRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: PromptsListMcpAssistantPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("mcp_assistant", "prompts/list", u.String(), err)
@@ -1027,6 +1049,9 @@ func DecodePromptsListResponse(decoder func(*http.Response) goahttp.Decoder, res
 // path set to call the "mcp_assistant" service "prompts/get" endpoint
 func (c *Client) BuildPromptsGetRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: PromptsGetMcpAssistantPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("mcp_assistant", "prompts/get", u.String(), err)
@@ -1217,6 +1242,9 @@ func DecodePromptsGetResponse(decoder func(*http.Response) goahttp.Decoder, rest
 // "completion/complete" endpoint
 func (c *Client) BuildCompletionCompleteRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: CompletionCompleteMcpAssistantPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("mcp_assistant", "completion/complete", u.String(), err)

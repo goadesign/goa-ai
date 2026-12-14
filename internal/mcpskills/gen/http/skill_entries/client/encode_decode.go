@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 
 	skillentries "goa.design/goa-ai/internal/mcpskills/gen/skill_entries"
 	goahttp "goa.design/goa/v3/http"
@@ -23,6 +24,9 @@ import (
 // set to call the "skill_entries" service "decode" endpoint
 func (c *Client) BuildDecodeRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: DecodeSkillEntriesPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("skill_entries", "decode", u.String(), err)
@@ -91,6 +95,9 @@ func DecodeDecodeResponse(decoder func(*http.Response) goahttp.Decoder, restoreB
 // endpoint
 func (c *Client) BuildDecodeFrontmatterRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: DecodeFrontmatterSkillEntriesPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("POST", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("skill_entries", "decode_frontmatter", u.String(), err)
