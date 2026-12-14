@@ -389,26 +389,26 @@ func checkRetainedImageValue(in *RetainedImage) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkRetainedImageRetainedImageValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkRetainedImageRetainedImageValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkRetainedImageRetainedImageValue checks one generated value on the active path.
-func checkRetainedImageRetainedImageValue(in *RetainedImage, field string, active map[any]bool) error {
+// checkRetainedImageRetainedImageValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkRetainedImageRetainedImageValue(in *RetainedImage, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.ID)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "id", false))
+			return generatedJSONChildPath("", "id", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }

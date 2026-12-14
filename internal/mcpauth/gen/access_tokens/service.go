@@ -1698,41 +1698,41 @@ func checkBearerTokenValue(in *BearerToken) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkBearerTokenBearerTokenValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkBearerTokenBearerTokenValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkBearerTokenBearerTokenValue checks one generated value on the active path.
-func checkBearerTokenBearerTokenValue(in *BearerToken, field string, active map[any]bool) error {
+// checkBearerTokenBearerTokenValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkBearerTokenBearerTokenValue(in *BearerToken, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.AccessToken)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "access_token", false))
+			return generatedJSONChildPath("", "access_token", false), fmt.Errorf("invalid UTF-8")
 		}
 		if !utf8.ValidString(string(in.TokenType)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "token_type", false))
+			return generatedJSONChildPath("", "token_type", false), fmt.Errorf("invalid UTF-8")
 		}
 		if in.Scope != nil {
 			if !utf8.ValidString(string(*in.Scope)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "scope", false))
+				return generatedJSONChildPath("", "scope", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		if in.RefreshToken != nil {
 			if !utf8.ValidString(string(*in.RefreshToken)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "refresh_token", false))
+				return generatedJSONChildPath("", "refresh_token", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkResourceCredentialReadyValue checks text and cycles before conversion.
@@ -1741,34 +1741,34 @@ func checkResourceCredentialReadyValue(in *ResourceCredentialReady) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkResourceCredentialReadyResourceCredentialReadyValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkResourceCredentialReadyResourceCredentialReadyValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkResourceCredentialReadyResourceCredentialReadyValue checks one generated value on the active path.
-func checkResourceCredentialReadyResourceCredentialReadyValue(in *ResourceCredentialReady, field string, active map[any]bool) error {
+// checkResourceCredentialReadyResourceCredentialReadyValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkResourceCredentialReadyResourceCredentialReadyValue(in *ResourceCredentialReady, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
-		if err := checkBearerTokenBearerTokenValue(in.Token, generatedJSONChildPath(field, "token", false), active); err != nil {
-			return err
+		if suffix, err := checkBearerTokenBearerTokenValue(in.Token, active); err != nil {
+			return generatedJSONChildPath("", "token", false) + suffix, err
 		}
 		if !utf8.ValidString(string(in.Obtained)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "obtained", false))
+			return generatedJSONChildPath("", "obtained", false), fmt.Errorf("invalid UTF-8")
 		}
 		if !utf8.ValidString(string(in.Issuance)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "issuance", false))
+			return generatedJSONChildPath("", "issuance", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkResourceCredentialStateValue checks text and cycles before conversion.
@@ -1777,19 +1777,19 @@ func checkResourceCredentialStateValue(in *ResourceCredentialState) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkResourceCredentialStateResourceCredentialStateValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkResourceCredentialStateResourceCredentialStateValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkResourceCredentialStateResourceCredentialStateValue checks one generated value on the active path.
-func checkResourceCredentialStateResourceCredentialStateValue(in *ResourceCredentialState, field string, active map[any]bool) error {
+// checkResourceCredentialStateResourceCredentialStateValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkResourceCredentialStateResourceCredentialStateValue(in *ResourceCredentialState, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
@@ -1798,43 +1798,43 @@ func checkResourceCredentialStateResourceCredentialStateValue(in *ResourceCreden
 			_ = index1
 			_ = item1
 			if !utf8.ValidString(string(item1)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(generatedJSONChildPath(field, "binding", false), strconv.Itoa(index1), true))
+				return generatedJSONChildPath(generatedJSONChildPath("", "binding", false), strconv.Itoa(index1), true), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		for index1, item1 := range in.Requested {
 			_ = index1
 			_ = item1
 			if !utf8.ValidString(string(item1)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(generatedJSONChildPath(field, "requested", false), strconv.Itoa(index1), true))
+				return generatedJSONChildPath(generatedJSONChildPath("", "requested", false), strconv.Itoa(index1), true), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		for index1, item1 := range in.Granted {
 			_ = index1
 			_ = item1
 			if !utf8.ValidString(string(item1)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(generatedJSONChildPath(field, "granted", false), strconv.Itoa(index1), true))
+				return generatedJSONChildPath(generatedJSONChildPath("", "granted", false), strconv.Itoa(index1), true), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		if branch1, ok := in.State.AsReady(); ok {
 			_ = branch1
-			if err := checkResourceCredentialReadyResourceCredentialReadyValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "state", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkResourceCredentialReadyResourceCredentialReadyValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "state", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.State.AsPending(); ok {
 			_ = branch1
-			if err := checkResourceCredentialStatestatePendingValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "state", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkResourceCredentialStatestatePendingValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "state", false), "value", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkResourceCredentialStatestatePendingValue checks one generated value on the active path.
-func checkResourceCredentialStatestatePendingValue(in StateBranchPending, field string, active map[any]bool) error {
+// checkResourceCredentialStatestatePendingValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkResourceCredentialStatestatePendingValue(in StateBranchPending, active map[any]bool) (string, error) {
 	if !utf8.ValidString(string(in)) {
-		return fmt.Errorf("%s: invalid UTF-8", field)
+		return "", fmt.Errorf("invalid UTF-8")
 	}
-	return nil
+	return "", nil
 }

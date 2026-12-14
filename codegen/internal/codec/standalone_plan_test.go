@@ -191,7 +191,7 @@ func TestStandaloneChainEmitsOneTransportDefinitionPerOriginal(t *testing.T) {
 	assert.Equal(t, count, strings.Count(source, "func validatejsonChain"))
 	assert.Equal(t, count+1, strings.Count(source, "path string, value any, description string"))
 	assert.Equal(t, count, strings.Count(source, "Original(value "))
-	assert.Equal(t, count, strings.Count(source, "field string, active map[any]bool"))
+	assert.Equal(t, count, strings.Count(source, "active map[any]bool) (string, error)"))
 	assert.Equal(t, count-1, strings.Count(source, "func encodeChain"))
 	assert.Equal(t, count-1, strings.Count(source, "func decodeChain"))
 	assert.Equal(t, count, strings.Count(source, "func EncodeChain"))

@@ -139,20 +139,34 @@ func TestResolveValidatesOriginalValues(t *testing.T) {
 	wrappedNegative := int64(-4294967295)
 	for _, test := range []struct {
 		name         string
+		want         string
 		set          func(*genregistry.ResolvedToolset)
 		needsWideInt bool
 	}{
-		{name: "negative branch index", needsWideInt: true, set: func(r *genregistry.ResolvedToolset) {
+		{name: "negative branch index", want: "registry resolution:", needsWideInt: true, set: func(r *genregistry.ResolvedToolset) {
 			r.Toolset.Tools[0].ConsumerContract.Payload.Fields[0].Branches = []*genregistry.ToolUnionBranch{{
 				Selection: genregistry.NewToolUnionSelectionUntagged(&genregistry.ToolUntaggedUnionBranch{JSONKind: "object", Index: int(wrappedNegative)}),
 			}}
 		}},
-		{name: "invalid toolset text", set: func(r *genregistry.ResolvedToolset) { r.Toolset.Name = string([]byte{0xff}) }},
-		{name: "invalid tool text", set: func(r *genregistry.ResolvedToolset) { r.Toolset.Tools[0].ConsumerContract.Title = string([]byte{0xff}) }},
-		{name: "missing required paging list", set: func(r *genregistry.ResolvedToolset) {
+		{name: "invalid toolset text", want: `$["toolset"]["name"]: invalid UTF-8`, set: func(r *genregistry.ResolvedToolset) { r.Toolset.Name = string([]byte{0xff}) }},
+		{name: "invalid tag slice text", want: `$["toolset"]["tags"]["1"]: invalid UTF-8`, set: func(r *genregistry.ResolvedToolset) { r.Toolset.Tags = []string{"ok", string([]byte{0xff})} }},
+		{name: "invalid tool text", want: `$["toolset"]["tools"]["0"]["consumer_contract"]["title"]: invalid UTF-8`, set: func(r *genregistry.ResolvedToolset) { r.Toolset.Tools[0].ConsumerContract.Title = string([]byte{0xff}) }},
+		{name: "invalid map key text", want: `$["toolset"]["tools"]["0"]["consumer_contract"]["search"]["terms"]: invalid UTF-8 map key`, set: func(r *genregistry.ResolvedToolset) {
+			r.Toolset.Tools[0].ConsumerContract.Search.Terms = map[string]int{string([]byte{0xff}): 1}
+		}},
+		{name: "invalid nested map slice text", want: `$["toolset"]["tools"]["0"]["consumer_contract"]["meta"]["scope"]["1"]: invalid UTF-8`, set: func(r *genregistry.ResolvedToolset) {
+			r.Toolset.Tools[0].ConsumerContract.Meta = map[string][]string{"scope": {"ok", string([]byte{0xff})}}
+		}},
+		{name: "invalid union branch text", want: `$["toolset"]["tools"]["0"]["consumer_contract"]["payload"]["fields"]["0"]["branches"]["0"]["selection"]["value"]["value"]: invalid UTF-8`, set: func(r *genregistry.ResolvedToolset) {
+			r.Toolset.Tools[0].ConsumerContract.Payload.Fields[0].Branches[0].Selection = genregistry.NewToolUnionSelectionTagged(&genregistry.ToolTaggedUnionBranch{
+				Discriminator: []*genregistry.ToolFieldPathSegment{{Segment: genregistry.NewToolFieldSegmentField("type")}},
+				Value:         string([]byte{0xff}),
+			})
+		}},
+		{name: "missing required paging list", want: "registry resolution:", set: func(r *genregistry.ResolvedToolset) {
 			r.Toolset.Tools[0].ConsumerContract.Bounds.Paging.RetainedFields = nil
 		}},
-		{name: "missing required tools", set: func(r *genregistry.ResolvedToolset) { r.Toolset.Tools = nil }},
+		{name: "missing required tools", want: "registry resolution:", set: func(r *genregistry.ResolvedToolset) { r.Toolset.Tools = nil }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if test.needsWideInt && strconv.IntSize < 64 {
@@ -161,12 +175,31 @@ func TestResolveValidatesOriginalValues(t *testing.T) {
 			registered := testResolution(testDeclaration())
 			test.set(registered)
 			_, err := Resolve(registered)
-			assert.ErrorContains(t, err, "registry resolution:")
+			require.ErrorContains(t, err, "registry resolution:")
+			assert.ErrorContains(t, err, test.want)
 		})
 	}
 	for _, registered := range []*genregistry.ResolvedToolset{nil, {}, {RegistrationToken: strings.Repeat("a", 64)}} {
 		_, err := Resolve(registered)
 		assert.Error(t, err)
+	}
+}
+
+func BenchmarkValidateResolvedToolsetValue(b *testing.B) {
+	const toolCount = 32
+	declarations := make([]*genregistry.ToolSchema, toolCount)
+	for index := range declarations {
+		declaration := testDeclaration()
+		declaration.Name = "records.op_" + strconv.Itoa(index)
+		declaration.ConsumerContract.Bounds = nil
+		declarations[index] = declaration
+	}
+	registered := testResolution(declarations...)
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := genregistry.ValidateResolvedToolsetValue(registered); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 

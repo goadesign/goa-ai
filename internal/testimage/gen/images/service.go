@@ -787,28 +787,28 @@ func checkImageSelectedValue(in *ImageSelected) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkImageSelectedImageSelectedValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkImageSelectedImageSelectedValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkImageSelectedImageSelectedValue checks one generated value on the active path.
-func checkImageSelectedImageSelectedValue(in *ImageSelected, field string, active map[any]bool) error {
+// checkImageSelectedImageSelectedValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkImageSelectedImageSelectedValue(in *ImageSelected, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.ID)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "id", false))
+			return generatedJSONChildPath("", "id", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkImageSelectionValue checks text and cycles before conversion.
@@ -817,28 +817,28 @@ func checkImageSelectionValue(in *ImageSelection) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkImageSelectionImageSelectionValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkImageSelectionImageSelectionValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkImageSelectionImageSelectionValue checks one generated value on the active path.
-func checkImageSelectionImageSelectionValue(in *ImageSelection, field string, active map[any]bool) error {
+// checkImageSelectionImageSelectionValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkImageSelectionImageSelectionValue(in *ImageSelection, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.ID)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "id", false))
+			return generatedJSONChildPath("", "id", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkImageSourceValue checks text and cycles before conversion.
@@ -847,32 +847,32 @@ func checkImageSourceValue(in *ImageSource) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkImageSourceImageSourceValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkImageSourceImageSourceValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkImageSourceImageSourceValue checks one generated value on the active path.
-func checkImageSourceImageSourceValue(in *ImageSource, field string, active map[any]bool) error {
+// checkImageSourceImageSourceValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkImageSourceImageSourceValue(in *ImageSource, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.ID)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "id", false))
+			return generatedJSONChildPath("", "id", false), fmt.Errorf("invalid UTF-8")
 		}
 		if !utf8.ValidString(string(in.Format)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "format", false))
+			return generatedJSONChildPath("", "format", false), fmt.Errorf("invalid UTF-8")
 		}
 		if !utf8.ValidString(string(in.Sha256)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "sha256", false))
+			return generatedJSONChildPath("", "sha256", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
