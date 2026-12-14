@@ -197,14 +197,12 @@ func modelLookupTransportShape(att *goaexpr.AttributeExpr, lookups map[string]*g
 
 	if ut, ok := newAtt.Type.(goaexpr.UserType); ok {
 		inner := goaexpr.DupAtt(ut.Attribute())
-		if len(newAtt.UserExamples) == 0 {
-			newAtt.UserExamples = inner.ExtractUserExamples()
-		}
 		newAtt.Type = inner.Type
 		if newAtt.Validation == nil {
 			newAtt.Validation = inner.Validation
 		}
 	}
+	newAtt.UserExamples = nil
 
 	obj := goaexpr.AsObject(newAtt.Type)
 	for fieldName, lookup := range lookups {
@@ -215,6 +213,17 @@ func modelLookupTransportShape(att *goaexpr.AttributeExpr, lookups map[string]*g
 				named.Attribute = goaexpr.DupAtt(lookup)
 				if named.Attribute.Description == "" {
 					named.Attribute.Description = description
+				}
+				if union, ok := named.Attribute.Type.(*goaexpr.Union); ok && union.Untagged {
+					for _, branch := range union.Values {
+						if branch.Attribute.Description == "" {
+							if description != "" {
+								branch.Attribute.Description = description
+							} else {
+								branch.Attribute.Description = named.Attribute.Description
+							}
+						}
+					}
 				}
 				replaced = true
 				break

@@ -213,19 +213,27 @@ When an agent consumes a provider toolset via `Use`, some provider payload field
 
 ```go
 Use(ProviderToolset, func() {
-    BindInput("update_order_shipping",
-        // Hide account_id from the model schema; resolve it at decode time from execution context.
-        BindField("account_id"),
-        // Replace the provider's complex AddressTarget struct with a model-facing AddressKey string.
-        BindField("destination", func() {
-            Lookup(AddressKey, "address_label", "postal_code")
-        }),
-    )
+    // Hide account_id on one tool; resolve it at decode time from application state.
+    BindInput("update_order_shipping", "account_id")
+
+    // Bind region across every tool in ProviderToolset that declares it, exposing
+    // either one string key or a non-empty list of string keys to the model.
+    BindField("region", func() {
+        Lookup(String, "Region key.", func() {
+            MinLength(1)
+            Example("us-east")
+        })
+        MultiLookup(func() {
+            MaxLength(20)
+            Example([]string{"us-east", "eu-west"})
+        })
+    })
 })
 ```
 
-- **Context-Bound Fields (`BindField("field")`)**: Omitted from the model-facing JSON Schema and consumer payload struct. Before the provider tool executes, the generated `ConsumerInputResolver` populates the field from the verified execution context. Every matched tool receives a dedicated `Bind<Tool>Input` installer using its exact Go field type. When all matched tools share an equivalent Go type layout for the bound field, toolset-wide `Bind<Field>Input` and `Bind<Field>SourceInput` convenience wrappers are generated; when tools declare distinct Go types, toolset-wide wrappers are omitted.
-- **Lookup-Bound Fields (`BindField("field", func() { Lookup(keyType, ...) })`)**: Replaced in the model-facing schema with `keyType` (or inlined key attributes). At decode time, the runtime decodes the model's payload into the consumer-specific struct, invokes the registered typed lookup resolver to translate the model's key into the provider's domain type, and constructs the canonical provider payload via generated `InputBindingTransform` helpers (`codegen/agent/consumer_input_*.go`). When `Lookup` omits a description, each key inherits its own provider field description; an explicit lookup description overrides it. Invalid keys produce field-specific correction guidance from this advertised description, without repeating error messages or runtime lookup-table contents. Every matched tool receives a dedicated `Bind<Tool>Lookup` installer using its exact Go field type. When bound field types are uniform across all matched tools, toolset-wide `Bind<Field>Lookup` and `Bind<Field>SourceLookup` convenience wrappers are generated; when types differ, only per-tool lookup installers are emitted.
+- **Context-Bound Fields (`BindInput(tool, fields...)` and `BindField("field")`)**: Omitted from the model-facing JSON Schema and consumer transport struct. Before the provider tool executes, the generated `PrepareInput` closure populates the field from the application's validated bound copy. Every matched tool receives dedicated `Bind<Tool>Input` and `Bind<Tool>SourceInput` installers using its exact Go field type. When all matched tools share an equivalent Go type layout for a `BindField` declaration, toolset-wide `Bind<Field>Input` and `Bind<Field>SourceInput` convenience wrappers are generated; when tools declare distinct Go types, toolset-wide wrappers are omitted.
+- **Lookup-Bound Fields (`BindField("field", func() { Lookup(String, ...) })`)**: Replaced in the model-facing schema with the declared `String` lookup key attribute. At decode time, the generated codec validates the model's payload against the lookup JSON Schema, resolves the model's string key through the caller-supplied `map[string]<FieldType>` lookup table, and constructs the canonical provider payload. When `Lookup` omits a description, each key inherits its own provider field description; an explicit lookup description overrides it. Unknown keys return a structured `invalid_enum_value` validation error listing the sorted allowed keys, and model-facing recovery guidance uses only the advertised field description without leaking runtime lookup-table contents. Every matched tool receives `Bind<Tool>Lookup` and `Bind<Tool>SourceLookup` installers (plus toolset-wide `Bind<Field>Lookup` and `Bind<Field>SourceLookup` when bound field types are uniform).
+- **Multi-Lookup-Bound Fields (`MultiLookup(fn ...func())` alongside `Lookup`)**: When `MultiLookup` is also declared inside `BindField`, generation keeps emitting the static (`Bind<Tool>Input`) and scalar (`Bind<Tool>Lookup`) installers unchanged and additionally emits `Bind<Tool>MultiLookup` / `Bind<Tool>SourceMultiLookup` (plus toolset-wide `Bind<Field>MultiLookup` / `Bind<Field>SourceMultiLookup` when uniform). The multi-lookup installer requires a non-nil `combine func([]<FieldType>) (<FieldType>, error)` callback and advertises a `oneOf` JSON Schema accepting either the scalar `Lookup` string or a non-empty array of `Lookup` strings (`minItems >= 1`, defaulting to `1`). When the model supplies a string, the decoder resolves that key directly; when the model supplies a string slice, the decoder verifies every key against the lookup table, passes freshly decoded copies of the resolved values to `combine`, validates the combined value against the provider field's Goa constraints, and wraps any `combine` or validation failure into a structured `*tools.ValidationError` for model self-correction. Because `combine` may be invoked both during model-output contract validation and during consumer input preparation, `combine` must be pure, deterministic, and safe for concurrent use, and combination constraints should be stated in the advertised `Lookup` or `MultiLookup` `Description`. When `MultiLookup` is omitted, zero multi-lookup types or installers are emitted.
 - **Context-Injected Strings (`Inject`)**: For tool fields that are simple strings fixed at run start (such as `session_id` or `tenant_id`), `Inject("field_name")` hides the field from the model schema and populates it from `run.Context` via `runtime.ToolCallExecutor` interceptors.
 
 ### Presentation, Server Data, and Text-Only Contracts
@@ -435,6 +443,13 @@ Each turn of an agent workflow invokes the agent's `planner.Planner` implementat
    - `correct_call`: Keeps the failed tool in the advertised catalog and provides a `RetryHint` with field-level schema issues and `InputExample` so the model can fix its arguments on the next turn.
    - `replan`: Removes the failed tool from the next turn's catalog so the model chooses an alternative tool.
    - `finish`: Strips domain tools (preserving only active pagination continuations) and forces the planner to synthesize a final response from the evidence gathered so far.
+
+### Non-Destructive Tool-Result Batch and Turn Compaction
+
+While each individual successful tool result is bounded to `64 KiB` in model-facing transcript state (`transcript.MaxToolResultContentBytes`) and stored untrimmed up to `1 MB` in chunked `ToolResultReceivedEvent` run-log records, large parallel tool batches can exceed run-log delta or model context budgets in aggregate. Goa-AI bounds aggregate successful `ToolResultPart.Content` payloads non-destructively through `runtime/agent/transcript`:
+
+1. **Run-Log Delta Budget (`1,000,000` bytes)**: When a parallel tool batch's `RunLogMessagesAppended` delta exceeds `workflowcodec.MaxRecordPayloadBytes`, `appendUserToolRecordResults` compacts the largest successful `ToolResultPart.Content` values in $O(N)$ linear time via water-filling fair byte shares in a cloned message slice until the delta fits, preserving 1-to-1 `ToolUseID`, `IsError`, `Blocks`, `bounds`, `preview`, scalar summary fields, leading collection items (with `retained_items` truncation counts, or a UTF-8 JSON preview when a single item exceeds the share), and `{"compacted":true,"reason":"turn_input_budget","original_bytes":...}` while leaving `ToolResultReceivedEvent` records untrimmed. The workflow accumulates the union of compacted `ToolUseID`s across rebuild rounds until stable so every compacted result replaces `NextCursor` / `ContinueTool` next-page reminders with current-page compaction guidance, and planning activities drop generated `continue_<hash>` continuation actions whose latest page was compacted so the model recovers omitted items only by re-querying.
+2. **History Compression & Monotonic Context-Window Recovery**: When the newest turn (or `summary + newest`) exceeds `CompressAtMaxInputTokens` or `model.ErrRequestByteCapacity`, `Compress` progressively compacts newest-turn `ToolResultPart.Content` values in at most five bounded `CountTokens` probes per compaction pass (at most two passes when fitting both the newest turn and an added summary) while keeping `HistoryContext` (`HistorySummary`) valid and reusable, and request preparation strips any generated `continue_<hash>` continuation action whose latest page was compacted from `Request.Tools` before sending the request. Historical summary prompts bound quoted successful `ToolResultPart.Content` payloads to `256 KiB` (`4 * transcript.MaxToolResultContentBytes`) and step down locally on `model.ErrRequestByteCapacity` or summary context-window stops without poisoning planner invocation recovery. Forced workflow context-window recovery carries `ContextWindowNewestTurnBytes` across recovery turns so each attempt shrinks strictly below the previous failed attempt's ceiling and terminates once minimal stubs cannot fit.
 
 ### Run Timing and Workflow Continuations
 

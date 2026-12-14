@@ -445,5 +445,331 @@ func TestLookupCorrectionUsesAdvertisedFieldDescription(t *testing.T) {
 	_, err = optional.Payload.Codec.FromJSON([]byte("{\"scope\":\"*\",\"query\":\"active\"}"))
 	require.Error(t, err)
 }
+`
 
+func TestConsumerFieldBindingMultiLookup(t *testing.T) {
+	designFor := func(multi bool) func() {
+		return func() {
+			API("records", func() {})
+			details := Type("DetailsRef", func() {
+				Attribute("code", String, "The selected detail code.", func() { MinLength(1) })
+				Required("code")
+			})
+			scope := Type("ScopeRef", func() {
+				Attribute("name", String, "The selected scope.", func() { MinLength(1) })
+				Attribute("details", details, "Additional scope details.")
+				Required("name")
+			})
+			provider := Toolset("records", func() {
+				Tool("read", "Read records in one or more scopes.", func() {
+					Args(func() {
+						Attribute("scope", scope, "The scope containing the records.")
+						Attribute("query", String, "The requested records.")
+						Attribute("render", Boolean, "Whether to render a card.")
+						Required("scope", "query")
+					})
+					Return(String)
+					UIOnly("render")
+				})
+				Tool("search_optional", "Search records with an optional scope.", func() {
+					Args(func() {
+						Attribute("scope", scope, "Optional scope filter.")
+						Attribute("query", String, "The search query.")
+						Required("query")
+					})
+					Return(String)
+				})
+			})
+			Service("reader", func() {
+				Agent("scalar_only", "Reads one looked-up scope.", func() {
+					Use(provider, func() {
+						BindField("scope", func() {
+							Lookup(String, func() {
+								MinLength(1)
+								Example("North")
+							})
+						})
+					})
+				})
+				if multi {
+					Agent("multi_bound", "Reads one or multiple looked-up scopes.", func() {
+						Use(provider, func() {
+							BindField("scope", func() {
+								Lookup(String, func() {
+									MinLength(1)
+									Example("North")
+								})
+								MultiLookup(func() {
+									MaxLength(50)
+									Example([]string{"North", "South"})
+								})
+							})
+						})
+					})
+				}
+			})
+		}
+	}
+
+	baseline := testhelpers.BuildAndGenerateWithPkg(t, "generated.local/gen", designFor(false))
+	files := testhelpers.BuildAndGenerateWithPkg(t, "generated.local/gen", designFor(true))
+
+	// Partial evaluation check: non-MultiLookup toolset and scalar_only agent output
+	// must be byte-for-byte identical when MultiLookup is not declared on its BindField.
+	for _, file := range baseline {
+		if strings.HasPrefix(file.Path, "gen/reader/toolsets/records/") ||
+			strings.HasPrefix(file.Path, "gen/reader/agents/scalar_only/") {
+			assert.Equal(
+				t,
+				sha256.Sum256([]byte(fileContent(t, baseline, file.Path))),
+				sha256.Sum256([]byte(fileContent(t, files, file.Path))),
+				"non-MultiLookup output changed: %s",
+				file.Path,
+			)
+		}
+	}
+	scalarBindingSrc := fileContent(t, files, "gen/reader/agents/scalar_only/records/inputbinding/binding.go")
+	assert.NotContains(t, scalarBindingSrc, "MultiLookup")
+
+	catalog := readSchemaCatalogs(t, files)["reader.multi_bound"]
+	var provider catalogTool
+	for _, tool := range catalog.Tools {
+		if tool.ID == "records.read" {
+			provider = tool
+		}
+	}
+	require.NotNil(t, provider.InputBinding)
+	require.NotNil(t, provider.InputBinding.LookupPayload)
+	require.NotNil(t, provider.InputBinding.MultiLookupPayload)
+	require.NotNil(t, provider.InputBinding.MultiLookupTextOnlyPayload)
+	assert.Contains(t, string(provider.InputBinding.MultiLookupPayload.Schema), `"oneOf"`)
+	assert.Contains(t, string(provider.InputBinding.MultiLookupPayload.Schema), `"minItems": 1`)
+	assert.Contains(t, string(provider.InputBinding.MultiLookupPayload.Schema), `"maxItems": 50`)
+
+	root := writeGeneratedModuleKeepingGen(t, files)
+	require.NoError(t, os.WriteFile(
+		filepath.Join(root, "gen/reader/agents/multi_bound/records/inputbinding/multi_lookup_test.go"),
+		[]byte(consumerMultiLookupBehaviorTest),
+		0600,
+	))
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	runGeneratedGoTestCommand(
+		t,
+		root,
+		exec.CommandContext(ctx, "go", "test", "-mod=mod", "-race", "-count=1", "./gen/reader/agents/multi_bound/records/inputbinding"),
+	)
+}
+
+const consumerMultiLookupBehaviorTest = `package inputbinding
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	genmultibound "generated.local/gen/reader/agents/multi_bound"
+	"generated.local/gen/reader/toolsets/records"
+	"goa.design/goa-ai/runtime/agent/model"
+	"goa.design/goa-ai/runtime/agent/planner"
+	"goa.design/goa-ai/runtime/agent/rawjson"
+	"goa.design/goa-ai/runtime/agent/runtime"
+	"goa.design/goa-ai/runtime/agent/tools"
+)
+
+type stubPlanner struct{}
+
+func (*stubPlanner) PlanStart(context.Context, *planner.PlanInput) (*planner.PlanResult, error) {
+	return nil, nil
+}
+
+func (*stubPlanner) PlanResume(context.Context, *planner.PlanResumeInput) (*planner.PlanResult, error) {
+	return nil, nil
+}
+
+func combineScopes(items []*records.ScopeRef) (*records.ScopeRef, error) {
+	names := make([]string, 0, len(items))
+	codes := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.Name == "all-scopes" && len(items) > 1 {
+			return nil, errors.New("wildcard '*' cannot be combined with named scopes")
+		}
+		// Mutate incoming item and nested struct to prove captured table isolation.
+		origName := item.Name
+		item.Name = "mutated-by-combine"
+		names = append(names, origName)
+		if item.Details != nil {
+			origCode := item.Details.Code
+			item.Details.Code = "mutated-detail"
+			codes = append(codes, origCode)
+		}
+	}
+	return &records.ScopeRef{
+		Name:    strings.Join(names, "+"),
+		Details: &records.DetailsRef{Code: strings.Join(codes, "+")},
+	}, nil
+}
+
+func TestMultiLookupRequiresCombineAndPreservesStaticAndScalarBinders(t *testing.T) {
+	table := map[string]*records.ScopeRef{
+		"North": {Name: "north-id", Details: &records.DetailsRef{Code: "n1"}},
+		"South": {Name: "south-id", Details: &records.DetailsRef{Code: "s1"}},
+	}
+
+	_, err := prepareReadMultiLookup(records.SpecRead(), table, nil)
+	require.ErrorContains(t, err, "combine function is required")
+
+	// Consumers can still install static or scalar-only bindings on individual tools.
+	staticSpec, err := prepareReadInput(records.SpecRead(), table["North"])
+	require.NoError(t, err)
+	assert.NotContains(t, string(staticSpec.Payload.Schema), "\"scope\"")
+
+	scalarSpec, err := prepareReadLookup(records.SpecRead(), table)
+	require.NoError(t, err)
+	assert.NotContains(t, string(scalarSpec.Payload.Schema), "\"oneOf\"")
+
+	// Toolset-wide BindScopeMultiLookup and per-tool binders wire directly into
+	// the generated agent config PrepareInputs callback.
+	cfg := genmultibound.MultiBoundAgentConfig{
+		Planner: &stubPlanner{},
+		PrepareInputs: func(_ context.Context, catalog *runtime.RegistryCatalog) error {
+			return BindScopeMultiLookup(catalog, table, combineScopes)
+		},
+	}
+	require.NoError(t, cfg.Validate())
+	var _ func(*runtime.RegistryCatalog, map[string]*records.ScopeRef, func([]*records.ScopeRef) (*records.ScopeRef, error)) error = BindReadMultiLookup
+	var _ func(*runtime.RegistryCatalog, map[string]*records.ScopeRef, func([]*records.ScopeRef) (*records.ScopeRef, error)) error = BindSearchOptionalMultiLookup
+}
+
+func TestMultiLookupSchemaScalarSliceErrorsAndModelCorrection(t *testing.T) {
+	table := map[string]*records.ScopeRef{
+		"*":     {Name: "all-scopes", Details: &records.DetailsRef{Code: "all"}},
+		"South": {Name: "south-id", Details: &records.DetailsRef{Code: "s1"}},
+		"North": {Name: "north-id", Details: &records.DetailsRef{Code: "n1"}},
+	}
+	bound, err := prepareReadMultiLookup(records.SpecRead(), table, combineScopes)
+	require.NoError(t, err)
+
+	// Verify oneOf schema shape and inherited provider field description.
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal(bound.Payload.Schema, &schema))
+	props := schema["properties"].(map[string]any)
+	scopeSchema := props["scope"].(map[string]any)
+	assert.Equal(t, "The scope containing the records.", scopeSchema["description"])
+	oneOf := scopeSchema["oneOf"].([]any)
+	require.Len(t, oneOf, 2)
+	scalarBranch := oneOf[0].(map[string]any)
+	assert.Equal(t, "string", scalarBranch["type"])
+	assert.Equal(t, float64(1), scalarBranch["minLength"])
+	assert.Equal(t, "North", scalarBranch["example"])
+	arrayBranch := oneOf[1].(map[string]any)
+	assert.Equal(t, "array", arrayBranch["type"])
+	assert.Equal(t, float64(1), arrayBranch["minItems"])
+	assert.Equal(t, float64(50), arrayBranch["maxItems"])
+	assert.Equal(t, []any{"North", "South"}, arrayBranch["example"])
+
+	// 1. Scalar lookup resolves directly.
+	decodedScalar, err := bound.Payload.Codec.FromJSON([]byte("{\"scope\":\"North\",\"query\":\"active\",\"render\":true}"))
+	require.NoError(t, err)
+	completeScalar, err := bound.PrepareInput(decodedScalar)
+	require.NoError(t, err)
+	valScalar, err := records.ReadPayloadCodec().FromJSON(completeScalar)
+	require.NoError(t, err)
+	assert.Equal(t, "north-id", valScalar.Scope.Name)
+	assert.Equal(t, "n1", valScalar.Scope.Details.Code)
+
+	// 2. Multi-key slice lookup resolves all keys, deep-copies items, and combines.
+	for range 2 {
+		decodedMulti, err := bound.Payload.Codec.FromJSON([]byte("{\"scope\":[\"North\",\"South\"],\"query\":\"active\"}"))
+		require.NoError(t, err)
+		completeMulti, err := bound.PrepareInput(decodedMulti)
+		require.NoError(t, err)
+		valMulti, err := records.ReadPayloadCodec().FromJSON(completeMulti)
+		require.NoError(t, err)
+		assert.Equal(t, "north-id+south-id", valMulti.Scope.Name)
+		assert.Equal(t, "n1+s1", valMulti.Scope.Details.Code)
+	}
+
+	// 3. Text-only spec strips UIOnly fields while keeping scalar and multi-lookup decoding.
+	textSpec := bound.ForTextOnly()
+	assert.NotContains(t, string(textSpec.Payload.Schema), "\"render\"")
+	decodedText, err := textSpec.Payload.Codec.FromJSON([]byte("{\"scope\":[\"South\",\"North\"],\"query\":\"active\"}"))
+	require.NoError(t, err)
+	completeText, err := textSpec.PrepareInput(decodedText)
+	require.NoError(t, err)
+	valText, err := records.ReadPayloadCodec().FromJSON(completeText)
+	require.NoError(t, err)
+	assert.Equal(t, "south-id+north-id", valText.Scope.Name)
+	assert.False(t, *valText.Render)
+
+	// 4. Unknown key in scalar and in slice returns invalid_enum_value with sorted Allowed.
+	for _, badJSON := range []string{
+		"{\"scope\":\"West\",\"query\":\"active\"}",
+		"{\"scope\":[\"North\",\"West\"],\"query\":\"active\"}",
+	} {
+		_, err := bound.Payload.Codec.FromJSON([]byte(badJSON))
+		var verr *tools.ValidationError
+		require.ErrorAs(t, err, &verr)
+		issues := verr.Issues()
+		require.Len(t, issues, 1)
+		assert.Equal(t, "scope", issues[0].Field)
+		assert.Equal(t, "invalid_enum_value", issues[0].Constraint)
+		assert.Equal(t, []string{"*", "North", "South"}, issues[0].Allowed)
+	}
+
+	// 5. Combine error and invalid combined value both propagate as *tools.ValidationError
+	// and produce safe model self-correction through model.NewRequestContract.
+	def, err := model.NewToolDefinitionFromSpec(bound)
+	require.NoError(t, err)
+	contract, err := model.NewRequestContract(&model.Request{Tools: []*model.ToolDefinition{def}})
+	require.NoError(t, err)
+
+	checkRejection := func(payload string, wantContains string) {
+		resp := &model.Response{
+			StopReason: "tool_use",
+			Content: []model.Message{{
+				Role: model.ConversationRoleAssistant,
+				Parts: []model.Part{model.ToolUsePart{
+					ID:    "call-1",
+					Name:  string(bound.Name),
+					Input: rawjson.Message(payload),
+				}},
+			}},
+		}
+		_, err := contract.ValidateResponse(resp)
+		var outErr *model.OutputValidationError
+		require.ErrorAs(t, err, &outErr)
+		assert.Contains(t, outErr.RecoveryCorrection(), wantContains)
+		assert.Contains(t, outErr.RecoveryCorrection(), "The scope containing the records.")
+	}
+
+	checkRejection("{\"scope\":[],\"query\":\"active\"}", "Field \"scope\" must contain at least 1 items.")
+	checkRejection("{\"scope\":[\"*\",\"North\"],\"query\":\"active\"}", "Field \"scope\" must match its advertised input contract.")
+	checkRejection("{\"scope\":[\"North\",\"West\"],\"query\":\"active\"}", "Field \"scope\" must use an allowed value.")
+
+	// Invalid combined value returned by combine is caught by bound-value validation.
+	badCombineSpec, err := prepareReadMultiLookup(records.SpecRead(), table, func([]*records.ScopeRef) (*records.ScopeRef, error) {
+		return &records.ScopeRef{}, nil
+	})
+	require.NoError(t, err)
+	_, err = badCombineSpec.Payload.Codec.FromJSON([]byte("{\"scope\":[\"North\",\"South\"],\"query\":\"active\"}"))
+	var verr *tools.ValidationError
+	require.ErrorAs(t, err, &verr)
+
+	// 6. Optional MultiLookup field supports omission, scalar, and slice.
+	optSpec, err := prepareSearchOptionalMultiLookup(records.SpecSearchOptional(), table, combineScopes)
+	require.NoError(t, err)
+	omitted, err := optSpec.Payload.Codec.FromJSON([]byte("{\"query\":\"documents\"}"))
+	require.NoError(t, err)
+	omittedComplete, err := optSpec.PrepareInput(omitted)
+	require.NoError(t, err)
+	omittedVal, err := records.SearchOptionalPayloadCodec().FromJSON(omittedComplete)
+	require.NoError(t, err)
+	assert.Nil(t, omittedVal.Scope)
+	assert.Equal(t, "documents", omittedVal.Query)
+}
 `

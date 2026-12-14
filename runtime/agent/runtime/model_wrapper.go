@@ -121,8 +121,9 @@ func newRequestConfiguredClient(
 	agentID agent.Ident,
 	canonical []*model.Message,
 	saved *api.HistoryContext,
+	continuationActions []continuationAction,
 ) model.Client {
-	if thinking == nil && !cache.AfterSystem && !cache.AfterTools && history == nil {
+	if thinking == nil && !cache.AfterSystem && !cache.AfterTools && history == nil && len(continuationActions) == 0 {
 		return inner
 	}
 	client, err := model.WithRequestPreparation(inner, func(ctx context.Context, req *model.Request) (context.Context, *model.Request, error) {
@@ -138,6 +139,7 @@ func newRequestConfiguredClient(
 			ctx = preparedCtx
 			req.Messages = messages
 		}
+		filterCompactedRequestTools(req, continuationActions)
 		if fromPolicy {
 			// Mark only this call's context. History preparation above keeps
 			// the unmarked context for the summary calls it makes.

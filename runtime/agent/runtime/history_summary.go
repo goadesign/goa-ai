@@ -46,12 +46,22 @@ func historySummarySource(messages []*model.Message, count int, policy string) (
 // and its order among the retained messages. The summary follows leading
 // instructions, exactly as it does for a newly generated summary.
 func historySummaryMessages(messages []*model.Message, summary *HistorySummary) ([]*model.Message, error) {
+	systemEnd, turns, keepStart, err := historySummarySelection(messages, summary)
+	if err != nil {
+		return nil, err
+	}
+	return assembleHistorySummaryMessages(messages[:systemEnd], turns, keepStart, summary), nil
+}
+
+// historySummarySelection validates a summary's source and replacement lengths
+// against complete older turn boundaries in messages.
+func historySummarySelection(messages []*model.Message, summary *HistorySummary) (int, []turn, int, error) {
 	if summary.SourceMessages <= 0 || summary.ReplacedMessages <= 0 ||
 		summary.ReplacedMessages > summary.SourceMessages {
-		return nil, errors.New("runtime: history summary requires positive source and replaced prefix lengths with replaced <= source")
+		return 0, nil, 0, errors.New("runtime: history summary requires positive source and replaced prefix lengths with replaced <= source")
 	}
 	if summary.PolicyFingerprint == "" {
-		return nil, errors.New("runtime: history summary requires a policy fingerprint")
+		return 0, nil, 0, errors.New("runtime: history summary requires a policy fingerprint")
 	}
 	systemEnd := systemPrefixEnd(messages)
 	turns := parseTurns(messages[systemEnd:])
@@ -67,15 +77,21 @@ func historySummaryMessages(messages []*model.Message, summary *HistorySummary) 
 		}
 	}
 	if !covered || keepStart < 0 {
-		return nil, fmt.Errorf(
+		return 0, nil, 0, fmt.Errorf(
 			"runtime: history summary source (%d) and replaced prefix (%d) must end at complete older turns",
 			summary.SourceMessages, summary.ReplacedMessages,
 		)
 	}
-	prefix := make([]*model.Message, 0, systemEnd+1)
-	prefix = append(prefix, messages[:systemEnd]...)
+	return systemEnd, turns, keepStart, nil
+}
+
+// assembleHistorySummaryMessages inserts summary after leading system messages
+// and retains complete turns starting at keepStart alongside all system messages.
+func assembleHistorySummaryMessages(leadingSystem []*model.Message, turns []turn, keepStart int, summary *HistorySummary) []*model.Message {
+	prefix := make([]*model.Message, 0, len(leadingSystem)+1)
+	prefix = append(prefix, leadingSystem...)
 	prefix = append(prefix, &summary.Message)
-	return requestShape(prefix, turns, keepStart), nil
+	return requestShape(prefix, turns, keepStart)
 }
 
 // historyConversationCount measures the source and replacement prefixes in

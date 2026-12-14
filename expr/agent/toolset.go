@@ -79,8 +79,9 @@ type (
 	// FieldBindingExpr identifies a top-level field supplied or resolved by one
 	// consumer across every tool in a used toolset that declares the field.
 	FieldBindingExpr struct {
-		Field  string
-		Lookup *goaexpr.AttributeExpr
+		Field       string
+		Lookup      *goaexpr.AttributeExpr
+		MultiLookup *goaexpr.AttributeExpr
 	}
 )
 

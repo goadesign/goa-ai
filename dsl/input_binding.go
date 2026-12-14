@@ -61,12 +61,20 @@ func BindInput(tool string, fields ...string) {
 // application-supplied value. When Lookup is declared inside fn, generation also
 // emits lookup helpers that expose the declared key attribute to the model and
 // resolve the model's key through a caller-supplied lookup table at decode time.
+// When MultiLookup is also declared inside fn, generation additionally emits
+// multi-lookup helpers whose model schema accepts either one lookup key string or
+// a non-empty array of lookup key strings and combines resolved values through a
+// caller-supplied function.
 //
 //	Use(Records, func() {
 //	    BindField("scope", func() {
 //	        Lookup(String, "Exact scope name.", func() {
 //	            MinLength(1)
 //	            Example("North")
+//	        })
+//	        MultiLookup(func() {
+//	            MaxLength(50)
+//	            Example([]string{"North", "South"})
 //	        })
 //	    })
 //	})
@@ -92,6 +100,15 @@ func BindField(field string, fn ...func()) {
 	binding := &agentsexpr.FieldBindingExpr{Field: field}
 	if len(fn) == 1 && fn[0] != nil {
 		eval.Execute(fn[0], binding)
+	}
+	if binding.MultiLookup != nil {
+		if binding.Lookup == nil {
+			eval.ReportError("MultiLookup requires Lookup in the same BindField")
+			return
+		}
+		if arr := goaexpr.AsArray(binding.MultiLookup.Type); arr != nil && binding.Lookup.Validation != nil {
+			arr.ElemType.Validation = binding.Lookup.Validation.Dup()
+		}
 	}
 	current.FieldBindings = append(current.FieldBindings, binding)
 }
@@ -121,6 +138,51 @@ func Lookup(keyType any, args ...any) {
 		return
 	}
 	binding.Lookup = att
+}
+
+// MultiLookup extends a Lookup-bound field so a consuming application may also
+// bind a multi-key lookup table and combination callback. When installed via the
+// generated Bind<Tool>MultiLookup or Bind<Field>MultiLookup helper, the model
+// schema advertises oneOf between the scalar Lookup string and a non-empty array
+// of Lookup strings. Optional DSL functions configure the array variant's
+// Description, Example, MinLength (>= 1; defaults to 1), and MaxLength.
+func MultiLookup(fn ...func()) {
+	binding, ok := eval.Current().(*agentsexpr.FieldBindingExpr)
+	if !ok {
+		eval.ReportError("MultiLookup must appear inside BindField")
+		return
+	}
+	if binding.MultiLookup != nil {
+		eval.ReportError("MultiLookup can only be declared once per BindField")
+		return
+	}
+	if len(fn) > 1 {
+		eval.TooManyArgError()
+		return
+	}
+	att := &goaexpr.AttributeExpr{
+		Type: &goaexpr.Array{
+			ElemType: &goaexpr.AttributeExpr{Type: goaexpr.String},
+		},
+	}
+	if len(fn) == 1 && fn[0] != nil {
+		eval.Execute(fn[0], att)
+	}
+	if att.Validation == nil {
+		att.Validation = &goaexpr.ValidationExpr{}
+	}
+	if att.Validation.MinLength == nil {
+		minItems := 1
+		att.Validation.MinLength = &minItems
+	} else if *att.Validation.MinLength < 1 {
+		eval.ReportError("MultiLookup MinLength must be at least 1")
+		return
+	}
+	if att.Validation.MaxLength != nil && *att.Validation.MaxLength < *att.Validation.MinLength {
+		eval.ReportError("MultiLookup MaxLength cannot be less than MinLength")
+		return
+	}
+	binding.MultiLookup = att
 }
 
 func validateUseToolsetBinding(caller string) (*agentsexpr.ToolsetExpr, bool) {

@@ -6,6 +6,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -13,23 +14,35 @@ import (
 	"goa.design/goa-ai/runtime/agent/internal/outputcontract"
 	"goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/planner"
+	"goa.design/goa-ai/runtime/agent/transcript"
 )
 
-type requiredHistoryCompactionKey struct{}
+type (
+	requiredHistoryCompactionKey struct{}
+
+	requiredHistoryCompaction struct {
+		priorNewestTurnBytes *int
+	}
+)
 
 const contextWindowStopReason = "model_context_window_exceeded"
 
 // requireHistoryCompaction marks only this recovery request for the existing
-// policy and verifies that it replaced older evidence with a summary.
-func requireHistoryCompaction(policy HistoryPolicy) HistoryPolicy {
+// policy and verifies that it replaced older evidence with a summary or
+// compacted newest-turn tool results strictly below the previous failed attempt.
+func requireHistoryCompaction(policy HistoryPolicy, priorNewestTurnBytes *int) HistoryPolicy {
+	var ceiling *int
+	if priorNewestTurnBytes != nil {
+		copied := *priorNewestTurnBytes
+		ceiling = &copied
+	}
 	return func(ctx context.Context, request *model.Request, counter model.TokenCounter, prior *HistorySummary) (HistoryResult, error) {
-		ctx = context.WithValue(ctx, requiredHistoryCompactionKey{}, true)
+		ctx = context.WithValue(ctx, requiredHistoryCompactionKey{}, requiredHistoryCompaction{
+			priorNewestTurnBytes: ceiling,
+		})
 		result, err := policy(ctx, request, counter, prior)
 		if err != nil {
 			return HistoryResult{}, err
-		}
-		if result.Summary == nil || (prior != nil && result.Summary.ReplacedMessages <= prior.ReplacedMessages) {
-			return HistoryResult{}, errors.New("context-window recovery requires a summary replacing additional older messages")
 		}
 		previous := *request
 		if prior != nil {
@@ -38,7 +51,32 @@ func requireHistoryCompaction(policy HistoryPolicy) HistoryPolicy {
 				return HistoryResult{}, err
 			}
 		}
-		if err := verifyHistoryCompaction(ctx, counter, &previous, result.Messages); err != nil {
+		summarizedAdditional := result.Summary != nil && (prior == nil || result.Summary.ReplacedMessages > prior.ReplacedMessages)
+		if !summarizedAdditional {
+			matched, newestCompacted, matchErr := summaryMessagesMatchOrCompactedNewest(
+				request.Messages, previous.Messages, result.Messages,
+			)
+			if matchErr != nil {
+				return HistoryResult{}, matchErr
+			}
+			if !matched || !newestCompacted {
+				if result.Summary == nil {
+					return HistoryResult{}, errors.New("context-window recovery history policy requires a summary")
+				}
+				return HistoryResult{}, errors.New("context-window recovery requires a summary replacing additional older messages")
+			}
+		}
+		baseline := previous
+		if ceiling != nil {
+			baselineMsgs, baselineErr := clampNewestTurnToCeiling(
+				request.Messages, previous.Messages, result.Messages, *ceiling, !summarizedAdditional,
+			)
+			if baselineErr != nil {
+				return HistoryResult{}, baselineErr
+			}
+			baseline.Messages = baselineMsgs
+		}
+		if err := verifyHistoryCompaction(ctx, counter, &baseline, result.Messages); err != nil {
 			return HistoryResult{}, err
 		}
 		return result, nil
@@ -49,9 +87,9 @@ func requireHistoryCompaction(policy HistoryPolicy) HistoryPolicy {
 // progress. Estimates remain estimates; a second context stop still consumes
 // the workflow's existing recovery budget rather than implying a guaranteed fit.
 func verifyHistoryCompaction(ctx context.Context, counter model.TokenCounter, before *model.Request, messages []*model.Message) error {
-	previous, err := counter.CountTokens(ctx, before)
-	if err != nil {
-		return err
+	previous, prevErr := counter.CountTokens(ctx, before)
+	if prevErr != nil && !errors.Is(prevErr, model.ErrRequestByteCapacity) && !errors.Is(prevErr, model.ErrImageSourceCapacity) {
+		return prevErr
 	}
 	after := *before
 	after.Messages = messages
@@ -59,15 +97,57 @@ func verifyHistoryCompaction(ctx context.Context, counter model.TokenCounter, be
 	if err != nil {
 		return err
 	}
-	if current.InputTokens >= previous.InputTokens {
+	if prevErr == nil && current.InputTokens >= previous.InputTokens {
 		return errors.New("context-window recovery summary did not reduce the destination input token count")
 	}
+	beforeTokens := previous.InputTokens
 	trace.SpanFromContext(ctx).AddEvent("history.context_window_recovery", trace.WithAttributes(
-		attribute.Int("history.input_tokens.before", previous.InputTokens),
+		attribute.Int("history.input_tokens.before", beforeTokens),
 		attribute.Int("history.input_tokens.after", current.InputTokens),
 		attribute.Bool("history.token_count.exact", current.Exact),
 	))
 	return nil
+}
+
+// clampNewestTurnToCeiling enforces strict progress relative to priorCeiling
+// when newest-turn compaction is the recovery mechanism and reconstructs the
+// previous failed attempt's compacted baseline messages for token comparison.
+func clampNewestTurnToCeiling(
+	requestMessages []*model.Message,
+	previousMessages []*model.Message,
+	afterMessages []*model.Message,
+	priorCeiling int,
+	requireStrictlySmaller bool,
+) ([]*model.Message, error) {
+	reqTurns := parseTurns(requestMessages[systemPrefixEnd(requestMessages):])
+	if len(reqTurns) == 0 {
+		return previousMessages, nil
+	}
+	newestLen := len(reqTurns[len(reqTurns)-1].messages)
+	if newestLen <= 0 || newestLen > len(previousMessages) || newestLen > len(afterMessages) {
+		return previousMessages, nil
+	}
+	if requireStrictlySmaller {
+		if priorCeiling <= 0 {
+			return nil, errors.New("context-window recovery cannot compact history further while preserving the newest complete turn")
+		}
+		afterCeiling, ok := effectiveNewestTurnToolResultBytes(afterMessages[len(afterMessages)-newestLen:])
+		if !ok || afterCeiling >= priorCeiling {
+			return nil, errors.New("context-window recovery did not reduce newest-turn tool result bytes")
+		}
+	}
+	prevPrefixLen := len(previousMessages) - newestLen
+	prevNewest := previousMessages[prevPrefixLen:]
+	if priorCeiling >= 0 && priorCeiling < transcript.CompactableToolResultBytes(prevNewest) {
+		compactedPrev, compactedIDs, err := transcript.CompactToolResultsToContentBudget(prevNewest, priorCeiling)
+		if err != nil {
+			return nil, err
+		}
+		if len(compactedIDs) > 0 {
+			return slices.Concat(previousMessages[:prevPrefixLen], compactedPrev), nil
+		}
+	}
+	return previousMessages, nil
 }
 
 // contextWindowFailure checks the designated completed invocation before its

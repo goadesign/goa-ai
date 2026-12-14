@@ -536,7 +536,9 @@ next input. It requires exactly one outcome:
 - `UnadvertisedToolName` retains the existing exact unknown-name outcome,
   without its arguments or a copied catalog.
 - `ContextWindow` records a selected completed response's explicit context
-  stop when the agent has a registered history policy. It carries no tool
+  stop when the agent has a registered history policy, optionally carrying
+  `ContextWindowNewestTurnBytes` (the compactable newest-turn `ToolResultPart`
+  byte ceiling observed on that failed attempt). It carries no tool
   arguments or model-selected recovery control. The [context-window recovery
   contract](#context-window-recovery) requires compaction before another call.
   Without a history policy, the response remains an immediate typed output
@@ -576,7 +578,13 @@ workflow-version branch. Old recovery histories must run and replay with their
 matching old program. New histories must use the new program and must not be
 rolled back to an older decoder. Histories without this recovery value and
 ordinary accepted suspension checkpoints keep their existing contracts.
-No Goa or client generation is required.
+No Goa or client generation is required. Likewise,
+`api.ModelInvocationRecovery.ContextWindowNewestTurnBytes` and workflow-level
+`> 1 MB` parallel tool-batch compaction (`appendUserToolRecordResults`) alter
+Temporal plan-activity payloads and workflow replay history
+(`RunLogMessagesAppended` deltas and compacted-result `<system-reminder>`
+messages), so deployments using Temporal must roll workers on versioned task
+queues or drain in-flight runs before rolling back.
 
 Continuation-availability activity requests now carry the workflow's complete
 `run.Context` instead of separate run, session and text-only fields. This lets a
@@ -4248,11 +4256,12 @@ boundaries:
   and durable memory-event `result_json`,
 - `model.ToolResultPart.Content` carries semantic provider-facing content only:
   decoded JSON-compatible values on success or plain error text with `IsError=true`,
-- oversized successful transcript content projects to an explicit omission object:
-  `{"omitted":true,"reason":"size_limit","preview":"...","bounds":{...}}`.
+- oversized single successful transcript content (`> 64 KiB`) projects to an explicit omission object:
+  `{"omitted":true,"reason":"size_limit","preview":"...","bounds":{...}}`,
+- when a parallel batch of successful tool results (`<= 64 KiB` each) causes a single `RunLogMessagesAppended` transcript delta to exceed the 1,000,000-byte durable run-log record allowance, the runtime deterministically compacts the largest successful `model.ToolResultPart.Content` payloads in a cloned copy of the delta until the record fits. Each compacted result preserves its `ToolUseID`, `IsError`, and `Blocks`, keeps `bounds`, `preview`, top-level scalar summary/count/status fields, and leading collection items (with `retained_items` truncation counts) within its fair byte share, sets `{"compacted":true,"reason":"turn_input_budget","original_bytes":...}`, suppresses next-page `NextCursor` / `ContinueTool` reminders across every result compacted during convergence in favor of current-page compaction guidance, and excludes generated `continue_<hash>` continuation actions whose latest page was compacted so the model recovers omitted items only by re-querying.
 
-That omission object changes only the bounded content sent to the model. The
-runtime store, continuation checkpoint, child result, final result, and stream
+Both single-result omission and batch/turn compaction change only the bounded content sent to the model. The
+runtime store (`ToolResultReceivedEvent.ResultJSON`), continuation checkpoint, child result, final result, and stream
 event retain the complete successful JSON. Planner resume activities carry
 exact run-record identifiers and load the stored JSON instead of copying large
 results through workflow history.
@@ -5972,15 +5981,25 @@ The existing history policy recognizes the request-byte marker only where it
 already handles image capacity: the initial count can trigger compression,
 adding optional older turns can stop, and a summary can be counted with fewer
 older complete turns within its declared source coverage. All system messages,
-the complete newest turn and fixed request settings stay present. Failure to
-admit that required request ends the operation.
+the complete newest turn structure (`ToolUseID`, `IsError`, `Blocks`, error tool
+results, and non-tool parts), and fixed request settings stay present. When the
+newest turn alone (or the summary plus newest turn) exceeds
+`model.ErrRequestByteCapacity` and carries compactable successful
+`ToolResultPart` payloads, `Compress` progressively compacts those
+`ToolResultPart.Content` values in a cloned turn copy before failing. Failure to
+admit that required request when no compactable tool results exist—or when
+minimal `{compacted:true}` stubs still exceed the allowance—ends the operation.
 
-The summary-generation request must retain all selected original evidence,
-including native images. Its byte-capacity failure ends work without omitting
-evidence, splitting the request or generating another summary. Failure to fit
-the summary plus newest turn also ends work. Final completion and stream calls
-are independently admitted by the adapter: an earlier successful token count
-does not authorize them. There is no new counting trigger or automatic retry.
+The summary-generation request retains all selected original evidence, including
+native images, without dropping messages, omitting media, or splitting the
+request. Quoted successful `ToolResultPart.Content` payloads in the summary
+prompt are bounded to `256 KiB` (`4 * transcript.MaxToolResultContentBytes`) and
+step down locally if summary generation hits `model.ErrRequestByteCapacity` or
+the summary model's context window limit. Byte-capacity failures caused by
+non-compactable evidence (such as native images or plain text), or remaining at
+minimal compaction stubs, end work without generating another summary. Final
+completion and stream calls are independently admitted by the adapter: an
+earlier successful token count does not authorize them.
 
 This marker uses the existing saved request-validation error format and requires
 no data conversion or generated API change. Its identity is used locally during
@@ -6749,7 +6768,11 @@ counts; history policies neither repair malformed messages nor relax validation.
 
 Counting complete exchanges may summarize later than counting message fragments,
 and the newest indivisible exchange may be larger. Configured thresholds and
-token ceilings are unchanged: an oversized newest exchange still fails explicitly.
+token ceilings are unchanged: when an oversized newest exchange contains
+compactable successful `ToolResultPart.Content` payloads, `Compress` compacts
+them in a request-scoped copy; an oversized newest exchange without compactable
+tool results (or still exceeding the ceiling at minimal compaction stubs) fails
+explicitly.
 This correction changes no public API, generated code, stored transcript, or
 workflow command. Applications adopt it through their framework dependency;
 there is no data migration, and older binaries retain their previous behavior.
@@ -6773,11 +6796,16 @@ The next request uses the registered history policy with mandatory compaction.
 `Compress` summarizes all older turns while preserving every System message
 and the newest complete turn. It does this even when a local estimate was
 below the ordinary trigger. A reused summary must replace additional original
-messages, and the destination counter must report a strictly smaller input
+messages unless every older turn is already summarized (or only one turn
+exists), in which case `Compress` compacts newest-turn `ToolResultPart.Content`
+payloads strictly below `ContextWindowNewestTurnBytes` down to minimal stubs.
+In every case, the destination counter must report a strictly smaller input
 count before another inference can start. Estimates remain estimates and do
 not guarantee provider fit. Missing summary support, failed counting, a larger
 summary, or already-maximal compaction stops explicitly without another request.
-Custom policies must return a valid summary with those same progress properties.
+Custom policies must either return a valid summary replacing additional older
+messages or apply valid newest-turn `ToolResultPart.Content` compaction with
+those same strict progress properties.
 
 Each replacement consumes the existing `MaxRecoveryTurns` budget; it does not
 reset tool-call or time budgets, repeat accepted tools, or create another retry
@@ -6789,13 +6817,16 @@ reports uncached input, cache reads, and cache writes separately. Recovery
 retains those reported values without treating an estimate as billing data.
 
 There is no stored-transcript migration or model configuration change.
-`ModelInvocationRecovery.ContextWindow` is an additional runtime-owned activity
-variant, validated as mutually exclusive with other recovery variants. Keep
+`ModelInvocationRecovery.ContextWindow` (along with
+`ContextWindowNewestTurnBytes`) and workflow-level `> 1 MB` parallel tool-batch
+compaction affect Temporal plan-activity payloads and workflow replay history. Keep
 existing workflow executions on their original code and deploy matching updated
-activity and workflow workers together, using the engine's workflow versioning
-contract. Old workers cannot interpret this new recovery variant. Rollback
-restores the earlier behavior for newly started executions; executions already
-using the new variant must retain their updated workers until completion.
+activity and workflow workers together on versioned task queues (or drain
+in-flight runs before rolling back), using the engine's workflow versioning
+contract. Old workers cannot interpret new recovery payload fields or replay
+changed batch-compaction deltas. Rollback restores the earlier behavior for
+newly started executions; executions already using the updated behavior must
+retain their updated workers until completion.
 
 ### Preparing conversation messages
 
@@ -6949,8 +6980,27 @@ trigger budget from the exact-retention budget:
   threshold fits, while a larger count triggers compression. The runtime checks
   the newest turn even when retention uses only `KeepMaxTurns`. After generating
   one summary, it counts the actual summary plus eligible complete turns and
-  removes oldest optional turns until the combination fits. Summary plus newest
-  still exceeding the threshold is an error.
+  removes oldest optional turns until the combination fits. If the newest turn
+  alone (or the generated summary plus the newest turn) still exceeds
+  `CompressAtMaxInputTokens` or local request byte capacity (`model.ErrRequestByteCapacity`)
+  and the newest turn contains compactable successful `ToolResultPart` payloads,
+  `Compress` progressively compacts those `ToolResultPart.Content` values in a
+  cloned copy of the newest turn (preserving `ToolUseID`, `IsError`, `Blocks`,
+  and reusable `HistorySummary` state) using at most five bounded `CountTokens`
+  probes per compaction pass (at most two passes when fitting both the newest
+  turn and the generated summary) before
+  failing, and request preparation removes any generated `continue_<hash>`
+  continuation action whose latest page was compacted from `Request.Tools` so a
+  stale next-page reminder fails loudly as an unadvertised tool instead of
+  skipping omitted current-page items. Quoted successful `ToolResultPart.Content` payloads in historical
+  summary requests are bounded to `256 KiB` and step down locally if summary
+  generation hits `model.ErrRequestByteCapacity` or reaches the summary model's
+  context window limit. During forced context-window recovery when no older
+  turns remain to summarize, each recovery turn steps strictly below the
+  previous failed attempt's newest-turn tool-result byte ceiling down to minimal
+  `{compacted:true}` stubs before stopping cleanly. Newest turns without
+  compactable tool results, or turns that still exceed the limit at minimal
+  stubs, return an explicit error.
 - Bedrock uses Runtime `CountTokens` when the resolved model supports it.
   Claude Opus 4.7, Opus 4.8, Opus 5, Sonnet 5, and Mythos 5 require
   `bedrock.Options.MantleTokenCounter` instead. `bedrock.New` and

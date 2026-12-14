@@ -8,10 +8,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 
 	"goa.design/goa-ai/runtime/agent/api"
 	"goa.design/goa-ai/runtime/agent/model"
-	"goa.design/goa-ai/runtime/agent/stream"
+	"goa.design/goa-ai/runtime/agent/transcript"
 )
 
 type (
@@ -254,7 +255,7 @@ func Compress(client model.Client, policyCfg HistoryCompressionConfig, opts ...C
 	))))
 	return func(ctx context.Context, request *model.Request, counter model.TokenCounter, prior *HistorySummary) (HistoryResult, error) {
 		cfg := policyCfg
-		forced := ctx.Value(requiredHistoryCompactionKey{}) != nil
+		forcedState, forced := ctx.Value(requiredHistoryCompactionKey{}).(requiredHistoryCompaction)
 		msgs := request.Messages
 		original := HistoryResult{Messages: msgs}
 		if client == nil {
@@ -315,17 +316,34 @@ func Compress(client model.Client, policyCfg HistoryCompressionConfig, opts ...C
 		}
 
 		if forced && (len(turns) < 2 || (prior != nil && prior.ReplacedMessages >= historyConversationCount(turns[:len(turns)-1]))) {
-			return original, errors.New("context-window recovery cannot compact history further while preserving the newest complete turn")
+			if (forcedState.priorNewestTurnBytes != nil && *forcedState.priorNewestTurnBytes <= 0) ||
+				!transcript.CanCompactToolResults(turns[len(turns)-1].messages) {
+				return original, errors.New("context-window recovery cannot compact history further while preserving the newest complete turn")
+			}
+			recovered, ok, err := compactForcedNewestTurn(
+				ctx, cfg, counter, request, msgs[:systemEnd], turns, prior, forcedState.priorNewestTurnBytes,
+			)
+			if err != nil {
+				return original, err
+			}
+			if !ok {
+				return original, errors.New("context-window recovery cannot compact history further while preserving the newest complete turn")
+			}
+			return recovered, nil
 		}
-		keepStart, err := exactTailStart(ctx, cfg, counter, request, msgs[:systemEnd], turns)
+		workingTurns := slices.Clone(turns)
+		keepStart, newestCompacted, err := exactTailStart(ctx, cfg, counter, request, msgs[:systemEnd], workingTurns)
 		if err != nil {
 			return original, err
 		}
 		if keepStart <= 0 {
+			if newestCompacted {
+				return HistoryResult{Messages: requestShape(msgs[:systemEnd], workingTurns, 0)}, nil
+			}
 			return original, nil
 		}
 		if prior != nil {
-			result, fits, err := fitHistorySummary(ctx, cfg, counter, request, turns, keepStart, prior)
+			result, fits, err := fitHistorySummary(ctx, cfg, counter, request, workingTurns, keepStart, prior)
 			if err != nil {
 				return original, err
 			}
@@ -348,10 +366,6 @@ func Compress(client model.Client, policyCfg HistoryCompressionConfig, opts ...C
 		if err != nil {
 			return original, err
 		}
-		req, documentSources, err := historySummaryRequest(source, runtimeCfg)
-		if err != nil {
-			return original, err
-		}
 
 		summaryClient := client
 		if resolve, ok := ctx.Value(imageSourceReaderKey{}).(model.ImageSourceResolver); ok {
@@ -363,15 +377,7 @@ func Compress(client model.Client, policyCfg HistoryCompressionConfig, opts ...C
 		if decorate, ok := ctx.Value(historySummaryClientDecoratorKey{}).(historySummaryClientDecorator); ok {
 			summaryClient = decorate(summaryClient)
 		}
-		if emitStatus, ok := ctx.Value(historyStatusEmitterKey{}).(historyStatusEmitter); ok {
-			if err := emitStatus(ctx, stream.StatusPayload{
-				Code:    stream.StatusCodeContextCompaction,
-				Message: defaultCompactionStatusMessage,
-			}); err != nil {
-				return original, err
-			}
-		}
-		resp, err := summaryClient.Complete(ctx, req)
+		resp, documentSources, err := completeHistorySummaryWithCompaction(ctx, summaryClient, source, runtimeCfg)
 		if err != nil {
 			return original, err
 		}
@@ -398,7 +404,7 @@ func Compress(client model.Client, policyCfg HistoryCompressionConfig, opts ...C
 			PolicyFingerprint: sourceFingerprint,
 		}
 
-		result, _, err := fitHistorySummary(ctx, cfg, counter, request, turns, keepStart, summary)
+		result, _, err := fitHistorySummary(ctx, cfg, counter, request, workingTurns, keepStart, summary)
 		if err != nil {
 			return original, err
 		}
@@ -411,6 +417,7 @@ func Compress(client model.Client, policyCfg HistoryCompressionConfig, opts ...C
 // more messages can be removed. An error means counting failed or even the
 // summary and newest complete turn cannot fit; neither causes another summary.
 func fitHistorySummary(ctx context.Context, cfg HistoryCompressionConfig, counter model.TokenCounter, request *model.Request, turns []turn, keepStart int, summary *HistorySummary) (HistoryResult, bool, error) {
+	systemEnd := systemPrefixEnd(request.Messages)
 	for ; keepStart < len(turns); keepStart++ {
 		replaced := historyConversationCount(turns[:keepStart])
 		if replaced > summary.SourceMessages {
@@ -418,10 +425,10 @@ func fitHistorySummary(ctx context.Context, cfg HistoryCompressionConfig, counte
 		}
 		selected := *summary
 		selected.ReplacedMessages = replaced
-		messages, err := historySummaryMessages(request.Messages, &selected)
-		if err != nil {
+		if _, _, _, err := historySummarySelection(request.Messages, &selected); err != nil {
 			return HistoryResult{}, false, err
 		}
+		messages := assembleHistorySummaryMessages(request.Messages[:systemEnd], turns, keepStart, &selected)
 		result := HistoryResult{Messages: messages, Summary: &selected}
 		if cfg.CompressAtMaxInputTokens == 0 {
 			return result, true, nil
@@ -432,12 +439,54 @@ func fitHistorySummary(ctx context.Context, cfg HistoryCompressionConfig, counte
 				(errors.Is(err, model.ErrImageSourceCapacity) || errors.Is(err, model.ErrRequestByteCapacity)) {
 				continue
 			}
+			if keepStart == len(turns)-1 && errors.Is(err, model.ErrRequestByteCapacity) &&
+				transcript.CanCompactToolResults(turns[len(turns)-1].messages) {
+				fitted, _, ok, fitErr := compactNewestTurnToFit(
+					ctx, cfg, counter, request, turns[len(turns)-1], model.TokenCount{}, err,
+					func(cand turn) []*model.Message {
+						updated := slices.Clone(turns)
+						updated[len(updated)-1] = cand
+						return assembleHistorySummaryMessages(request.Messages[:systemEnd], updated, keepStart, &selected)
+					},
+				)
+				if fitErr != nil {
+					return HistoryResult{}, false, fitErr
+				}
+				if ok {
+					turns[len(turns)-1] = fitted
+					return HistoryResult{
+						Messages: assembleHistorySummaryMessages(request.Messages[:systemEnd], turns, keepStart, &selected),
+						Summary:  &selected,
+					}, true, nil
+				}
+			}
 			return HistoryResult{}, false, err
 		}
 		if count.InputTokens <= cfg.CompressAtMaxInputTokens {
 			return result, true, nil
 		}
 		if keepStart == len(turns)-1 {
+			if transcript.CanCompactToolResults(turns[len(turns)-1].messages) {
+				fitted, finalCount, ok, fitErr := compactNewestTurnToFit(
+					ctx, cfg, counter, request, turns[len(turns)-1], count, nil,
+					func(cand turn) []*model.Message {
+						updated := slices.Clone(turns)
+						updated[len(updated)-1] = cand
+						return assembleHistorySummaryMessages(request.Messages[:systemEnd], updated, keepStart, &selected)
+					},
+				)
+				if fitErr != nil {
+					return HistoryResult{}, false, fitErr
+				}
+				if ok {
+					turns[len(turns)-1] = fitted
+					return HistoryResult{
+						Messages: assembleHistorySummaryMessages(request.Messages[:systemEnd], turns, keepStart, &selected),
+						Summary:  &selected,
+					}, true, nil
+				}
+				count = finalCount
+			}
 			return HistoryResult{}, false, fmt.Errorf(
 				"runtime: compressed history exceeds CompressAtMaxInputTokens (%d > %d): the generated summary and newest exact turns do not fit",
 				count.InputTokens, cfg.CompressAtMaxInputTokens,
@@ -517,17 +566,60 @@ func exactTailStart(
 	request *model.Request,
 	system []*model.Message,
 	turns []turn,
-) (int, error) {
+) (int, bool, error) {
 	if len(turns) == 0 {
-		return 0, nil
+		return 0, false, nil
 	}
 	newestTokens := 0
+	newestCompacted := false
 	if cfg.KeepMaxInputTokens > 0 || cfg.CompressAtMaxInputTokens > 0 {
 		count, err := countMessages(ctx, cfg, counter, request, requestShape(system, turns, len(turns)-1))
 		if err != nil {
-			return 0, err
+			if errors.Is(err, model.ErrRequestByteCapacity) && transcript.CanCompactToolResults(turns[len(turns)-1].messages) {
+				fitted, fittedCount, ok, fitErr := compactNewestTurnToFit(
+					ctx, cfg, counter, request, turns[len(turns)-1], model.TokenCount{}, err,
+					func(cand turn) []*model.Message {
+						updated := slices.Clone(turns)
+						updated[len(updated)-1] = cand
+						return requestShape(system, updated, len(updated)-1)
+					},
+				)
+				if fitErr != nil {
+					return 0, false, fitErr
+				}
+				if ok {
+					turns[len(turns)-1] = fitted
+					newestCompacted = true
+					count = fittedCount
+					err = nil
+				}
+			}
+			if err != nil {
+				return 0, false, err
+			}
 		}
 		newestTokens = count.InputTokens
+		if cfg.CompressAtMaxInputTokens > 0 && newestTokens > cfg.CompressAtMaxInputTokens &&
+			transcript.CanCompactToolResults(turns[len(turns)-1].messages) {
+			fitted, fittedCount, ok, fitErr := compactNewestTurnToFit(
+				ctx, cfg, counter, request, turns[len(turns)-1], count, nil,
+				func(cand turn) []*model.Message {
+					updated := slices.Clone(turns)
+					updated[len(updated)-1] = cand
+					return requestShape(system, updated, len(updated)-1)
+				},
+			)
+			if fitErr != nil {
+				return 0, false, fitErr
+			}
+			if ok {
+				turns[len(turns)-1] = fitted
+				newestCompacted = true
+				newestTokens = fittedCount.InputTokens
+			} else {
+				newestTokens = fittedCount.InputTokens
+			}
+		}
 		// If even maximal compression — keeping only the newest turn — cannot
 		// fit under the compress trigger, the run cannot construct a planner
 		// request that compression would not immediately re-trigger on. Fail
@@ -539,7 +631,7 @@ func exactTailStart(
 					systemCount++
 				}
 			}
-			return 0, fmt.Errorf(
+			return 0, false, fmt.Errorf(
 				"runtime: newest history turn cannot fit within CompressAtMaxInputTokens (%d > %d; system messages=%d, tools=%d, turns=%d, newest turn messages=%d): compression keeps the newest turn whole and cannot produce a smaller planner request",
 				newestTokens, cfg.CompressAtMaxInputTokens,
 				systemCount, len(request.Tools), len(turns), len(turns[len(turns)-1].messages),
@@ -547,6 +639,9 @@ func exactTailStart(
 		}
 	}
 	keepStart := len(turns) - 1
+	if newestCompacted {
+		return keepStart, true, nil
+	}
 	for i := len(turns) - 2; i >= 0; i -= 1 {
 		if cfg.KeepMaxTurns > 0 && len(turns)-i > cfg.KeepMaxTurns {
 			break
@@ -558,7 +653,7 @@ func exactTailStart(
 					errors.Is(err, model.ErrRequestByteCapacity) {
 					break
 				}
-				return 0, err
+				return 0, false, err
 			}
 			if cfg.KeepMaxInputTokens > 0 &&
 				count.InputTokens-newestTokens > cfg.KeepMaxInputTokens {
@@ -571,7 +666,7 @@ func exactTailStart(
 		}
 		keepStart = i
 	}
-	return keepStart, nil
+	return keepStart, false, nil
 }
 
 // requestShape assembles a candidate without moving original instructions.
