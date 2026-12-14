@@ -596,6 +596,7 @@ Service("orchestrator", func() {
 An optional DSL function can:
 
 - Subset tools from a referenced provider toolset by name
+- Bind consumer-supplied or lookup-resolved top-level fields (`BindInput`, `BindField`, `Lookup`, `MultiLookup`) without changing the provider's shared contract
 - Define ad-hoc tools local to this agent
 
 ```go
@@ -607,6 +608,20 @@ Use(CommonTools, func() {
     Tool("notify")  // Only consume the notify tool
 })
 
+// Bind a shared top-level field across matching tools in a provider toolset
+Use(ProjectTools, func() {
+    BindField("workspace", func() {
+        Lookup(String, "Selected workspace key.", func() {
+            MinLength(1)
+            Example("alpha")
+        })
+        MultiLookup(func() {
+            MaxLength(25)
+            Example([]string{"alpha", "beta"})
+        })
+    })
+})
+
 // Inline definition
 Use("adhoc", func() {
     Tool("custom_tool", "Agent-specific tool", func() {
@@ -615,6 +630,12 @@ Use("adhoc", func() {
     })
 })
 ```
+
+When `BindInput` or `BindField` is declared on a consumed provider toolset, `goa gen` generates a dedicated `inputbinding` package for that consumer reference:
+
+- `Bind<Tool>Input` / `Bind<Field>Input`: hides the bound field from the model schema and injects one validated application value before execution.
+- `Bind<Tool>Lookup` / `Bind<Field>Lookup` (when `Lookup(String, ...)` is declared): replaces the field in the model schema with a string key and resolves it against `map[string]<FieldType>`.
+- `Bind<Tool>MultiLookup` / `Bind<Field>MultiLookup` (when `MultiLookup(...)` is also declared): advertises a `oneOf` model schema accepting either one string key or a non-empty array of string keys (`minItems >= 1`, defaulting `MinLength(1)`) and resolves multi-key selections through `combine func([]<FieldType>) (<FieldType>, error)`. Because `combine` may be invoked both during model-output contract validation and during consumer input preparation before execution, `combine` must be pure, deterministic, and safe for concurrent use, and multi-key combination constraints should be stated in the advertised `Lookup` or `MultiLookup` `Description`.
 
 ### Export
 
@@ -2731,6 +2752,8 @@ choices:
 | `text_only_payload` | The ordinary text-only input, when supported |
 | `lookup_payload` | `Bind<Tool>Lookup` input with the declared lookup-key shape, when present |
 | `lookup_text_only_payload` | The text-only lookup input, when supported |
+| `multi_lookup_payload` | `Bind<Tool>MultiLookup` input with the scalar-or-array `oneOf` key shape, when `MultiLookup` is declared |
+| `multi_lookup_text_only_payload` | The text-only multi-lookup input, when supported |
 | `hidden_fields` | Fields supplied outside the ordinary bound model input |
 
 Both ordinary and lookup inputs are listed when `Lookup` is declared. This

@@ -17,52 +17,62 @@ import (
 type (
 	// consumerInputPlan records the codecs owned by one consuming reference.
 	consumerInputPlan struct {
-		packages              *toolSpecsPackagePlan
-		provider              *toolSpecsPackagePlan
-		reference             *ir.ToolsetRef
-		dir                   string
-		tools                 []*consumerInputTool
-		fieldBindings         []*consumerToolsetFieldBinding
-		unknownLookupKeyError *codegen.NameDeclaration
-		specs                 *toolSpecsData
-		validators            map[consumerValidatorKey]*consumerValidator
-		validatorOrder        []*consumerValidator
+		packages                   *toolSpecsPackagePlan
+		provider                   *toolSpecsPackagePlan
+		reference                  *ir.ToolsetRef
+		dir                        string
+		tools                      []*consumerInputTool
+		fieldBindings              []*consumerToolsetFieldBinding
+		unknownLookupKeyError      *codegen.NameDeclaration
+		multiLookupValidationError *codegen.NameDeclaration
+		specs                      *toolSpecsData
+		validators                 map[consumerValidatorKey]*consumerValidator
+		validatorOrder             []*consumerValidator
 	}
 
 	// consumerToolsetFieldBinding records a toolset-wide BindField declaration and
 	// the tools whose inputs include that field.
 	consumerToolsetFieldBinding struct {
-		field         string
-		goName        string
-		hasLookup     bool
-		tools         []*consumerInputTool
-		local         *codegen.NameDeclaration
-		published     *codegen.NameDeclaration
-		lookupLocal   *codegen.NameDeclaration
-		lookupPublish *codegen.NameDeclaration
+		field              string
+		goName             string
+		hasLookup          bool
+		hasMultiLookup     bool
+		tools              []*consumerInputTool
+		local              *codegen.NameDeclaration
+		published          *codegen.NameDeclaration
+		lookupLocal        *codegen.NameDeclaration
+		lookupPublish      *codegen.NameDeclaration
+		multiLookupLocal   *codegen.NameDeclaration
+		multiLookupPublish *codegen.NameDeclaration
 	}
 
 	// consumerInputTool retains the provider payload and fields supplied by the
 	// application until generated names and field layouts can be linked.
 	consumerInputTool struct {
-		expression                            *agentexpr.ToolExpr
-		owner                                 *contractTypeOwner
-		fields                                []string
-		model, textOnly                       *typeData
-		contextOwner                          *contractTypeOwner
-		contextArgs                           *goaexpr.AttributeExpr
-		context                               *typeData
-		local, published, prepare, modelCodec *codegen.NameDeclaration
-		fieldLayouts                          []*codegen.GoTypePlan
-		fieldPointers                         []bool
-		fieldValidators                       []*consumerValidator
-		lookupField                           string
-		lookupAttr                            *goaexpr.AttributeExpr
-		lookupOwner                           *contractTypeOwner
-		lookupModel, lookupTextOnly           *typeData
-		lookupModelCodec                      *codegen.NameDeclaration
-		lookupLocal, lookupPublished          *codegen.NameDeclaration
-		lookupPrepare                         *codegen.NameDeclaration
+		expression                             *agentexpr.ToolExpr
+		owner                                  *contractTypeOwner
+		fields                                 []string
+		model, textOnly                        *typeData
+		contextOwner                           *contractTypeOwner
+		contextArgs                            *goaexpr.AttributeExpr
+		context                                *typeData
+		local, published, prepare, modelCodec  *codegen.NameDeclaration
+		fieldLayouts                           []*codegen.GoTypePlan
+		fieldPointers                          []bool
+		fieldValidators                        []*consumerValidator
+		lookupField                            string
+		lookupAttr                             *goaexpr.AttributeExpr
+		lookupOwner                            *contractTypeOwner
+		lookupModel, lookupTextOnly            *typeData
+		lookupModelCodec                       *codegen.NameDeclaration
+		lookupLocal, lookupPublished           *codegen.NameDeclaration
+		lookupPrepare                          *codegen.NameDeclaration
+		multiLookupAttr                        *goaexpr.AttributeExpr
+		multiLookupOwner                       *contractTypeOwner
+		multiLookupModel, multiLookupTextOnly  *typeData
+		multiLookupModelCodec                  *codegen.NameDeclaration
+		multiLookupLocal, multiLookupPublished *codegen.NameDeclaration
+		multiLookupPrepare                     *codegen.NameDeclaration
 	}
 )
 
@@ -125,9 +135,10 @@ func resolveConsumerFieldBindings(plan *consumerInputPlan, tools []*agentexpr.To
 		}
 		seenFields[declaration.Field] = struct{}{}
 		group := &consumerToolsetFieldBinding{
-			field:     declaration.Field,
-			goName:    codegen.Goify(declaration.Field, true),
-			hasLookup: declaration.Lookup != nil,
+			field:          declaration.Field,
+			goName:         codegen.Goify(declaration.Field, true),
+			hasLookup:      declaration.Lookup != nil,
+			hasMultiLookup: declaration.MultiLookup != nil,
 		}
 		for _, selected := range tools {
 			if isDedicatedContinuation(selected) {
@@ -154,6 +165,17 @@ func resolveConsumerFieldBindings(plan *consumerInputPlan, tools []*agentexpr.To
 			if declaration.Lookup != nil {
 				tool.lookupField = declaration.Field
 				tool.lookupAttr = declaration.Lookup
+			}
+			if declaration.MultiLookup != nil {
+				if declaration.Lookup == nil {
+					return fmt.Errorf("BindField %q declares MultiLookup without Lookup", declaration.Field)
+				}
+				tool.multiLookupAttr = multiLookupUnionAttribute(
+					selected.Name,
+					declaration.Field,
+					declaration.Lookup,
+					declaration.MultiLookup,
+				)
 			}
 			plan.tools = append(plan.tools, tool)
 			byTool[selected.Name] = tool
@@ -214,6 +236,7 @@ func (p *consumerInputPlan) plan() error {
 		return err
 	}
 	hasLookup := false
+	hasMultiLookup := false
 	for _, tool := range p.tools {
 		expression := tool.expression
 		tool.owner = &contractTypeOwner{
@@ -307,58 +330,40 @@ func (p *consumerInputPlan) plan() error {
 		}
 		if tool.lookupAttr != nil {
 			hasLookup = true
-			for _, entry := range []struct {
-				prefix, suffix string
-				target         **codegen.NameDeclaration
-			}{
-				{"", "LookupModelInputCodec", &tool.lookupModelCodec},
-				{"Bind", "Lookup", &tool.lookupLocal},
-				{"Bind", "SourceLookup", &tool.lookupPublished},
-				{"prepare", "Lookup", &tool.lookupPrepare},
-			} {
-				visibility := codegen.ExportedName
-				if entry.target == &tool.lookupPrepare {
-					visibility = codegen.UnexportedName
-				}
-				*entry.target = codegen.NewPreferredName(
-					codegen.NameFunction,
-					entry.prefix+codegen.Goify(expression.Name, true)+entry.suffix,
-					visibility,
-					specNameOrder{packagePath: pkg.public.ImportPath(), key: expression.Name + entry.suffix + entry.prefix},
-				)
-				if err := pkg.public.DeclareName(*entry.target); err != nil {
-					return err
-				}
+			var err error
+			tool.lookupOwner, err = p.planToolLookupVariant(
+				tool,
+				original,
+				"Lookup",
+				"_lookup",
+				".lookup",
+				tool.lookupAttr,
+				&tool.lookupModelCodec,
+				&tool.lookupLocal,
+				&tool.lookupPublished,
+				&tool.lookupPrepare,
+			)
+			if err != nil {
+				return err
 			}
-			lookupOwner := &contractTypeOwner{
-				Kind:                     contractTypeOwnerConsumerInput,
-				Name:                     expression.Name + "_lookup",
-				QualifiedName:            p.reference.Name + "." + expression.Name + ".lookup",
-				ScopeName:                p.reference.Name,
-				ModelHiddenPayloadFields: modelHiddenPayloadFields(expression),
-				LookupPayloadFields: map[string]*goaexpr.AttributeExpr{
-					tool.lookupField: tool.lookupAttr,
-				},
-				UIOnlyFields: slices.Clone(expression.UIOnlyFields),
-			}
-			tool.lookupOwner = lookupOwner
-			pkg.types[stableTypeKey(lookupOwner, usagePayload, "")] = original
-			for _, usage := range []typeUsage{usageModelPayload, usageTextOnlyPayload} {
-				if usage == usageTextOnlyPayload && (expression.RequiresUI || expression.Confirmation != nil || len(expression.UIOnlyFields) == 0) {
-					continue
-				}
-				owner := *lookupOwner
-				if usage == usageTextOnlyPayload {
-					owner.ModelHiddenPayloadFields = append(slices.Clone(owner.ModelHiddenPayloadFields), owner.UIOnlyFields...)
-				}
-				if err := pkg.declareTypeImports(&owner, expression.Args, usage, specJSONModel); err != nil {
-					return err
-				}
-				if err := pkg.declareType(&owner, expression.Args, usage, "", specJSONModel); err != nil {
-					return err
-				}
-				typ := pkg.types[stableTypeKey(&owner, usage, "")]
-				typ.jsonValidator.render = true
+		}
+		if tool.multiLookupAttr != nil {
+			hasMultiLookup = true
+			var err error
+			tool.multiLookupOwner, err = p.planToolLookupVariant(
+				tool,
+				original,
+				"MultiLookup",
+				"_multi_lookup",
+				".multi_lookup",
+				tool.multiLookupAttr,
+				&tool.multiLookupModelCodec,
+				&tool.multiLookupLocal,
+				&tool.multiLookupPublished,
+				&tool.multiLookupPrepare,
+			)
+			if err != nil {
+				return err
 			}
 		}
 		contextOwner := *tool.owner
@@ -423,6 +428,25 @@ func (p *consumerInputPlan) plan() error {
 				}
 			}
 		}
+		if group.hasMultiLookup {
+			for _, entry := range []struct {
+				suffix string
+				target **codegen.NameDeclaration
+			}{
+				{"MultiLookup", &group.multiLookupLocal},
+				{"SourceMultiLookup", &group.multiLookupPublish},
+			} {
+				*entry.target = codegen.NewPreferredName(
+					codegen.NameFunction,
+					"Bind"+group.goName+entry.suffix,
+					codegen.ExportedName,
+					specNameOrder{packagePath: pkg.public.ImportPath(), key: "field:" + group.field + ":" + entry.suffix},
+				)
+				if err := pkg.public.DeclareName(*entry.target); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	if hasLookup {
 		p.unknownLookupKeyError = codegen.NewPreferredName(
@@ -442,6 +466,20 @@ func (p *consumerInputPlan) plan() error {
 			if err := pkg.fileImports.publicSpecs.Require(imp); err != nil {
 				return err
 			}
+		}
+	}
+	if hasMultiLookup {
+		p.multiLookupValidationError = codegen.NewPreferredName(
+			codegen.NameFunction,
+			"multiLookupValidationError",
+			codegen.UnexportedName,
+			specNameOrder{packagePath: pkg.public.ImportPath(), key: "helper:multi-lookup-validation-error"},
+		)
+		if err := pkg.public.DeclareName(p.multiLookupValidationError); err != nil {
+			return err
+		}
+		if err := pkg.fileImports.publicSpecs.Require(codegen.SimpleImport("errors")); err != nil {
+			return err
 		}
 	}
 	for _, imp := range []*codegen.ImportSpec{
@@ -467,6 +505,77 @@ func (p *consumerInputPlan) plan() error {
 		return err
 	}
 	return pkg.finalizeTransformHelpers()
+}
+
+// planToolLookupVariant reserves installer functions and plans model/text-only
+// JSON schemas and validators for a scalar or multi-key lookup variant.
+func (p *consumerInputPlan) planToolLookupVariant(
+	tool *consumerInputTool,
+	original *plannedSpecType,
+	funcSuffix string,
+	nameSuffix string,
+	qualifiedSuffix string,
+	lookupAttr *goaexpr.AttributeExpr,
+	codecTarget **codegen.NameDeclaration,
+	localTarget **codegen.NameDeclaration,
+	publishedTarget **codegen.NameDeclaration,
+	prepareTarget **codegen.NameDeclaration,
+) (*contractTypeOwner, error) {
+	pkg := p.packages
+	expression := tool.expression
+	for _, entry := range []struct {
+		prefix, suffix string
+		target         **codegen.NameDeclaration
+	}{
+		{"", funcSuffix + "ModelInputCodec", codecTarget},
+		{"Bind", funcSuffix, localTarget},
+		{"Bind", "Source" + funcSuffix, publishedTarget},
+		{"prepare", funcSuffix, prepareTarget},
+	} {
+		visibility := codegen.ExportedName
+		if entry.target == prepareTarget {
+			visibility = codegen.UnexportedName
+		}
+		*entry.target = codegen.NewPreferredName(
+			codegen.NameFunction,
+			entry.prefix+codegen.Goify(expression.Name, true)+entry.suffix,
+			visibility,
+			specNameOrder{packagePath: pkg.public.ImportPath(), key: expression.Name + entry.suffix + entry.prefix},
+		)
+		if err := pkg.public.DeclareName(*entry.target); err != nil {
+			return nil, err
+		}
+	}
+	variantOwner := &contractTypeOwner{
+		Kind:                     contractTypeOwnerConsumerInput,
+		Name:                     expression.Name + nameSuffix,
+		QualifiedName:            p.reference.Name + "." + expression.Name + qualifiedSuffix,
+		ScopeName:                p.reference.Name,
+		ModelHiddenPayloadFields: modelHiddenPayloadFields(expression),
+		LookupPayloadFields: map[string]*goaexpr.AttributeExpr{
+			tool.lookupField: lookupAttr,
+		},
+		UIOnlyFields: slices.Clone(expression.UIOnlyFields),
+	}
+	pkg.types[stableTypeKey(variantOwner, usagePayload, "")] = original
+	for _, usage := range []typeUsage{usageModelPayload, usageTextOnlyPayload} {
+		if usage == usageTextOnlyPayload && (expression.RequiresUI || expression.Confirmation != nil || len(expression.UIOnlyFields) == 0) {
+			continue
+		}
+		owner := *variantOwner
+		if usage == usageTextOnlyPayload {
+			owner.ModelHiddenPayloadFields = append(slices.Clone(owner.ModelHiddenPayloadFields), owner.UIOnlyFields...)
+		}
+		if err := pkg.declareTypeImports(&owner, expression.Args, usage, specJSONModel); err != nil {
+			return nil, err
+		}
+		if err := pkg.declareType(&owner, expression.Args, usage, "", specJSONModel); err != nil {
+			return nil, err
+		}
+		typ := pkg.types[stableTypeKey(&owner, usage, "")]
+		typ.jsonValidator.render = true
+	}
+	return variantOwner, nil
 }
 
 // requiredFieldsShape returns a copy of att where all named fields are marked
@@ -551,6 +660,23 @@ func (p *consumerInputPlan) link(api *goaexpr.APIExpr) error {
 				p.specs.addType(tool.lookupTextOnly)
 			}
 		}
+		if tool.multiLookupOwner != nil {
+			tool.multiLookupModel, err = builder.typeFor(tool.multiLookupOwner, tool.expression.Args, usageModelPayload)
+			if err != nil {
+				return err
+			}
+			p.specs.addType(tool.multiLookupModel)
+			tool.multiLookupTextOnly = tool.multiLookupModel
+			if p.packages.types[stableTypeKey(tool.multiLookupOwner, usageTextOnlyPayload, "")] != nil {
+				owner := *tool.multiLookupOwner
+				owner.ModelHiddenPayloadFields = append(slices.Clone(owner.ModelHiddenPayloadFields), owner.UIOnlyFields...)
+				tool.multiLookupTextOnly, err = builder.typeFor(&owner, tool.expression.Args, usageTextOnlyPayload)
+				if err != nil {
+					return err
+				}
+				p.specs.addType(tool.multiLookupTextOnly)
+			}
+		}
 	}
 	keys := make([]string, 0, len(builder.types))
 	for key := range builder.types {
@@ -632,6 +758,31 @@ func sameParameterType(a, b *codegen.GoTypePlan) bool {
 		return true
 	default:
 		return a.Equivalent(b)
+	}
+}
+
+// multiLookupUnionAttribute constructs the untagged union attribute advertising
+// either a scalar lookup key string or a non-empty array of lookup key strings.
+func multiLookupUnionAttribute(toolName, fieldName string, lookupAttr, multiLookupAttr *goaexpr.AttributeExpr) *goaexpr.AttributeExpr {
+	scalarBranch := goaexpr.DupAtt(lookupAttr)
+	arrayBranch := goaexpr.DupAtt(multiLookupAttr)
+	if arrayBranch.Description == "" && lookupAttr.Description != "" {
+		arrayBranch.Description = lookupAttr.Description
+	}
+	outerDesc := multiLookupAttr.Description
+	if outerDesc == "" {
+		outerDesc = lookupAttr.Description
+	}
+	return &goaexpr.AttributeExpr{
+		Description: outerDesc,
+		Type: &goaexpr.Union{
+			TypeName: codegen.Goify(toolName, true) + codegen.Goify(fieldName, true) + "MultiLookupKey",
+			Untagged: true,
+			Values: []*goaexpr.NamedAttributeExpr{
+				{Name: "key", Attribute: scalarBranch},
+				{Name: "keys", Attribute: arrayBranch},
+			},
+		},
 	}
 }
 

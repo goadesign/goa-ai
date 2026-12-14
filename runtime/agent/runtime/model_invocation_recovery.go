@@ -22,7 +22,10 @@ func (j *modelInvocationJournal) commitModelInvocationRecovery(plannerErr error)
 	defer j.mu.Unlock()
 	var staged []*modelInvocationCandidate
 	var eligible []*modelInvocationCandidate
-	for _, id := range j.order {
+	for i, id := range j.order {
+		if j.supersededSummaryInvocationLocked(i) {
+			continue
+		}
 		candidate := j.invocations[id]
 		if candidate == nil || !candidate.finished || candidate.outcome == nil {
 			return false
@@ -59,7 +62,10 @@ func (j *modelInvocationJournal) commitModelInvocationRecovery(plannerErr error)
 func (j *modelInvocationJournal) stagedModelCallsClean() bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	for _, id := range j.order {
+	for i, id := range j.order {
+		if j.supersededSummaryInvocationLocked(i) {
+			continue
+		}
 		candidate := j.invocations[id]
 		if candidate == nil || !candidate.finished || candidate.outcome == nil {
 			return false
@@ -111,7 +117,10 @@ func (j *modelInvocationJournal) outcomeErrors() error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	var err error
-	for _, id := range j.order {
+	for i, id := range j.order {
+		if j.supersededSummaryInvocationLocked(i) {
+			continue
+		}
 		candidate := j.invocations[id]
 		if candidate != nil && candidate.outcome != nil {
 			err = errors.Join(err, candidate.outcome.Error())
@@ -382,12 +391,24 @@ func (j *modelInvocationJournal) recoverableModelInvocationRecovery(plannerErr e
 		if !onlyExpectedValidation(plannerErr, candidate) {
 			return nil, errors.New("context-window recovery cannot discard an unrelated planner failure")
 		}
-		for _, invocation := range j.invocations {
-			if !invocation.finished || invocation.outcome == nil || invocation.outcome.ValidateFinalized() != nil || invocation.outcome.Error() != nil {
+		for i, id := range j.order {
+			if j.supersededSummaryInvocationLocked(i) {
+				continue
+			}
+			invocation := j.invocations[id]
+			if invocation == nil || !invocation.finished || invocation.outcome == nil || invocation.outcome.ValidateFinalized() != nil || invocation.outcome.Error() != nil {
 				return nil, errors.New("context-window recovery requires all model calls to finish cleanly")
 			}
 		}
-		return &api.ModelInvocationRecovery{ContextWindow: true}, nil
+		var ceiling *int
+		if candidate.newestTurnToolResultBytes != nil {
+			copied := *candidate.newestTurnToolResultBytes
+			ceiling = &copied
+		}
+		return &api.ModelInvocationRecovery{
+			ContextWindow:                true,
+			ContextWindowNewestTurnBytes: ceiling,
+		}, nil
 	}
 	for _, id := range j.order {
 		candidate := j.invocations[id]

@@ -4,16 +4,28 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
 
 	"goa.design/goa-ai/runtime/agent"
 	"goa.design/goa-ai/runtime/agent/engine"
+	"goa.design/goa-ai/runtime/agent/internal/workflowcodec"
 	"goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/planner"
 	"goa.design/goa-ai/runtime/agent/tools"
+	"goa.design/goa-ai/runtime/agent/transcript"
 )
+
+type toolBatchReminderSpec struct {
+	toolUseID      string
+	result         *planner.ToolResult
+	staticReminder string
+	continueTool   string
+	cursorField    string
+	suppressBounds bool
+}
 
 // groupToolCallsByTimeout buckets calls by per-tool timeout override (with `*`
 // suffix prefix-match support) or falls back to the default timeout when no
@@ -150,7 +162,7 @@ func (r *Runtime) appendUserToolRecordResults(
 
 	parts := make([]model.Part, 0, len(records))
 	var imageParts []model.Part
-	var reminders []string
+	reminderSpecs := make([]toolBatchReminderSpec, 0, len(records))
 	for _, record := range records {
 		call := record.call
 		tr := record.result
@@ -178,8 +190,12 @@ func (r *Runtime) appendUserToolRecordResults(
 		if call.TextOnly {
 			spec = spec.ForTextOnly()
 		}
+		entry := toolBatchReminderSpec{
+			toolUseID: part.ToolUseID,
+			result:    tr,
+		}
 		if hasSpec && spec.ResultReminder != "" && tr.Failure == nil {
-			reminders = append(reminders, spec.ResultReminder)
+			entry.staticReminder = spec.ResultReminder
 		}
 		if hasSpec {
 			page := false
@@ -194,63 +210,127 @@ func (r *Runtime) appendUserToolRecordResults(
 				call.ContinuationRootToolCallID == "" {
 				// A direct planner call has no saved source query to continue.
 				// Keep its static result reminder, but do not expose its cursor.
-				continue
-			}
-			continueTool := ""
-			cursorField := ""
-			if spec.Bounds != nil && spec.Bounds.Paging != nil {
-				cursorField = spec.Bounds.Paging.CursorField
+				entry.suppressBounds = true
+			} else if spec.Bounds != nil && spec.Bounds.Paging != nil {
+				entry.cursorField = spec.Bounds.Paging.CursorField
 				if spec.Bounds.Paging.ContinueTool != "" &&
 					tr.Bounds != nil && tr.Bounds.NextCursor != nil {
 					rootToolCallID := call.ToolCallID
 					if page {
 						rootToolCallID = call.ContinuationRootToolCallID
 					}
-					continueTool = continuationActionName(
+					entry.continueTool = continuationActionName(
 						spec.Bounds.Paging.ContinueTool,
 						rootToolCallID,
 					).String()
 				}
 			}
-			if rem := boundsReminder(tr, continueTool, cursorField); rem != "" {
-				reminders = append(reminders, rem)
-			}
-		} else if rem := boundsReminder(tr, "", ""); rem != "" {
-			reminders = append(reminders, rem)
 		}
+		reminderSpecs = append(reminderSpecs, entry)
 	}
 	if len(parts) == 0 {
 		return nil
 	}
 
-	messages := []*model.Message{{
+	userMessage := &model.Message{
 		Role:  model.ConversationRoleUser,
 		Parts: append(parts, imageParts...),
-	}}
+	}
+	compacted, err := compactToolBatchMessages(userMessage, reminderSpecs, workflowcodec.MaxRecordPayloadBytes)
+	if err != nil {
+		return err
+	}
+	return r.appendTranscriptMessages(ctx, agentID, base, turnID, compacted)
+}
 
-	if len(reminders) > 0 {
-		seenReminders := make(map[string]struct{}, len(reminders))
-		var reminderText strings.Builder
-		wroteReminder := false
-		for _, rem := range reminders {
-			if _, exists := seenReminders[rem]; exists {
-				continue
-			}
-			seenReminders[rem] = struct{}{}
-			if wroteReminder {
-				reminderText.WriteString("\n\n")
-			}
-			wroteReminder = true
-			reminderText.WriteString("<system-reminder>")
-			reminderText.WriteString(rem)
-			reminderText.WriteString("</system-reminder>")
+func compactToolBatchMessages(
+	userMessage *model.Message,
+	reminderSpecs []toolBatchReminderSpec,
+	maxBytes int,
+) ([]*model.Message, error) {
+	messages := buildToolBatchMessages(userMessage, reminderSpecs, nil)
+	compacted, compactedIDs, err := transcript.CompactToolResultsToByteBudget(messages, maxBytes)
+	if err != nil || len(compactedIDs) == 0 {
+		return compacted, err
+	}
+	// Replace next-page cursor reminders on compacted results with honest
+	// batch-compaction guidance, then re-enforce maxBytes. Accumulate the union
+	// of every compacted set seen until a rebuild compacts no unguided
+	// ToolUseID; because guidedIDs only grows within reminderSpecs, the loop
+	// always terminates.
+	guidedIDs := maps.Clone(compactedIDs)
+	for {
+		rebuilt := buildToolBatchMessages(userMessage, reminderSpecs, guidedIDs)
+		nextCompacted, nextIDs, compactErr := transcript.CompactToolResultsToByteBudget(rebuilt, maxBytes)
+		if compactErr != nil {
+			return nil, compactErr
 		}
-		messages = append(messages, &model.Message{
+		compacted = nextCompacted
+		grew := false
+		for id := range nextIDs {
+			if _, ok := guidedIDs[id]; !ok {
+				guidedIDs[id] = struct{}{}
+				grew = true
+			}
+		}
+		if !grew {
+			return compacted, nil
+		}
+	}
+}
+
+func buildToolBatchMessages(
+	userMessage *model.Message,
+	specs []toolBatchReminderSpec,
+	compactedIDs map[string]struct{},
+) []*model.Message {
+	var reminders []string
+	for _, s := range specs {
+		if s.staticReminder != "" {
+			reminders = append(reminders, s.staticReminder)
+		}
+		if _, wasCompacted := compactedIDs[s.toolUseID]; wasCompacted {
+			paged := !s.suppressBounds && (s.continueTool != "" ||
+				(s.result != nil && s.result.Bounds != nil && s.result.Bounds.NextCursor != nil &&
+					strings.TrimSpace(*s.result.Bounds.NextCursor) != ""))
+			if rem := compactedToolResultReminder(s.result, paged); rem != "" {
+				reminders = append(reminders, rem)
+			}
+			continue
+		}
+		if s.suppressBounds {
+			continue
+		}
+		if rem := boundsReminder(s.result, s.continueTool, s.cursorField); rem != "" {
+			reminders = append(reminders, rem)
+		}
+	}
+	if len(reminders) == 0 {
+		return []*model.Message{userMessage}
+	}
+	seenReminders := make(map[string]struct{}, len(reminders))
+	var reminderText strings.Builder
+	wroteReminder := false
+	for _, rem := range reminders {
+		if _, exists := seenReminders[rem]; exists {
+			continue
+		}
+		seenReminders[rem] = struct{}{}
+		if wroteReminder {
+			reminderText.WriteString("\n\n")
+		}
+		wroteReminder = true
+		reminderText.WriteString("<system-reminder>")
+		reminderText.WriteString(rem)
+		reminderText.WriteString("</system-reminder>")
+	}
+	return []*model.Message{
+		userMessage,
+		{
 			Role:  model.ConversationRoleSystem,
 			Parts: []model.Part{model.TextPart{Text: reminderText.String()}},
-		})
+		},
 	}
-	return r.appendTranscriptMessages(ctx, agentID, base, turnID, messages)
 }
 
 // filterResumeRequiredToolRecords returns records whose results require another

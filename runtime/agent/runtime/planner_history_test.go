@@ -164,7 +164,7 @@ func TestPlannerHistoryCancellationStopsRequestPreparation(t *testing.T) {
 				<-ctx.Done()
 				return HistoryResult{}, ctx.Err()
 			}
-			client := newRequestConfiguredClient(historyTestClient(t, destination), nil, CachePolicy{}, policy, "service.agent", nil, nil)
+			client := newRequestConfiguredClient(historyTestClient(t, destination), nil, CachePolicy{}, policy, "service.agent", nil, nil, nil)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			done := make(chan error, 1)
@@ -202,7 +202,7 @@ func TestPlannerHistoryHandledFailureDoesNotPoisonLaterCall(t *testing.T) {
 	destination := &requestHistoryProvider{countErr: countErr}
 	summary := &historyCountingClient{}
 	policy := Compress(historyTestClient(t, summary), HistoryCompressionConfig{CompressAtMaxInputTokens: 1000, KeepMaxTurns: 1})
-	client := newRequestConfiguredClient(historyTestClient(t, destination), nil, CachePolicy{}, policy, "service.agent", nil, nil)
+	client := newRequestConfiguredClient(historyTestClient(t, destination), nil, CachePolicy{}, policy, "service.agent", nil, nil, nil)
 	req := &model.Request{Model: "destination-model", Messages: []*model.Message{userMsg("question")}}
 	_, err := client.Complete(t.Context(), req)
 	require.ErrorIs(t, err, countErr)

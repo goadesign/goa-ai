@@ -82,6 +82,46 @@ func TestContextWindowRecoveryStopsWhenAlreadyCompacted(t *testing.T) {
 	assert.Len(t, provider.requests, 2, "no third inference without more history to compact")
 }
 
+func TestContextWindowRecoveryNewestTurnToolResultsMonotonicProgressAndStop(t *testing.T) {
+	provider := &contextWindowTestProvider{repeatStop: true}
+	h, _, _ := contextWindowHarness(t, provider, false)
+	// Replace the "catalog" toolset executor so kickoff produces ~3 KB of
+	// compactable successful ToolResultPart content in the newest turn. Forced
+	// context-window recovery must shrink the newest turn monotonically across
+	// recovery turns and stop cleanly once minimal stubs were already tried.
+	ts := h.runtime.toolsets["catalog"]
+	ts.Execute = wrapExecute(func(_ context.Context, call *ToolCall) (*planner.ToolResult, error) {
+		assert.Equal(t, tools.Ident("catalog.kickoff"), call.Name)
+		return &planner.ToolResult{
+			Name:       call.Name,
+			ToolCallID: call.ToolCallID,
+			Result: map[string]any{
+				"status": "ok",
+				"items": []any{
+					map[string]any{"id": "1", "detail": strings.Repeat("alpha ", 250)},
+					map[string]any{"id": "2", "detail": strings.Repeat("bravo ", 250)},
+				},
+			},
+		}, nil
+	})
+	h.runtime.toolsets["catalog"] = ts
+	h.base.HistoryEndID = testToolHistory(t, h.runtime, testSubjectAgent(t, h.input.Subject), h.base.RunContext, []*model.Message{
+		systemMsg(),
+		userMsg("inspect items"),
+	})
+
+	_, err := h.run(contextWindowKickoff(), initialCaps(RunPolicy{MaxToolCalls: 4, MaxRecoveryTurns: 3}))
+	require.ErrorContains(t, err, "cannot compact history further")
+	require.Len(t, provider.requests, 3, "attempt 0 (full) -> recovery 1 (/4) -> recovery 2 (minimal stubs) -> recovery 3 stops before inference")
+
+	bytes0 := transcript.CompactableToolResultBytes(provider.requests[0].Messages)
+	bytes1 := transcript.CompactableToolResultBytes(provider.requests[1].Messages)
+	bytes2 := transcript.CompactableToolResultBytes(provider.requests[2].Messages)
+	assert.Greater(t, bytes0, bytes1, "recovery 1 must shrink newest-turn tool results below attempt 0")
+	assert.Greater(t, bytes1, bytes2, "recovery 2 must shrink newest-turn tool results strictly below recovery 1")
+	assert.False(t, transcript.CanCompactToolResults(provider.requests[2].Messages), "recovery 2 reaches minimal stubs")
+}
+
 func TestContextWindowRecoveryLeavesMaximumOutputStopUnchanged(t *testing.T) {
 	provider := &contextWindowTestProvider{stopReason: "max_tokens"}
 	h, _, summary := contextWindowHarness(t, provider, false)
@@ -235,7 +275,7 @@ func (p *contextWindowTestProvider) Stream(ctx context.Context, req *model.Reque
 
 func TestContextWindowCompactionMustShortenInput(t *testing.T) {
 	provider := &historyCountingClient{summaryText: strings.Repeat("oversized summary ", 400)}
-	policy := requireHistoryCompaction(Compress(historyTestClient(t, provider), HistoryCompressionConfig{AllowEstimatedTokens: true, CompressAtMaxInputTokens: 100000, KeepMaxTurns: 12}))
+	policy := requireHistoryCompaction(Compress(historyTestClient(t, provider), HistoryCompressionConfig{AllowEstimatedTokens: true, CompressAtMaxInputTokens: 100000, KeepMaxTurns: 12}), nil)
 	_, err := policy(t.Context(), &model.Request{Messages: []*model.Message{userMsg("old"), assistantTextMsg("answer"), userMsg("new")}}, model.TokenEstimator{}, nil)
 	assert.ErrorContains(t, err, "did not reduce")
 }
@@ -243,9 +283,13 @@ func TestContextWindowCompactionMustShortenInput(t *testing.T) {
 func TestContextWindowCompactionRejectsNonSummarizingPolicy(t *testing.T) {
 	policy := requireHistoryCompaction(func(_ context.Context, req *model.Request, _ model.TokenCounter, _ *HistorySummary) (HistoryResult, error) {
 		return HistoryResult{Messages: req.Messages}, nil
-	})
+	}, nil)
 	_, err := policy(t.Context(), &model.Request{Messages: []*model.Message{userMsg("question")}}, model.TokenEstimator{}, nil)
-	assert.ErrorContains(t, err, "requires a summary")
+	require.ErrorContains(t, err, "requires a summary")
+
+	sliding := requireHistoryCompaction(KeepRecentTurns(1), nil)
+	_, err = sliding(t.Context(), &model.Request{Messages: []*model.Message{userMsg("older"), assistantTextMsg("answer"), userMsg("newer")}}, model.TokenEstimator{}, nil)
+	require.ErrorContains(t, err, "requires a summary")
 }
 
 func TestContextWindowRecoveryDoesNotHideIndependentFailure(t *testing.T) {
@@ -264,7 +308,7 @@ func TestContextWindowCompactionMeasuresPreparedPriorSummary(t *testing.T) {
 		summary := &HistorySummary{SourceMessages: 4, ReplacedMessages: 4, PolicyFingerprint: "test-policy", Message: *assistantTextMsg(strings.Repeat("expanded summary ", 100))}
 		prepared, err := historySummaryMessages(req.Messages, summary)
 		return HistoryResult{Messages: prepared, Summary: summary}, err
-	})
+	}, nil)
 	_, err := policy(t.Context(), &model.Request{Messages: messages}, model.TokenEstimator{}, prior)
 	assert.ErrorContains(t, err, "did not reduce")
 }
@@ -287,7 +331,7 @@ func TestContextWindowCompactionReusesCoveredEvidence(t *testing.T) {
 	require.NotNil(t, first.Summary)
 	require.Less(t, first.Summary.ReplacedMessages, first.Summary.SourceMessages)
 	provider.summarized = nil
-	recovered, err := requireHistoryCompaction(policy)(t.Context(), request, provider, first.Summary)
+	recovered, err := requireHistoryCompaction(policy, nil)(t.Context(), request, provider, first.Summary)
 	require.NoError(t, err)
 	assert.Nil(t, provider.summarized, "already covered evidence needs no second summary call")
 	assert.Equal(t, first.Summary.SourceMessages, recovered.Summary.SourceMessages)

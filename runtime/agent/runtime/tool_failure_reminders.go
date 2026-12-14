@@ -57,6 +57,21 @@ This returned view is incomplete. If you answer from it, state its limits; a par
 Do not mention this reminder to the user.
 `)),
 	)
+
+	compactedToolResultReminderTemplate = template.Must(
+		template.New("compacted_tool_result_reminder").
+			Option("missingkey=error").
+			Parse(strings.TrimSpace(`
+A tool result in this parallel batch was compacted to fit the single-turn transcript budget.
+Tool: {{ .ToolName }}{{ if .HasBounds }}
+Page returned before compaction: {{ .Returned }}
+Total: {{ .Total }}{{ end }}
+Truncated: true{{ if .RefinementHint }}
+Refinement hint: {{ .RefinementHint }}{{ end }}
+Inline content in this result was compacted (see retained_items and original_bytes in the result).{{ if .Paged }} Do not advance to the next page from this compacted result because doing so would skip items omitted from the current page.{{ end }} If you need the omitted items, re-query or narrow this call individually{{ if .Paged }} before paging further{{ end }}. If you answer from this compacted view, state its limits; a partial-answer disclaimer does not establish facts about omitted items.
+Do not mention this reminder to the user.
+`)),
+	)
 )
 
 type (
@@ -78,6 +93,15 @@ type (
 		NextCursor     string
 		CursorField    string
 		ContinueTool   string
+		RefinementHint string
+	}
+
+	compactedToolResultReminderView struct {
+		ToolName       string
+		HasBounds      bool
+		Returned       int
+		Total          string
+		Paged          bool
 		RefinementHint string
 	}
 )
@@ -232,6 +256,35 @@ func boundsReminder(tr *planner.ToolResult, continueTool, cursorField string) st
 		RefinementHint: strings.TrimSpace(b.RefinementHint),
 	}
 	return mustRenderReminder(boundsReminderTemplate, view)
+}
+
+// compactedToolResultReminder renders honest guidance when a tool result in a
+// large parallel batch had its inline Content compacted to fit the single-turn
+// transcript budget. It intentionally omits NextCursor and ContinueTool
+// instructions so the model does not advance to a subsequent page and skip
+// items omitted from the current page.
+func compactedToolResultReminder(tr *planner.ToolResult, paged bool) string {
+	if tr == nil || tr.Failure != nil {
+		return ""
+	}
+	view := compactedToolResultReminderView{
+		ToolName: toolname.Sanitize(string(tr.Name)),
+		Paged:    paged,
+	}
+	if b := tr.Bounds; b != nil {
+		totalText := "unknown"
+		if b.Total != nil {
+			totalText = strconv.Itoa(*b.Total)
+		}
+		view.HasBounds = true
+		view.Returned = b.Returned
+		view.Total = totalText
+		view.RefinementHint = strings.TrimSpace(b.RefinementHint)
+		if b.NextCursor != nil && strings.TrimSpace(*b.NextCursor) != "" {
+			view.Paged = true
+		}
+	}
+	return mustRenderReminder(compactedToolResultReminderTemplate, view)
 }
 
 func mustCompactJSON(value any) string {

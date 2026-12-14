@@ -69,6 +69,63 @@ func TestLookupFieldMetadataRejectsEqualSpecificityMatches(t *testing.T) {
 
 	_, ok := LookupFieldMetadata(metadata, "/labels/room/name")
 	require.False(t, ok)
+
+	// Equal-specificity distinct patterns must still be rejected as ambiguous
+	// when only one record belongs to a union branch.
+	withBranch := []FieldMetadata{
+		{
+			Path:        []FieldPathSegment{FixedField("labels"), DynamicField{}, FixedField("name")},
+			JSONType:    "string",
+			Description: "dynamic label",
+		},
+		{
+			Path:        []FieldPathSegment{FixedField("labels"), FixedField("room"), DynamicField{}},
+			JSONType:    "string",
+			Description: "dynamic room field",
+			Branches: []UnionBranch{TaggedUnionBranch{
+				Discriminator: []FieldPathSegment{FixedField("kind")},
+				Value:         "room",
+			}},
+		},
+	}
+	_, ok = LookupFieldMetadata(withBranch, "/labels/room/name")
+	require.False(t, ok)
+}
+
+func TestLookupFieldMetadataResolvesNestedUntaggedUnionInsideTaggedUnion(t *testing.T) {
+	outer := TaggedUnionBranch{
+		Discriminator: []FieldPathSegment{FixedField("target"), FixedField("kind")},
+		Value:         "scoped",
+	}
+	path := []FieldPathSegment{FixedField("target"), FixedField("region")}
+	container := FieldMetadata{
+		Path:        path,
+		Description: "Target region key or list of region keys.",
+		Branches:    []UnionBranch{outer},
+	}
+	scalarBranch := FieldMetadata{
+		Path:        path,
+		JSONType:    "string",
+		Description: "Target region key or list of region keys.",
+		Branches:    []UnionBranch{outer, UntaggedUnionBranch{Path: path, JSONKind: "string", Index: 0}},
+	}
+	arrayBranch := FieldMetadata{
+		Path:        path,
+		JSONType:    "array",
+		Description: "Target region key or list of region keys.",
+		Branches:    []UnionBranch{outer, UntaggedUnionBranch{Path: path, JSONKind: "array", Index: 1}},
+	}
+
+	for _, order := range [][]FieldMetadata{
+		{container, scalarBranch, arrayBranch},
+		{scalarBranch, arrayBranch, container},
+	} {
+		got, ok := LookupFieldMetadata(order, "target.region")
+		require.True(t, ok)
+		require.Len(t, got.Branches, 1)
+		require.Equal(t, "Target region key or list of region keys.", got.Description)
+		require.Empty(t, got.JSONType)
+	}
 }
 
 func TestCloneFieldMetadataCopiesNestedSlices(t *testing.T) {

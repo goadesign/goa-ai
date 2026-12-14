@@ -557,6 +557,13 @@ type (
 		// response reached its context limit. Its tool calls never execute.
 		ContextWindow bool `json:",omitempty"` //nolint:tagliatelle // Temporal payloads retain Go field names.
 
+		// ContextWindowNewestTurnBytes records the remaining compactable JSON
+		// byte ceiling of newest-turn ToolResultPart payloads sent in the
+		// context-stopped request (0 when minimal compaction stubs were already
+		// sent). Present only when ContextWindow is true and the newest turn
+		// carries successful ToolResultPart payloads.
+		ContextWindowNewestTurnBytes *int `json:",omitempty"` //nolint:tagliatelle // Temporal payloads retain Go field names.
+
 		// ToolInput retains every call from a complete rejected response and
 		// the generated correction for its immediate replacement.
 		ToolInput *ModelToolInputRecovery

@@ -21,6 +21,7 @@ import (
 	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/run"
 	"goa.design/goa-ai/runtime/agent/tools"
+	"goa.design/goa-ai/runtime/agent/transcript"
 	"goa.design/goa-ai/runtime/toolregistry/schema"
 )
 
@@ -62,11 +63,12 @@ type (
 	// continuationState is the successful page available to a dedicated
 	// continuation action.
 	continuationState struct {
-		rootToolCallID string
-		query          rawjson.Message
-		cursor         string
-		payload        rawjson.Message
-		returned       int
+		rootToolCallID  string
+		latestToolUseID string
+		query           rawjson.Message
+		cursor          string
+		payload         rawjson.Message
+		returned        int
 	}
 )
 
@@ -527,11 +529,12 @@ func continuationStates(spec, sourceSpec tools.ToolSpec, outputs []*planner.Tool
 			)
 		}
 		states[rootToolCallID] = continuationState{
-			rootToolCallID: rootToolCallID,
-			query:          query,
-			cursor:         *output.Bounds.NextCursor,
-			payload:        output.Payload,
-			returned:       output.Bounds.Returned,
+			rootToolCallID:  rootToolCallID,
+			latestToolUseID: toolOutputTranscriptID(output),
+			query:           query,
+			cursor:          *output.Bounds.NextCursor,
+			payload:         output.Payload,
+			returned:        output.Bounds.Returned,
 		}
 	}
 
@@ -542,6 +545,72 @@ func continuationStates(spec, sourceSpec tools.ToolSpec, outputs []*planner.Tool
 		}
 	}
 	return live, nil
+}
+
+func toolOutputTranscriptID(output *planner.ToolOutput) string {
+	if output == nil {
+		return ""
+	}
+	if output.ModelToolCallID != "" {
+		return output.ModelToolCallID
+	}
+	return output.ToolCallID
+}
+
+// filterCompactedContinuationActions removes continuation actions whose latest
+// page was compacted in messages so the runtime never offers a next-page
+// continuation that would skip omitted items from the current page.
+func filterCompactedContinuationActions(actions []continuationAction, messages []*model.Message) []continuationAction {
+	if len(actions) == 0 || len(messages) == 0 {
+		return actions
+	}
+	compactedIDs := transcript.CompactedToolUseIDs(messages)
+	if len(compactedIDs) == 0 {
+		return actions
+	}
+	filtered := make([]continuationAction, 0, len(actions))
+	for _, action := range actions {
+		if _, compacted := compactedIDs[action.state.latestToolUseID]; compacted {
+			continue
+		}
+		filtered = append(filtered, action)
+	}
+	return filtered
+}
+
+// filterCompactedRequestTools removes generated continuation tools from
+// req.Tools whenever request-time history preparation compacted their latest
+// page in req.Messages.
+func filterCompactedRequestTools(req *model.Request, actions []continuationAction) {
+	if req == nil || len(req.Tools) == 0 || len(actions) == 0 || len(req.Messages) == 0 {
+		return
+	}
+	compactedIDs := transcript.CompactedToolUseIDs(req.Messages)
+	if len(compactedIDs) == 0 {
+		return
+	}
+	var blocked map[string]struct{}
+	for _, action := range actions {
+		if _, compacted := compactedIDs[action.state.latestToolUseID]; compacted {
+			if blocked == nil {
+				blocked = make(map[string]struct{})
+			}
+			blocked[action.modelName.String()] = struct{}{}
+		}
+	}
+	if len(blocked) == 0 {
+		return
+	}
+	kept := make([]*model.ToolDefinition, 0, len(req.Tools))
+	for _, tool := range req.Tools {
+		if tool != nil {
+			if _, drop := blocked[tool.Name]; drop {
+				continue
+			}
+		}
+		kept = append(kept, tool)
+	}
+	req.Tools = kept
 }
 
 // newContinuationAction builds the model-facing identity and description for one

@@ -156,7 +156,7 @@ func TestNativeImageCompressCapacityAndAccessFailures(t *testing.T) {
 			base := historyTestClient(t, provider)
 			inner := rt.imageSourceClient(base, run.Context{})
 			policy := Compress(base, HistoryCompressionConfig{CompressAtMaxInputTokens: 200, KeepMaxTurns: 1, AllowEstimatedTokens: true})
-			client := newRequestConfiguredClient(inner, nil, CachePolicy{}, policy, "fixture", nil, nil)
+			client := newRequestConfiguredClient(inner, nil, CachePolicy{}, policy, "fixture", nil, nil, nil)
 			_, err := client.Complete(ctx, &model.Request{Model: "fixture", Messages: nativeImageHistory(t, int64(len(image.Bytes)))})
 			require.ErrorIs(t, err, tc.err)
 			assert.Len(t, provider.operations, tc.wantCalls)
@@ -180,7 +180,7 @@ func TestNativeImageCompressCancellationStopsNextCandidate(t *testing.T) {
 	base := historyTestClient(t, provider)
 	client := newRequestConfiguredClient(rt.imageSourceClient(base, run.Context{}), nil, CachePolicy{},
 		Compress(base, HistoryCompressionConfig{CompressAtMaxInputTokens: 200, KeepMaxTurns: 3, AllowEstimatedTokens: true}),
-		"fixture", nil, nil)
+		"fixture", nil, nil, nil)
 	_, err := client.Complete(ctx, &model.Request{Model: "fixture", Messages: nativeImageHistory(t, int64(len(image.Bytes)))})
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 5, reads)

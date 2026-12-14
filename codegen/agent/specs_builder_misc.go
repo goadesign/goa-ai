@@ -348,6 +348,10 @@ func (contract specJSONContract) restoreSchemaChildExamples(att *goaexpr.Attribu
 				return
 			}
 			branch, _ := branches[i].(map[string]any)
+			if actual.Untagged {
+				contract.restoreNestedSchemaExamples(nat.Attribute, branch, defs, seen, false)
+				continue
+			}
 			if actual.Flatten {
 				contract.restoreSchemaChildExamples(nat.Attribute, branch, defs, seen)
 				continue

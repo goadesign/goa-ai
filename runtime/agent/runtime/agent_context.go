@@ -198,7 +198,7 @@ func (c *simplePlannerContext) configuredModelClient(id string, designated bool)
 	if designated {
 		thinking = c.thinking
 	}
-	cli := newRequestConfiguredClient(m, thinking, c.cache, c.history, c.agent, c.historyMessages, c.historyContext)
+	cli := newRequestConfiguredClient(m, thinking, c.cache, c.history, c.agent, c.historyMessages, c.historyContext, c.continuationActions)
 	// Check and save each provider response before tracing or planner code can
 	// read it. This also keeps concurrent model calls separate.
 	if designated {
