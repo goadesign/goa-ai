@@ -1,9 +1,12 @@
 package bedrock
 
 import (
+	"context"
 	"errors"
+	"io"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
@@ -177,4 +180,245 @@ func TestCompleteRejectsMissingToolCallIDWithUsage(t *testing.T) {
 		OutputTokens: 2,
 		TotalTokens:  9,
 	}, validationErr.Usage())
+}
+
+// TestIncompleteConverseUsagePreservesMeasuredTotal verifies that incomplete
+// Bedrock Converse usage keeps measured TotalTokens by recording the
+// total-(input+output) remainder as UnclassifiedTokens. Complete reports never
+// invent unclassified tokens from an inflated total. Unary Complete and
+// streaming ConverseStream both go through model.NewClient so UsageChunk and
+// Response.Usage stay identical after the client rewrites TotalTokens.
+func TestIncompleteConverseUsagePreservesMeasuredTotal(t *testing.T) {
+	modelID := "amazon.nova-pro-v1:0"
+	tests := []struct {
+		name       string
+		usage      *brtypes.TokenUsage
+		want       model.TokenUsage
+		incomplete bool
+	}{
+		{
+			name: "missing input with output only",
+			usage: &brtypes.TokenUsage{
+				OutputTokens: int32Ptr(10),
+				TotalTokens:  int32Ptr(250),
+			},
+			want: model.TokenUsage{
+				Model:              modelID,
+				ModelClass:         model.ModelClassDefault,
+				OutputTokens:       10,
+				UnclassifiedTokens: 240,
+				TotalTokens:        250,
+			},
+			incomplete: true,
+		},
+		{
+			name: "missing input with cache read",
+			usage: &brtypes.TokenUsage{
+				CacheReadInputTokens: int32Ptr(20),
+				OutputTokens:         int32Ptr(10),
+				TotalTokens:          int32Ptr(250),
+			},
+			want: model.TokenUsage{
+				Model:              modelID,
+				ModelClass:         model.ModelClassDefault,
+				OutputTokens:       10,
+				CacheReadTokens:    20,
+				UnclassifiedTokens: 240,
+				TotalTokens:        270,
+			},
+			incomplete: true,
+		},
+		{
+			name: "missing output",
+			usage: &brtypes.TokenUsage{
+				InputTokens: int32Ptr(40),
+				TotalTokens: int32Ptr(100),
+			},
+			want: model.TokenUsage{
+				Model:              modelID,
+				ModelClass:         model.ModelClassDefault,
+				InputTokens:        40,
+				UnclassifiedTokens: 60,
+				TotalTokens:        100,
+			},
+			incomplete: true,
+		},
+		{
+			name: "total only",
+			usage: &brtypes.TokenUsage{
+				TotalTokens: int32Ptr(50),
+			},
+			want: model.TokenUsage{
+				Model:              modelID,
+				ModelClass:         model.ModelClassDefault,
+				UnclassifiedTokens: 50,
+				TotalTokens:        50,
+			},
+			incomplete: true,
+		},
+		{
+			name: "complete with inflated total",
+			usage: &brtypes.TokenUsage{
+				InputTokens:  int32Ptr(10),
+				OutputTokens: int32Ptr(5),
+				TotalTokens:  int32Ptr(100),
+			},
+			want: model.TokenUsage{
+				Model:        modelID,
+				ModelClass:   model.ModelClassDefault,
+				InputTokens:  10,
+				OutputTokens: 5,
+				TotalTokens:  15,
+			},
+		},
+	}
+
+	req := &model.Request{
+		ModelClass: model.ModelClassDefault,
+		Messages: []*model.Message{{
+			Role:  model.ConversationRoleUser,
+			Parts: []model.Part{model.TextPart{Text: "hello"}},
+		}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name+"/unary", func(t *testing.T) {
+			runtime := &recordingConverseRuntime{output: textConverseOutput(tc.usage)}
+			client, err := model.NewClient(&provider{defaultModel: modelID, runtime: runtime})
+			require.NoError(t, err)
+
+			resp, err := client.Complete(t.Context(), req)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, resp.Usage)
+			assert.Equal(t, !tc.incomplete, resp.UsageReported)
+			assert.Equal(t, tc.incomplete, resp.UsageIncomplete)
+		})
+
+		t.Run(tc.name+"/stream", func(t *testing.T) {
+			client, err := model.NewClient(&incompleteUsageStreamProvider{
+				modelID: modelID,
+				usage:   tc.usage,
+			})
+			require.NoError(t, err)
+
+			stream, err := client.Stream(t.Context(), req)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, stream.Close()) }()
+
+			var usageChunk *model.TokenUsage
+			for {
+				chunk, recvErr := stream.Recv()
+				if errors.Is(recvErr, io.EOF) {
+					break
+				}
+				require.NoError(t, recvErr)
+				if uc, ok := chunk.(model.UsageChunk); ok {
+					copied := uc.Usage
+					usageChunk = &copied
+				}
+			}
+			require.NotNil(t, usageChunk)
+			assert.Equal(t, tc.want, *usageChunk)
+			require.NotNil(t, stream.Response())
+			assert.Equal(t, tc.want, stream.Response().Usage)
+			assert.Equal(t, *usageChunk, stream.Response().Usage)
+			assert.Equal(t, !tc.incomplete, stream.Response().UsageReported)
+			assert.Equal(t, tc.incomplete, stream.Response().UsageIncomplete)
+		})
+	}
+}
+
+// TestBedrockUnclassifiedTokensRejectsNegativeCounts verifies that malformed
+// negative provider counts never invent unclassified remainders or overflow
+// math.MaxInt-in before model.NewClient rejects the snapshot.
+func TestBedrockUnclassifiedTokensRejectsNegativeCounts(t *testing.T) {
+	incomplete := &brtypes.TokenUsage{TotalTokens: int32Ptr(10)}
+	tests := []struct {
+		name         string
+		usage        *brtypes.TokenUsage
+		in, out, tot int
+	}{
+		{name: "negative output", usage: incomplete, out: -5, tot: 10},
+		{name: "negative input", usage: incomplete, in: -1, tot: 10},
+		{name: "non-positive total", usage: incomplete, out: 3, tot: 0},
+		{name: "negative total", usage: incomplete, out: 3, tot: -1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Zero(t, bedrockUnclassifiedTokens(tc.usage, tc.in, tc.out, tc.tot))
+		})
+	}
+}
+
+func int32Ptr(v int32) *int32 { return &v }
+
+func textConverseOutput(usage *brtypes.TokenUsage) *bedrockruntime.ConverseOutput {
+	return &bedrockruntime.ConverseOutput{
+		StopReason: brtypes.StopReasonEndTurn,
+		Output: &brtypes.ConverseOutputMemberMessage{Value: brtypes.Message{
+			Role:    brtypes.ConversationRoleAssistant,
+			Content: []brtypes.ContentBlock{&brtypes.ContentBlockMemberText{Value: "ok"}},
+		}},
+		Usage: usage,
+	}
+}
+
+// incompleteUsageStreamProvider feeds model.NewClient a Bedrock streamer with
+// fixed metadata usage. Complete is unused by the stream cases.
+type incompleteUsageStreamProvider struct {
+	modelID string
+	usage   *brtypes.TokenUsage
+}
+
+func (p *incompleteUsageStreamProvider) Complete(
+	context.Context,
+	*model.Request,
+) (*model.Response, error) {
+	return nil, errors.New("complete is not used by incomplete usage stream tests")
+}
+
+func (p *incompleteUsageStreamProvider) Stream(
+	ctx context.Context,
+	req *model.Request,
+) (model.Streamer, error) {
+	contract, err := model.NewRequestContract(req)
+	if err != nil {
+		return nil, err
+	}
+	index := int32(0)
+	events := make(chan brtypes.ConverseStreamOutput, 5)
+	events <- &brtypes.ConverseStreamOutputMemberMessageStart{}
+	events <- &brtypes.ConverseStreamOutputMemberContentBlockDelta{
+		Value: brtypes.ContentBlockDeltaEvent{
+			ContentBlockIndex: &index,
+			Delta:             &brtypes.ContentBlockDeltaMemberText{Value: "ok"},
+		},
+	}
+	events <- &brtypes.ConverseStreamOutputMemberContentBlockStop{
+		Value: brtypes.ContentBlockStopEvent{ContentBlockIndex: &index},
+	}
+	events <- &brtypes.ConverseStreamOutputMemberMessageStop{
+		Value: brtypes.MessageStopEvent{StopReason: brtypes.StopReasonEndTurn},
+	}
+	events <- &brtypes.ConverseStreamOutputMemberMetadata{
+		Value: brtypes.ConverseStreamMetadataEvent{Usage: p.usage},
+	}
+	close(events)
+	providerStream := bedrockruntime.NewConverseStreamEventStream(
+		func(stream *bedrockruntime.ConverseStreamEventStream) {
+			stream.Reader = &nonIdempotentBedrockReader{events: events}
+		},
+	)
+	return newBedrockStreamer(
+		ctx,
+		providerStream,
+		nil,
+		p.modelID,
+		req.ModelClass,
+		nil,
+		"",
+		nil,
+		nil,
+		contract,
+	), nil
 }

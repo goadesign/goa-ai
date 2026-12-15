@@ -1879,22 +1879,67 @@ func rejectedBedrockUsage(output *bedrockruntime.ConverseOutput, modelID string,
 // before content translation so malformed content cannot erase valid billing
 // evidence.
 func translateBedrockUsage(output *bedrockruntime.ConverseOutput, modelID string, modelClass model.ModelClass) model.TokenUsage {
-	usage := model.TokenUsage{
-		Model:      modelID,
-		ModelClass: modelClass,
+	if output == nil {
+		return model.TokenUsage{Model: modelID, ModelClass: modelClass}
 	}
-	if output == nil || output.Usage == nil {
-		return usage
+	return translateBedrockTokenUsage(
+		output.Usage,
+		modelID,
+		modelClass,
+		nativeReasoningTokens(output.AdditionalModelResponseFields),
+	)
+}
+
+// translateBedrockTokenUsage maps a Bedrock Converse TokenUsage into the
+// canonical model.TokenUsage used by both unary Complete and streaming
+// metadata handling. Callers supply any reasoning split already extracted from
+// native response fields.
+func translateBedrockTokenUsage(
+	usage *brtypes.TokenUsage,
+	modelID string,
+	modelClass model.ModelClass,
+	reasoningTokens int,
+) model.TokenUsage {
+	out := model.TokenUsage{
+		Model:           modelID,
+		ModelClass:      modelClass,
+		ReasoningTokens: reasoningTokens,
+	}
+	if usage == nil {
+		return out
 	}
 	// Converse reports the three input counts as disjoint: inputTokens
 	// excludes cache reads and cache writes.
-	usage.InputTokens = int(ptrValue(output.Usage.InputTokens))
-	usage.OutputTokens = int(ptrValue(output.Usage.OutputTokens))
-	usage.TotalTokens = int(ptrValue(output.Usage.TotalTokens))
-	usage.CacheReadTokens = int(ptrValue(output.Usage.CacheReadInputTokens))
-	usage.CacheWriteTokens = int(ptrValue(output.Usage.CacheWriteInputTokens))
-	usage.ReasoningTokens = nativeReasoningTokens(output.AdditionalModelResponseFields)
-	return usage
+	in := int(ptrValue(usage.InputTokens))
+	outputTokens := int(ptrValue(usage.OutputTokens))
+	total := int(ptrValue(usage.TotalTokens))
+	out.InputTokens = in
+	out.OutputTokens = outputTokens
+	out.TotalTokens = total
+	out.CacheReadTokens = int(ptrValue(usage.CacheReadInputTokens))
+	out.CacheWriteTokens = int(ptrValue(usage.CacheWriteInputTokens))
+	out.UnclassifiedTokens = bedrockUnclassifiedTokens(usage, in, outputTokens, total)
+	return out
+}
+
+// bedrockUnclassifiedTokens keeps measured Converse TotalTokens that an
+// incomplete report cannot assign to input or output. Converse TotalTokens
+// excludes cache read and write, so the remainder is total-(in+out), not
+// total minus billed tokens. Complete reports never invent unclassified
+// tokens from an inflated total. Negative provider counts return 0 so a
+// malformed snapshot cannot invent remainder tokens or overflow math.MaxInt-in;
+// model.NewClient still rejects negative counts downstream.
+func bedrockUnclassifiedTokens(usage *brtypes.TokenUsage, in, out, total int) int {
+	if usage == nil || usage.TotalTokens == nil || bedrockTokenUsageComplete(usage) {
+		return 0
+	}
+	if in < 0 || out < 0 || total <= 0 {
+		return 0
+	}
+	if out > math.MaxInt-in {
+		return 0
+	}
+	return max(0, total-(in+out))
 }
 
 func decodeDocument(doc document.Interface) (rawjson.Message, error) {
