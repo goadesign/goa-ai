@@ -86,8 +86,8 @@ func build(api *goaexpr.APIExpr, att *goaexpr.AttributeExpr, identity goaexpr.Ex
 }
 
 // alignSchemaNodeWithGeneratedDecoder updates one schema node using its Goa type.
-// Named types are followed through $defs while seen prevents recursive types
-// from visiting the same definition forever.
+// Rewrite each shared definition once. Later references would otherwise look
+// for design field names after the first visit replaced them with JSON names.
 func alignSchemaNodeWithGeneratedDecoder(att *goaexpr.AttributeExpr, schema map[string]any, defs map[string]any, seen map[string]struct{}, closeObjects bool) error {
 	if att == nil || att.Type == nil || len(schema) == 0 {
 		return nil
@@ -119,7 +119,6 @@ func alignSchemaNodeWithGeneratedDecoder(att *goaexpr.AttributeExpr, schema map[
 			return fmt.Errorf("schema ref %q for generated decoder is missing from $defs", refName)
 		}
 		seen[refName] = struct{}{}
-		defer delete(seen, refName)
 		// A field's description belongs beside its reference. Align the shared
 		// definition with the named type so another field keeps its own wording.
 		definition := att
