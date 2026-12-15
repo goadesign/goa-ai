@@ -1926,9 +1926,14 @@ func translateBedrockTokenUsage(
 // incomplete report cannot assign to input or output. Converse TotalTokens
 // excludes cache read and write, so the remainder is total-(in+out), not
 // total minus billed tokens. Complete reports never invent unclassified
-// tokens from an inflated total.
+// tokens from an inflated total. Negative provider counts return 0 so a
+// malformed snapshot cannot invent remainder tokens or overflow math.MaxInt-in;
+// model.NewClient still rejects negative counts downstream.
 func bedrockUnclassifiedTokens(usage *brtypes.TokenUsage, in, out, total int) int {
 	if usage == nil || usage.TotalTokens == nil || bedrockTokenUsageComplete(usage) {
+		return 0
+	}
+	if in < 0 || out < 0 || total <= 0 {
 		return 0
 	}
 	if out > math.MaxInt-in {

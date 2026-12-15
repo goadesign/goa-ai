@@ -328,6 +328,28 @@ func TestIncompleteConverseUsagePreservesMeasuredTotal(t *testing.T) {
 	}
 }
 
+// TestBedrockUnclassifiedTokensRejectsNegativeCounts verifies that malformed
+// negative provider counts never invent unclassified remainders or overflow
+// math.MaxInt-in before model.NewClient rejects the snapshot.
+func TestBedrockUnclassifiedTokensRejectsNegativeCounts(t *testing.T) {
+	incomplete := &brtypes.TokenUsage{TotalTokens: int32Ptr(10)}
+	tests := []struct {
+		name         string
+		usage        *brtypes.TokenUsage
+		in, out, tot int
+	}{
+		{name: "negative output", usage: incomplete, out: -5, tot: 10},
+		{name: "negative input", usage: incomplete, in: -1, tot: 10},
+		{name: "non-positive total", usage: incomplete, out: 3, tot: 0},
+		{name: "negative total", usage: incomplete, out: 3, tot: -1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Zero(t, bedrockUnclassifiedTokens(tc.usage, tc.in, tc.out, tc.tot))
+		})
+	}
+}
+
 func int32Ptr(v int32) *int32 { return &v }
 
 func textConverseOutput(usage *brtypes.TokenUsage) *bedrockruntime.ConverseOutput {
