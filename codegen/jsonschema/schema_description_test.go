@@ -59,7 +59,9 @@ func TestBuildRetainsSharedRequiredFieldsFromEvaluatedDSL(t *testing.T) {
 		dsl.API("field descriptions", func() {})
 		shared := dsl.Type("SharedValue", func() {
 			dsl.Description("General value documentation.")
-			dsl.Attribute("value", dsl.String, "Selected resource.")
+			dsl.Attribute("value", dsl.String, "Selected resource.", func() {
+				dsl.Meta("struct:tag:json", "resource")
+			})
 		})
 		value = dsl.Type("Selection", func() {
 			dsl.Attribute("first", shared, "Select the first resource.", func() { dsl.Required("value") })
@@ -71,7 +73,7 @@ func TestBuildRetainsSharedRequiredFieldsFromEvaluatedDSL(t *testing.T) {
 		})
 	})
 	// Required updates the named type during DSL execution. Both references
-	// must keep that requirement while retaining their own field instructions.
+	// must require the same JSON field after the shared definition is renamed.
 	assert.True(t, value.Attribute().Find("first").IsRequired("value"))
 	assert.True(t, value.Attribute().Find("second").IsRequired("value"))
 	encoded, err := Build(root.API, value.Attribute(), expr.UserTypeExampleIdentity(value))
@@ -83,9 +85,10 @@ func TestBuildRetainsSharedRequiredFieldsFromEvaluatedDSL(t *testing.T) {
 		input string
 		valid bool
 	}{
-		{"both complete", `{"first":{"value":"first"},"second":{"value":"second"}}`, true},
-		{"first incomplete", `{"first":{},"second":{"value":"second"}}`, false},
-		{"second incomplete", `{"first":{"value":"first"},"second":{}}`, false},
+		{"both complete", `{"first":{"resource":"first"},"second":{"resource":"second"}}`, true},
+		{"first incomplete", `{"first":{},"second":{"resource":"second"}}`, false},
+		{"second incomplete", `{"first":{"resource":"first"},"second":{}}`, false},
+		{"design name", `{"first":{"resource":"first"},"second":{"value":"second"}}`, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			err := contract.Validate(compiled, []byte(test.input))
