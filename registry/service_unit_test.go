@@ -512,6 +512,105 @@ func TestCallToolEnsuresAdmissionWithActiveRegistrationToken(t *testing.T) {
 	assert.Equal(t, registration.RegistrationToken, streams.message.RegistrationToken)
 }
 
+func TestNewCallExecutionDeadlineEndsByCallerDeadline(t *testing.T) {
+	t.Parallel()
+
+	const executionTimeout = 10 * time.Minute
+	tests := []struct {
+		name           string
+		resolved       bool
+		callerDeadline time.Duration
+		want           time.Duration
+	}{
+		{name: "caller deadline first", callerDeadline: 3 * time.Minute, want: 3 * time.Minute},
+		{name: "resolved caller deadline first", resolved: true, callerDeadline: 3 * time.Minute, want: 3 * time.Minute},
+		{name: "execution timeout first", callerDeadline: 20 * time.Minute, want: executionTimeout},
+		{name: "no caller deadline", want: executionTimeout},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			catalog := newToolsetCatalog(
+				newTestCatalogMap(),
+				newTestTimeSource(time.Unix(1_700_000_000, 0)),
+			)
+			toolset := &genregistry.Toolset{
+				Name: "test.toolset",
+				Tools: []*genregistry.ToolSchema{{
+					Name:                   "lookup",
+					PayloadSchema:          []byte(`{"type":"object"}`),
+					ExecutionPayloadSchema: []byte(`{"type":"object"}`),
+					ResultSchema:           []byte(`{"type":"object"}`),
+				}},
+			}
+			registration, err := catalog.Register(
+				ctx,
+				testCatalogDefinition(t, toolset),
+				testAdmissionRevisionA,
+				"provider-a",
+				testIncarnationA,
+				time.Hour,
+			)
+			require.NoError(t, err)
+			resultStream := mockpulse.NewStream(t)
+			resultStream.SetOpen(func(context.Context) error { return nil })
+			pulseClient := mockpulse.NewClient(t)
+			pulseClient.SetStream(func(string, ...streamopts.Stream) (clientspulse.Stream, error) {
+				return resultStream, nil
+			})
+			streams := &unitStreamManager{}
+			svc := &Service{
+				catalog:               catalog,
+				validator:             newSchemaValidator(),
+				streamManager:         streams,
+				healthTracker:         unitHealthTracker{},
+				callAdmissions:        &recordingCallAdmissions{},
+				pulseClient:           pulseClient,
+				executionTimeout:      executionTimeout,
+				resultStreamTTL:       toolregistry.DefaultResultStreamTTL,
+				providerLeaseDuration: DefaultProviderLeaseDuration,
+			}
+			callCtx := ctx
+			if test.callerDeadline > 0 {
+				var cancel context.CancelFunc
+				callCtx, cancel = context.WithTimeout(ctx, test.callerDeadline)
+				defer cancel()
+			}
+			meta := &genregistry.ToolCallMeta{RunID: "run-1", SessionID: new("session-1"), ToolCallID: "call-1"}
+			started := time.Now()
+			var result *genregistry.CallToolResult
+			if test.resolved {
+				result, err = svc.CallResolvedTool(callCtx, &genregistry.CallResolvedToolPayload{
+					ExpectedRegistrationToken: registration.RegistrationToken,
+					Toolset:                   toolset.Name,
+					Tool:                      "lookup",
+					PayloadJSON:               []byte(`{}`),
+					WireProtocolVersion:       toolregistry.WireProtocolVersion,
+					Meta:                      meta,
+				})
+			} else {
+				result, err = svc.CallTool(callCtx, &genregistry.CallToolPayload{
+					Toolset:             toolset.Name,
+					Tool:                "lookup",
+					PayloadJSON:         []byte(`{}`),
+					WireProtocolVersion: toolregistry.WireProtocolVersion,
+					Meta:                meta,
+				})
+			}
+			require.NoError(t, err)
+
+			// The provider receives this deadline with the published call.
+			published := time.UnixMilli(streams.message.ExecutionDeadlineUnixMilli)
+			assert.WithinDuration(t, started.Add(test.want), published, time.Second)
+			returned, err := time.Parse(time.RFC3339Nano, result.ExecutionDeadline)
+			require.NoError(t, err)
+			assert.Equal(t, published.UnixMilli(), returned.UnixMilli())
+		})
+	}
+}
+
 func TestCallToolRejectsUnpublishedCallWithoutProvider(t *testing.T) {
 	t.Parallel()
 
