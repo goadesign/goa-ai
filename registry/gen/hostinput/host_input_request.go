@@ -419,28 +419,28 @@ func checkHostFormParamsValue(in *HostFormParams) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkHostFormParamsHostFormParamsValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkHostFormParamsHostFormParamsValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkHostFormParamsHostFormParamsValue checks one generated value on the active path.
-func checkHostFormParamsHostFormParamsValue(in *HostFormParams, field string, active map[any]bool) error {
+// checkHostFormParamsHostFormParamsValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkHostFormParamsHostFormParamsValue(in *HostFormParams, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.Message)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "message", false))
+			return generatedJSONChildPath("", "message", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkHostInputRequestValue checks text and cycles before conversion.
@@ -449,64 +449,64 @@ func checkHostInputRequestValue(in *HostInputRequest) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkHostInputRequestHostInputRequestValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkHostInputRequestHostInputRequestValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkHostInputRequestHostInputRequestValue checks one generated value on the active path.
-func checkHostInputRequestHostInputRequestValue(in *HostInputRequest, field string, active map[any]bool) error {
+// checkHostInputRequestHostInputRequestValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkHostInputRequestHostInputRequestValue(in *HostInputRequest, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if branch1, ok := in.Question.AsForm(); ok {
 			_ = branch1
-			if err := checkHostFormParamsHostFormParamsValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "question", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkHostFormParamsHostFormParamsValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "question", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Question.AsURL(); ok {
 			_ = branch1
-			if err := checkHostInputRequestHostURLParamsValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "question", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkHostInputRequestHostURLParamsValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "question", false), "value", false) + suffix, err
 			}
 		}
 		for key1, item1 := range in.Extensions {
 			_ = item1
 			if !utf8.ValidString(string(key1)) {
-				return fmt.Errorf("%s: invalid UTF-8 map key", generatedJSONChildPath(field, "extensions", false))
+				return generatedJSONChildPath("", "extensions", false), fmt.Errorf("invalid UTF-8 map key")
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkHostInputRequestHostURLParamsValue checks one generated value on the active path.
-func checkHostInputRequestHostURLParamsValue(in *HostURLParams, field string, active map[any]bool) error {
+// checkHostInputRequestHostURLParamsValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkHostInputRequestHostURLParamsValue(in *HostURLParams, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.Message)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "message", false))
+			return generatedJSONChildPath("", "message", false), fmt.Errorf("invalid UTF-8")
 		}
 		if !utf8.ValidString(string(in.URL)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "url", false))
+			return generatedJSONChildPath("", "url", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkHostURLParamsValue checks text and cycles before conversion.
@@ -515,8 +515,8 @@ func checkHostURLParamsValue(in *HostURLParams) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkHostInputRequestHostURLParamsValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkHostInputRequestHostURLParamsValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }

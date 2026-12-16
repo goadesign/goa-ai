@@ -4,6 +4,9 @@ package codec
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"strings"
 	"testing"
 
@@ -75,6 +78,52 @@ func TestPlanOrdinaryCodecHasNoPreflights(t *testing.T) {
 	assert.Empty(t, data.Values[0].OriginalValidator)
 }
 
+func TestPreflightConstructsPathsOnlyOnError(t *testing.T) {
+	leaf := standaloneTestType("Leaf", &expr.Object{
+		{Name: "label", Attribute: &expr.AttributeExpr{Type: expr.String}},
+	})
+	choice := &expr.Union{
+		TypeName: "Choice",
+		Values: []*expr.NamedAttributeExpr{
+			{Name: "leaf", Attribute: &expr.AttributeExpr{Type: leaf}},
+			{Name: "note", Attribute: &expr.AttributeExpr{Type: expr.String}},
+		},
+	}
+	root := standaloneTestType("Root", &expr.Object{
+		{Name: "child", Attribute: &expr.AttributeExpr{Type: leaf}},
+		{Name: "items", Attribute: &expr.AttributeExpr{Type: &expr.Array{
+			ElemType: &expr.AttributeExpr{Type: leaf},
+		}}},
+		{Name: "groups", Attribute: &expr.AttributeExpr{Type: &expr.Map{
+			KeyType:  &expr.AttributeExpr{Type: expr.String},
+			ElemType: &expr.AttributeExpr{Type: expr.String},
+		}}},
+		{Name: "choice", Attribute: &expr.AttributeExpr{Type: choice}},
+	})
+	generation, owner, plan := standaloneTestPlan(t, root, leaf)
+	value := addStandaloneTestValue(t, generation, owner, plan, root)
+	source := renderStandaloneTestPlan(t, generation, owner, plan)
+
+	childPathHelper := plan.jsonHelpers.child.Name()
+	preflightPrefix := "check"
+	file, err := parser.ParseFile(token.NewFileSet(), "codec.go", source, 0)
+	require.NoError(t, err)
+
+	checkedFuncs := 0
+	pathCallsInReturns := 0
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || !strings.HasPrefix(fn.Name.Name, preflightPrefix) {
+			continue
+		}
+		checkedFuncs++
+		assertOnlyInReturn(t, fn.Name.Name, fn.Body, childPathHelper, &pathCallsInReturns)
+	}
+	assert.GreaterOrEqual(t, checkedFuncs, 2, "must inspect root and typed helper preflights")
+	assert.NotEmpty(t, value.standalone.preflight.Name())
+	assert.Positive(t, pathCallsInReturns, "must observe lazy path builders inside error returns")
+}
+
 func BenchmarkPlanLinkStandalonePreflights(b *testing.B) {
 	for _, count := range []int{16, 64, 256, 1024} {
 		b.Run(fmt.Sprintf("values_%d", count), func(b *testing.B) {
@@ -125,4 +174,45 @@ func preflightRenderTestPlan(t testing.TB, count int) *Plan {
 		require.NoError(t, value.BindService(context.Scope))
 	}
 	return plan
+}
+
+// assertOnlyInReturn checks that generatedJSONChildPath and strconv.Itoa calls
+// inside generated preflight functions occur exclusively inside return statements.
+func assertOnlyInReturn(t *testing.T, fnName string, root ast.Node, childPathHelper string, returnCalls *int) {
+	t.Helper()
+	var walk func(node ast.Node, inReturn bool)
+	walk = func(node ast.Node, inReturn bool) {
+		if node == nil {
+			return
+		}
+		if _, ok := node.(*ast.ReturnStmt); ok {
+			inReturn = true
+		}
+		if call, ok := node.(*ast.CallExpr); ok {
+			switch fun := call.Fun.(type) {
+			case *ast.Ident:
+				if fun.Name == childPathHelper {
+					assert.True(t, inReturn, "%s calls %s outside error return", fnName, fun.Name)
+					if inReturn {
+						*returnCalls++
+					}
+				}
+			case *ast.SelectorExpr:
+				if fun.Sel.Name == "Itoa" {
+					assert.True(t, inReturn, "%s calls Itoa outside error return", fnName)
+					if inReturn {
+						*returnCalls++
+					}
+				}
+			}
+		}
+		ast.Inspect(node, func(child ast.Node) bool {
+			if child == nil || child == node {
+				return true
+			}
+			walk(child, inReturn)
+			return false
+		})
+	}
+	walk(root, false)
 }

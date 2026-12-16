@@ -3249,19 +3249,19 @@ func checkDocumentsValue(in *Documents) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkDocumentsDocumentsValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkDocumentsDocumentsValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkDocumentsDocumentsValue checks one generated value on the active path.
-func checkDocumentsDocumentsValue(in *Documents, field string, active map[any]bool) error {
+// checkDocumentsDocumentsValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkDocumentsDocumentsValue(in *Documents, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
@@ -3270,11 +3270,11 @@ func checkDocumentsDocumentsValue(in *Documents, field string, active map[any]bo
 			_ = index1
 			_ = item1
 			if !utf8.ValidString(string(item1)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(generatedJSONChildPath(field, "items", false), strconv.Itoa(index1), true))
+				return generatedJSONChildPath(generatedJSONChildPath("", "items", false), strconv.Itoa(index1), true), fmt.Errorf("invalid UTF-8")
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkImageValue checks text and cycles before conversion.
@@ -3283,15 +3283,15 @@ func checkImageValue(in Image) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkImageImageValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkImageImageValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkImageImageValue checks one generated value on the active path.
-func checkImageImageValue(in Image, field string, active map[any]bool) error {
-	return nil
+// checkImageImageValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkImageImageValue(in Image, active map[any]bool) (string, error) {
+	return "", nil
 }
 
 // checkRefereeEmbeddedTextValue checks text and cycles before conversion.
@@ -3300,31 +3300,31 @@ func checkRefereeEmbeddedTextValue(in *RefereeEmbeddedText) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkRefereeEmbeddedTextRefereeEmbeddedTextValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkRefereeEmbeddedTextRefereeEmbeddedTextValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkRefereeEmbeddedTextRefereeEmbeddedTextValue checks one generated value on the active path.
-func checkRefereeEmbeddedTextRefereeEmbeddedTextValue(in *RefereeEmbeddedText, field string, active map[any]bool) error {
+// checkRefereeEmbeddedTextRefereeEmbeddedTextValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkRefereeEmbeddedTextRefereeEmbeddedTextValue(in *RefereeEmbeddedText, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.URI)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "uri", false))
+			return generatedJSONChildPath("", "uri", false), fmt.Errorf("invalid UTF-8")
 		}
 		if !utf8.ValidString(string(in.Text)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "text", false))
+			return generatedJSONChildPath("", "text", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkRefereePromptImageValue checks text and cycles before conversion.
@@ -3333,28 +3333,28 @@ func checkRefereePromptImageValue(in *RefereePromptImage) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkRefereePromptImageRefereePromptImageValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkRefereePromptImageRefereePromptImageValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkRefereePromptImageRefereePromptImageValue checks one generated value on the active path.
-func checkRefereePromptImageRefereePromptImageValue(in *RefereePromptImage, field string, active map[any]bool) error {
+// checkRefereePromptImageRefereePromptImageValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkRefereePromptImageRefereePromptImageValue(in *RefereePromptImage, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.MimeType)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "mimeType", false))
+			return generatedJSONChildPath("", "mimeType", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkRefereePromptMessageValue checks text and cycles before conversion.
@@ -3363,85 +3363,85 @@ func checkRefereePromptMessageValue(in *RefereePromptMessage) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkRefereePromptMessageRefereePromptMessageValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkRefereePromptMessageRefereePromptMessageValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkRefereePromptMessageRefereePromptMessageValue checks one generated value on the active path.
-func checkRefereePromptMessageRefereePromptMessageValue(in *RefereePromptMessage, field string, active map[any]bool) error {
+// checkRefereePromptMessageRefereePromptMessageValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkRefereePromptMessageRefereePromptMessageValue(in *RefereePromptMessage, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.Role)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "role", false))
+			return generatedJSONChildPath("", "role", false), fmt.Errorf("invalid UTF-8")
 		}
 		if branch1, ok := in.Content.AsText(); ok {
 			_ = branch1
-			if err := checkRefereePromptMessageRefereePromptTextValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "content", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkRefereePromptMessageRefereePromptTextValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "content", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Content.AsImage(); ok {
 			_ = branch1
-			if err := checkRefereePromptImageRefereePromptImageValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "content", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkRefereePromptImageRefereePromptImageValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "content", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Content.AsResource(); ok {
 			_ = branch1
-			if err := checkRefereePromptMessageRefereePromptResourceValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "content", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkRefereePromptMessageRefereePromptResourceValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "content", false), "value", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkRefereePromptMessageRefereePromptTextValue checks one generated value on the active path.
-func checkRefereePromptMessageRefereePromptTextValue(in *RefereePromptText, field string, active map[any]bool) error {
+// checkRefereePromptMessageRefereePromptTextValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkRefereePromptMessageRefereePromptTextValue(in *RefereePromptText, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.Text)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "text", false))
+			return generatedJSONChildPath("", "text", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkRefereePromptMessageRefereePromptResourceValue checks one generated value on the active path.
-func checkRefereePromptMessageRefereePromptResourceValue(in *RefereePromptResource, field string, active map[any]bool) error {
+// checkRefereePromptMessageRefereePromptResourceValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkRefereePromptMessageRefereePromptResourceValue(in *RefereePromptResource, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if branch1, ok := in.Resource.AsText(); ok {
 			_ = branch1
-			if err := checkRefereeEmbeddedTextRefereeEmbeddedTextValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "resource", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkRefereeEmbeddedTextRefereeEmbeddedTextValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "resource", false), "value", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkRefereePromptResourceValue checks text and cycles before conversion.
@@ -3450,8 +3450,8 @@ func checkRefereePromptResourceValue(in *RefereePromptResource) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkRefereePromptMessageRefereePromptResourceValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkRefereePromptMessageRefereePromptResourceValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
@@ -3462,19 +3462,19 @@ func checkRefereePromptResultValue(in *RefereePromptResult) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkRefereePromptResultRefereePromptResultValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkRefereePromptResultRefereePromptResultValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkRefereePromptResultRefereePromptResultValue checks one generated value on the active path.
-func checkRefereePromptResultRefereePromptResultValue(in *RefereePromptResult, field string, active map[any]bool) error {
+// checkRefereePromptResultRefereePromptResultValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkRefereePromptResultRefereePromptResultValue(in *RefereePromptResult, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
@@ -3482,12 +3482,12 @@ func checkRefereePromptResultRefereePromptResultValue(in *RefereePromptResult, f
 		for index1, item1 := range in.Messages {
 			_ = index1
 			_ = item1
-			if err := checkRefereePromptMessageRefereePromptMessageValue(item1, generatedJSONChildPath(generatedJSONChildPath(field, "messages", false), strconv.Itoa(index1), true), active); err != nil {
-				return err
+			if suffix, err := checkRefereePromptMessageRefereePromptMessageValue(item1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "messages", false), strconv.Itoa(index1), true) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkRefereePromptTextValue checks text and cycles before conversion.
@@ -3496,8 +3496,8 @@ func checkRefereePromptTextValue(in *RefereePromptText) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkRefereePromptMessageRefereePromptTextValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkRefereePromptMessageRefereePromptTextValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
@@ -3508,33 +3508,33 @@ func checkTemplateBlobValue(in *TemplateBlob) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkTemplateBlobTemplateBlobValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkTemplateBlobTemplateBlobValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkTemplateBlobTemplateBlobValue checks one generated value on the active path.
-func checkTemplateBlobTemplateBlobValue(in *TemplateBlob, field string, active map[any]bool) error {
+// checkTemplateBlobTemplateBlobValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkTemplateBlobTemplateBlobValue(in *TemplateBlob, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.URI)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "uri", false))
+			return generatedJSONChildPath("", "uri", false), fmt.Errorf("invalid UTF-8")
 		}
 		if in.MimeType != nil {
 			if !utf8.ValidString(string(*in.MimeType)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "mimeType", false))
+				return generatedJSONChildPath("", "mimeType", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkTemplateItemValue checks text and cycles before conversion.
@@ -3543,63 +3543,63 @@ func checkTemplateItemValue(in *TemplateItem) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkTemplateItemTemplateItemValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkTemplateItemTemplateItemValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkTemplateItemTemplateItemValue checks one generated value on the active path.
-func checkTemplateItemTemplateItemValue(in *TemplateItem, field string, active map[any]bool) error {
+// checkTemplateItemTemplateItemValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkTemplateItemTemplateItemValue(in *TemplateItem, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if branch1, ok := in.Selected.AsText(); ok {
 			_ = branch1
-			if err := checkTemplateItemTemplateTextValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "content", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkTemplateItemTemplateTextValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "content", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Selected.AsBlob(); ok {
 			_ = branch1
-			if err := checkTemplateBlobTemplateBlobValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "content", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkTemplateBlobTemplateBlobValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "content", false), "value", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkTemplateItemTemplateTextValue checks one generated value on the active path.
-func checkTemplateItemTemplateTextValue(in *TemplateText, field string, active map[any]bool) error {
+// checkTemplateItemTemplateTextValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkTemplateItemTemplateTextValue(in *TemplateText, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.URI)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "uri", false))
+			return generatedJSONChildPath("", "uri", false), fmt.Errorf("invalid UTF-8")
 		}
 		if in.MimeType != nil {
 			if !utf8.ValidString(string(*in.MimeType)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "mimeType", false))
+				return generatedJSONChildPath("", "mimeType", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		if !utf8.ValidString(string(in.Text)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "text", false))
+			return generatedJSONChildPath("", "text", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkTemplateTextValue checks text and cycles before conversion.
@@ -3608,8 +3608,8 @@ func checkTemplateTextValue(in *TemplateText) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkTemplateItemTemplateTextValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkTemplateItemTemplateTextValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }

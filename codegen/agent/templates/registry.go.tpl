@@ -110,6 +110,21 @@ func {{ .PackageNames.RegistrationConstructor }}(rt *{{ .RuntimeAlias }}.Runtime
             {{- end }}
             },
 {{- end }}
+{{- if .RunPolicy.Thinking }}
+            Thinking: func() *{{ .ModelAlias }}.ThinkingOptions {
+                if cfg.Thinking != nil {
+                    return cfg.Thinking
+                }
+                return &{{ .ModelAlias }}.ThinkingOptions{
+                    Effort: {{ printf "%q" .RunPolicy.Thinking.Effort }},
+                {{- if .RunPolicy.Thinking.Summaries }}
+                    Summaries: true,
+                {{- end }}
+                }
+            }(),
+{{- else }}
+            Thinking: cfg.Thinking,
+{{- end }}
         },
 {{- if .Prompts }}
         PromptSpecs: PromptSpecs(),

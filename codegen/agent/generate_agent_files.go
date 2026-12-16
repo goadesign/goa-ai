@@ -34,6 +34,10 @@ type (
 		LookupPayload *agentTypeSchema `json:"lookup_payload,omitempty"`
 		// LookupTextOnlyPayload is the text-only key-shaped input when supported.
 		LookupTextOnlyPayload *agentTypeSchema `json:"lookup_text_only_payload,omitempty"`
+		// MultiLookupPayload is the scalar-or-slice key input declared by MultiLookup, when present.
+		MultiLookupPayload *agentTypeSchema `json:"multi_lookup_payload,omitempty"`
+		// MultiLookupTextOnlyPayload is the text-only scalar-or-slice key input when supported.
+		MultiLookupTextOnlyPayload *agentTypeSchema `json:"multi_lookup_text_only_payload,omitempty"`
 	}
 )
 
@@ -259,13 +263,15 @@ func agentSpecsJSONFile(agent *AgentData, bindings []*consumerInputPlan) (*codeg
 			entry.TextOnlyPayload = catalogTypeSchema(t.TextOnlyPayload)
 			if bound := inputs[bindingKey{toolset.Expr, tool.Tool.Name}]; bound != nil {
 				entry.InputBinding = &agentInputBindingSchemas{
-					HiddenFields:  slices.Clone(bound.owner.ModelHiddenPayloadFields),
-					Payload:       catalogTypeSchema(bound.model),
-					LookupPayload: catalogTypeSchema(bound.lookupModel),
+					HiddenFields:       slices.Clone(bound.owner.ModelHiddenPayloadFields),
+					Payload:            catalogTypeSchema(bound.model),
+					LookupPayload:      catalogTypeSchema(bound.lookupModel),
+					MultiLookupPayload: catalogTypeSchema(bound.multiLookupModel),
 				}
 				if t.TextOnlyPayload != nil {
 					entry.InputBinding.TextOnlyPayload = catalogTypeSchema(bound.textOnly)
 					entry.InputBinding.LookupTextOnlyPayload = catalogTypeSchema(bound.lookupTextOnly)
+					entry.InputBinding.MultiLookupTextOnlyPayload = catalogTypeSchema(bound.multiLookupTextOnly)
 				}
 			}
 

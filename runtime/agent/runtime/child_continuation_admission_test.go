@@ -421,7 +421,7 @@ func TestChildContinuationPublicClientKeepsRunningParent(t *testing.T) {
 // The fixed current-version bytes preserve an earlier run's execution parent
 // while a successor supplies its own parent. No deployed data is used.
 func TestRetainedChildSuspensionKeepsHistoricalParentBytes(t *testing.T) {
-	data, err := os.ReadFile("testdata/retained_child_suspension_v14.json")
+	data, err := os.ReadFile("testdata/retained_child_suspension_v15.json")
 	require.NoError(t, err)
 	var envelope api.RunSuspension
 	require.NoError(t, json.Unmarshal(data, &envelope))
@@ -438,6 +438,13 @@ func TestRetainedChildSuspensionKeepsHistoricalParentBytes(t *testing.T) {
 		Continuation: &api.RunContinuationInput{Suspension: loaded, Response: &api.PendingInputResponse{Clarification: &api.ClarificationAnswer{ID: "question", Answer: "Confirmed"}}}}
 	checkpoint, err := prepareContinuation(input, definition)
 	require.NoError(t, err)
+	require.Equal(t, model.TokenUsage{
+		InputTokens:     20,
+		OutputTokens:    8,
+		TotalTokens:     108,
+		CacheReadTokens: 80,
+		ReasoningTokens: 5,
+	}, checkpoint.State.Usage)
 	require.NoError(t, restoreContinuationRunInput(input, checkpoint))
 	require.Equal(t, "parent-1", input.ParentRunID)
 	require.Equal(t, "parent-0", checkpoint.Context.ParentRunID)
@@ -451,16 +458,18 @@ func TestRetainedChildSuspensionKeepsHistoricalParentBytes(t *testing.T) {
 	require.ErrorContains(t, err, "explicit execution parent")
 }
 
-// Earlier suspensions cannot be resumed after the execution-operation upgrade.
+// Earlier suspensions cannot be resumed under the current checkpoint contract.
 func TestStoredSuspensionRejectsPreviousVersion(t *testing.T) {
 	previous, err := os.ReadFile("testdata/retained_child_suspension_v12.json")
 	require.NoError(t, err)
 	last, err := os.ReadFile("testdata/retained_child_suspension_v13.json")
 	require.NoError(t, err)
+	preAccounting, err := os.ReadFile("testdata/retained_child_suspension_v14.json")
+	require.NoError(t, err)
 	for _, fixture := range []struct {
 		version string
 		data    []byte
-	}{{version: "v12", data: previous}, {version: "v13", data: last}} {
+	}{{version: "v12", data: previous}, {version: "v13", data: last}, {version: "v14", data: preAccounting}} {
 		t.Run(fixture.version, func(t *testing.T) {
 			data := fixture.data
 			var envelope api.RunSuspension

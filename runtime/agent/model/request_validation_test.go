@@ -98,7 +98,7 @@ func TestRequestContractRejectsMalformedProviderUsageModel(t *testing.T) {
 	contract, err := NewRequestContract(&Request{ModelClass: ModelClassSmall})
 	require.NoError(t, err)
 	response := canonicalTextResponse()
-	response.Usage = TokenUsage{Model: string([]byte{0xff}), TotalTokens: 3}
+	response.Usage = TokenUsage{Model: string([]byte{0xff}), InputTokens: 3, TotalTokens: 5}
 
 	_, err = contract.ValidateResponse(response)
 
@@ -112,7 +112,7 @@ func TestRequestContractRejectsMalformedProviderUsageModel(t *testing.T) {
 		errors.New("translation failed"),
 	)
 	require.Empty(t, rejected.Usage().Model)
-	require.Equal(t, 3, rejected.Usage().TotalTokens)
+	require.Equal(t, 5, rejected.Usage().TotalTokens)
 	require.Equal(t, ModelClassSmall, rejected.Usage().ModelClass)
 }
 

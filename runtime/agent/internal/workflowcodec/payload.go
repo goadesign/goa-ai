@@ -157,10 +157,7 @@ func singlePayload(payload *commonpb.Payload) *commonpb.Payloads {
 // the shared limit.
 func (b *Budget) addBytes(size int) error {
 	if size < 0 || size > engine.MaxPayloadBytes-b.used {
-		return fmt.Errorf(
-			"workflow codec: payloads exceed maximum aggregate size %d bytes",
-			engine.MaxPayloadBytes,
-		)
+		return &engine.PayloadSizeError{Limit: engine.MaxPayloadBytes}
 	}
 	b.used += size
 	return nil

@@ -40,9 +40,20 @@ var (
 // persistRunSuspension stores the checkpoint, suspended record, and terminal
 // state together before the workflow is allowed to complete successfully.
 func (r *Runtime) persistRunSuspension(wfCtx engine.WorkflowContext, input *RunInput, suspension *api.RunSuspension) error {
-	records, err := prepareRunSuspensionRecords(wfCtx.Context(), input, suspension)
+	command, err := buildRunSuspensionCommand(input, suspension, recordDispatchMetadataForContext(wfCtx.Context()))
 	if err != nil {
 		return err
+	}
+	_, err = r.executeStorageWithRetry(wfCtx.Context(), command)
+	return err
+}
+
+// buildRunSuspensionCommand encodes the checkpoint and suspended hook record
+// together and checks the workflow payload byte limit before storage dispatch.
+func buildRunSuspensionCommand(input *RunInput, suspension *api.RunSuspension, meta recordDispatchMetadata) (*api.StorageActivityCommand, error) {
+	records, err := prepareRunSuspensionRecordsWithMetadata(input, suspension, meta)
+	if err != nil {
+		return nil, err
 	}
 	command := &api.StorageActivityCommand{Suspension: &api.RunSuspensionCommand{
 		Checkpoint: records[0],
@@ -50,16 +61,16 @@ func (r *Runtime) persistRunSuspension(wfCtx engine.WorkflowContext, input *RunI
 	}}
 	encodedRecord, err := json.Marshal(command)
 	if err != nil {
-		return fmt.Errorf("encode run suspension record: %w", err)
+		return nil, fmt.Errorf("encode run suspension record: %w", err)
 	}
 	if len(encodedRecord) > engine.MaxPayloadBytes {
-		return fmt.Errorf(
-			"run suspension records exceed workflow payload limit %d bytes",
+		return nil, fmt.Errorf(
+			"run suspension records exceed workflow payload limit %d bytes: %w",
 			engine.MaxPayloadBytes,
+			&engine.PayloadSizeError{Limit: engine.MaxPayloadBytes},
 		)
 	}
-	_, err = r.executeStorageWithRetry(wfCtx.Context(), command)
-	return err
+	return command, nil
 }
 
 // prepareRunSuspensionRecords builds the private checkpoint and matching public

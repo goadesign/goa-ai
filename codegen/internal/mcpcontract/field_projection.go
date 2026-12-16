@@ -15,13 +15,22 @@ import (
 // one named field. Tool content and encoded extension metadata use this same
 // projection without changing the service or its selected view.
 func WithoutField(result *expr.AttributeExpr, field string) (*expr.AttributeExpr, error) {
+	return withoutFields(result, []string{field}, expr.UserType.Dup)
+}
+
+// withoutFields removes the same fields, examples and constraints for both
+// callers regardless of who owns the resulting named Go declaration.
+func withoutFields(
+	result *expr.AttributeExpr, names []string,
+	declare func(expr.UserType, *expr.AttributeExpr) expr.UserType,
+) (*expr.AttributeExpr, error) {
 	selected := *result
 	if named, ok := result.Type.(expr.UserType); ok {
-		attribute, err := WithoutField(named.Attribute(), field)
+		attribute, err := withoutFields(named.Attribute(), names, declare)
 		if err != nil {
 			return nil, err
 		}
-		selected.Type = named.Dup(attribute)
+		selected.Type = declare(named, attribute)
 		if resultType, ok := selected.Type.(*expr.ResultTypeExpr); ok {
 			resultType.Views = []*expr.ViewExpr{{Name: expr.DefaultView, Parent: resultType, AttributeExpr: expr.DupAtt(attribute)}}
 		}
@@ -32,7 +41,7 @@ func WithoutField(result *expr.AttributeExpr, field string) (*expr.AttributeExpr
 		}
 		fields := make(expr.Object, 0, len(*object))
 		for _, attribute := range *object {
-			if attribute.Name != field {
+			if !slices.Contains(names, attribute.Name) {
 				fields = append(fields, attribute)
 			}
 		}
@@ -44,11 +53,15 @@ func WithoutField(result *expr.AttributeExpr, field string) (*expr.AttributeExpr
 		switch value := example.Value.(type) {
 		case expr.Val:
 			object := maps.Clone(value)
-			delete(object, field)
+			for _, name := range names {
+				delete(object, name)
+			}
 			projected.Value = object
 		case map[string]any:
 			object := maps.Clone(value)
-			delete(object, field)
+			for _, name := range names {
+				delete(object, name)
+			}
 			projected.Value = object
 		default:
 			return nil, fmt.Errorf("field projection example must be an object, got %T", example.Value)
@@ -57,7 +70,9 @@ func WithoutField(result *expr.AttributeExpr, field string) (*expr.AttributeExpr
 	}
 	if selected.Validation != nil {
 		selected.Validation = selected.Validation.Dup()
-		selected.Validation.Required = slices.DeleteFunc(selected.Validation.Required, func(name string) bool { return name == field })
+		selected.Validation.Required = slices.DeleteFunc(selected.Validation.Required, func(name string) bool {
+			return slices.Contains(names, name)
+		})
 	}
 	return &selected, nil
 }

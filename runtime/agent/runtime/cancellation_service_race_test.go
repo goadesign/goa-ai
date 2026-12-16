@@ -70,7 +70,10 @@ func TestServiceCancellationFollowsAnswerAfterLosingAttemptCloses(t *testing.T) 
 			backend := &serviceCancellationRaceEngine{
 				registeredRootTestEngine: registeredRootTestEngine{Engine: engineinmem.New(), execute: func(ctx context.Context, input *api.ToolInput) (*api.ToolOutput, error) {
 					assert.Equal(t, *invocation.Invocation, input.Invocation)
-					assert.Equal(t, invocation.Arguments, []byte(input.OriginalArguments))
+					// The activity reads arguments and the contract from the accepted request.
+					assert.Empty(t, input.OriginalArguments)
+					assert.Empty(t, input.Payload)
+					assert.Nil(t, input.Registry)
 					if input.ExecutionSequence == 0 {
 						return &api.ToolOutput{PendingExecution: pending}, nil
 					}

@@ -49,6 +49,13 @@ func (r *Runtime) EnsureOneShotOperationCompletion(ctx context.Context, runID st
 // ensureOperationCompletion proves the retained request against the engine's
 // actual accepted input before an engine result can mutate runtime storage.
 func (r *Runtime) ensureOperationCompletion(ctx context.Context, request engine.WorkflowStartRequest) error {
+	return r.ensureOperationCompletionWithFallback(ctx, request, nil)
+}
+
+// ensureOperationCompletionWithFallback checks the primary request digest and,
+// only on mismatch when a fallback builder is provided (pre-upgrade legacy
+// direct service starts), checks the legacy digest before rejecting conflicts.
+func (r *Runtime) ensureOperationCompletionWithFallback(ctx context.Context, request engine.WorkflowStartRequest, legacy func() (engine.WorkflowStartRequest, error)) error {
 	expected, err := startrecipe.SnapshotRequest(request)
 	if err != nil {
 		return err
@@ -56,6 +63,13 @@ func (r *Runtime) ensureOperationCompletion(ctx context.Context, request engine.
 	completion, err := r.Engine.QueryRunCompletion(ctx, request.ID)
 	if err != nil {
 		return fmt.Errorf("query operation completion: %w", err)
+	}
+	if expected.Digest != completion.StartRequestDigest && legacy != nil {
+		if legacyRequest, legacyErr := legacy(); legacyErr == nil {
+			if legacySnapshot, snapshotErr := startrecipe.SnapshotRequest(legacyRequest); snapshotErr == nil && legacySnapshot.Digest == completion.StartRequestDigest {
+				expected = legacySnapshot
+			}
+		}
 	}
 	if err := validateOperationCompletion(expected, completion); err != nil {
 		return err

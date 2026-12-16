@@ -438,8 +438,8 @@ func rejectedStreamResponse(streamer Streamer) (*Response, error) {
 	return cloneResponseForValidation(response)
 }
 
-// rejectedStreamUsage returns valid numeric counts from a rejected usage chunk
-// without returning its invalid identity fields.
+// rejectedStreamUsage returns a rejected chunk's numeric counts or an
+// invocation total that replaces previously delivered usage chunks.
 func rejectedStreamUsage(streamer Streamer) (delta, total *TokenUsage) {
 	switch actual := streamer.(type) {
 	case *ValidatedStream:
@@ -512,11 +512,8 @@ func (s *validatedStreamer) Recv() (Chunk, error) {
 		if cloneErr != nil {
 			return nil, s.failValidation(OutputValidationResponseShape, cloneErr)
 		}
-		if usage, ok := owned.(UsageChunk); ok {
-			s.validator.stampUsageIdentity(&usage.Usage)
-			owned = usage
-		}
-		if kind, validateErr := validateCanonicalChunkOutput(owned); validateErr != nil {
+		owned, kind, validateErr := s.validator.validateOwnedChunk(owned)
+		if validateErr != nil {
 			s.rejectedDelta = rejectedUsageEvidence(owned)
 			return nil, s.failValidation(kind, validateErr)
 		}
@@ -527,10 +524,6 @@ func (s *validatedStreamer) Recv() (Chunk, error) {
 				panic("model: stream validator returned an unclassified output rejection")
 			}
 			return nil, s.failValidation(kind, validateErr)
-		}
-		if _, ok := owned.(UsageChunk); ok {
-			usage := s.validator.usage
-			s.rejectedDelta = &usage
 		}
 		if streamChunkRequiresTerminalValidation(owned) || len(s.pending) > 0 {
 			s.pending = append(s.pending, owned)
@@ -545,6 +538,9 @@ func (s *validatedStreamer) Recv() (Chunk, error) {
 // validated stream.
 func (s *validatedStreamer) finishReceive(err error) (Chunk, error) {
 	if !modelcall.Exact(err, io.EOF) {
+		if s.validator.usageSeen && UsageFromError(err) == nil {
+			err = RetainIncompleteUsage(err, s.validator.usage)
+		}
 		err = s.captureProviderRejection(err)
 		s.finished = true
 		s.terminalErr = err
@@ -553,34 +549,53 @@ func (s *validatedStreamer) finishReceive(err error) (Chunk, error) {
 	}
 	rawResponse := s.inner.Response()
 	s.responseEvidence.Present = rawResponse != nil
-	s.rejectedTotal = s.contract.validatedUsageEvidence(rawResponse)
-	s.rejectedTotalIncomplete = rawResponse != nil && rawResponse.UsageIncomplete && s.rejectedTotal != nil
+	var usage TokenUsage
+	var usageErr error
+	if rawResponse != nil {
+		usage, usageErr = s.validator.terminalUsage(rawResponse.Usage)
+	}
+	reject := func(kind OutputValidationKind, cause error) (Chunk, error) {
+		s.rejectedTotal = s.contract.validatedUsageEvidence(rawResponse)
+		if s.rejectedTotal != nil {
+			if usageErr == nil {
+				s.rejectedTotal.TotalTokens = usage.TotalTokens
+			} else {
+				// A malformed identity may have been omitted from the
+				// bounded evidence. Project the remaining counts.
+				bounded, err := s.validator.terminalUsage(*s.rejectedTotal)
+				if err != nil {
+					s.rejectedTotal = nil
+				} else {
+					s.rejectedTotal = &bounded
+				}
+			}
+		}
+		s.rejectedTotalIncomplete = s.rejectedTotal != nil && rawResponse.UsageIncomplete
+		return nil, s.failValidation(kind, cause)
+	}
 	var responseBudget dynamicValueWalk
 	if preflightErr := preflightResponse(
 		rawResponse,
 		&responseBudget,
 		dynamicCloneEvidence,
 	); preflightErr != nil {
-		return nil, s.failValidation(requiredOutputValidationKind(preflightErr), preflightErr)
+		return reject(requiredOutputValidationKind(preflightErr), preflightErr)
 	}
-	if preflightErr := s.validator.preflightTerminalResponse(rawResponse); preflightErr != nil {
-		return nil, s.failValidation(requiredOutputValidationKind(preflightErr), preflightErr)
+	if preflightErr := s.validator.preflightTerminalResponse(rawResponse, usage, usageErr); preflightErr != nil {
+		return reject(requiredOutputValidationKind(preflightErr), preflightErr)
 	}
 	s.responseEvidence = responseEvidencePreflighted(rawResponse)
 	response, cloneErr := ownPreflightedResponse(rawResponse)
 	if cloneErr != nil {
-		return nil, s.failValidation(OutputValidationResponseShape, cloneErr)
+		return reject(OutputValidationResponseShape, cloneErr)
 	}
-	if response != nil {
-		s.validator.stampUsageIdentity(&response.Usage)
-	}
-	if finishErr := s.validator.finish(response); finishErr != nil {
+	if finishErr := s.validator.finish(response, usage, usageErr); finishErr != nil {
 		s.rejected = response
 		kind, ok := classifiedOutputValidation(finishErr)
 		if !ok {
 			panic("model: stream finalizer returned an unclassified output rejection")
 		}
-		return nil, s.failValidation(kind, finishErr)
+		return reject(kind, finishErr)
 	}
 	s.response = response
 	s.finished = true
@@ -602,7 +617,7 @@ func (s *validatedStreamer) Response() *Response {
 func (s *validatedStreamer) Close() error {
 	clear(s.pending)
 	s.pending = nil
-	return s.inner.Close()
+	return billRetainedUsage(s.inner.Close())
 }
 
 // streamChunkRequiresTerminalValidation reports whether a model-authored value
@@ -873,16 +888,22 @@ func rejectedUsageEvidence(chunk Chunk) *TokenUsage {
 		usage.Usage.OutputTokens < 0 ||
 		usage.Usage.TotalTokens < 0 ||
 		usage.Usage.CacheReadTokens < 0 ||
-		usage.Usage.CacheWriteTokens < 0 {
+		usage.Usage.CacheWriteTokens < 0 ||
+		usage.Usage.ReasoningTokens < 0 ||
+		usage.Usage.UnclassifiedTokens < 0 {
 		return nil
 	}
-	return &TokenUsage{
-		InputTokens:      usage.Usage.InputTokens,
-		OutputTokens:     usage.Usage.OutputTokens,
-		TotalTokens:      usage.Usage.TotalTokens,
-		CacheReadTokens:  usage.Usage.CacheReadTokens,
-		CacheWriteTokens: usage.Usage.CacheWriteTokens,
+	evidence := TokenUsage{
+		InputTokens:        usage.Usage.InputTokens,
+		OutputTokens:       usage.Usage.OutputTokens,
+		TotalTokens:        usage.Usage.TotalTokens,
+		CacheReadTokens:    usage.Usage.CacheReadTokens,
+		CacheWriteTokens:   usage.Usage.CacheWriteTokens,
+		ReasoningTokens:    usage.Usage.ReasoningTokens,
+		UnclassifiedTokens: usage.Usage.UnclassifiedTokens,
 	}
+	evidence.TotalTokens = evidence.canonicalTotal()
+	return &evidence
 }
 
 // observeClose invokes one close callback with the unchanged provider result.
@@ -894,6 +915,7 @@ func (s *observedValidatedStreamer) observeClose(providerErr error) error {
 func (s *validatedStreamer) failValidation(kind OutputValidationKind, err error) error {
 	s.pending = nil
 	s.finished = true
+	s.retainObservedUsage()
 	validationErr := newOutputValidationError(
 		kind,
 		err,
@@ -909,10 +931,35 @@ func (s *validatedStreamer) failValidation(kind OutputValidationKind, err error)
 	return s.terminalErr
 }
 
+// retainObservedUsage uses the accepted usage accumulator when the provider
+// supplied no terminal total. This includes usage held behind pending chunks.
+// Report it as a replacement total so observers do not add counts they already
+// received. Merge a rejected usage chunk's usable counts into that same total,
+// leaving the rejected delta available when checked combination fails.
+func (s *validatedStreamer) retainObservedUsage() {
+	if s.rejectedTotal != nil || !s.validator.usageSeen {
+		return
+	}
+	usage := s.validator.usage
+	if s.rejectedDelta != nil {
+		combined, err := addStreamUsage(usage, *s.rejectedDelta)
+		if err != nil {
+			return
+		}
+		// The rejected chunk's provider identity could not be attributed.
+		combined.Model = ""
+		usage = combined
+		s.rejectedDelta = nil
+	}
+	s.rejectedTotal = &usage
+	s.rejectedTotalIncomplete = true
+}
+
 // captureProviderRejection retains the bounded usage and response evidence
 // carried by a provider's OutputValidationError before the stream latches that
 // terminal error.
 func (s *validatedStreamer) captureProviderRejection(err error) error {
+	err = billRetainedUsage(err)
 	var outputErr *OutputValidationError
 	if !errors.As(err, &outputErr) {
 		return err

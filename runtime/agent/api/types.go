@@ -85,9 +85,13 @@ type (
 		// Delegated calls retain ToolRegistry instead; callers cannot supply both.
 		Operation *genregistry.ToolSchema `json:",omitempty"` //nolint:tagliatelle // Saved records retain Go field names.
 
-		// ToolRegistry retains the exact registered declaration for an independent
-		// registered operation or delegated call. Direct Agent operations omit it.
+		// ToolRegistry retains the exact registered declaration for a registered
+		// Agent operation, delegated call, or legacy independent service run.
 		ToolRegistry *tools.RegistryBinding `json:",omitempty"` //nolint:tagliatelle // Persisted records retain Go field names.
+
+		// ServiceContract retains the selected execution contract for an independent
+		// service operation. It excludes ToolRegistry, Operation, and Continuation.
+		ServiceContract rawjson.Message `json:",omitempty"` //nolint:tagliatelle // Persisted records retain Go field names.
 
 		// SeedEndID identifies this run's exact published initial history.
 		SeedEndID string
@@ -553,6 +557,13 @@ type (
 		// response reached its context limit. Its tool calls never execute.
 		ContextWindow bool `json:",omitempty"` //nolint:tagliatelle // Temporal payloads retain Go field names.
 
+		// ContextWindowNewestTurnBytes records the remaining compactable JSON
+		// byte ceiling of newest-turn ToolResultPart payloads sent in the
+		// context-stopped request (0 when minimal compaction stubs were already
+		// sent). Present only when ContextWindow is true and the newest turn
+		// carries successful ToolResultPart payloads.
+		ContextWindowNewestTurnBytes *int `json:",omitempty"` //nolint:tagliatelle // Temporal payloads retain Go field names.
+
 		// ToolInput retains every call from a complete rejected response and
 		// the generated correction for its immediate replacement.
 		ToolInput *ModelToolInputRecovery
@@ -611,8 +622,9 @@ type (
 		ExecutionSequence uint64
 		// TextOnly is derived from the accepted run policy and disables UI interaction.
 		TextOnly bool `json:",omitempty"` //nolint:tagliatelle // Saved execution records retain Go field names.
-		// Registry retains the exact registered contract selected for this call.
-		// It is runtime-owned and absent for statically compiled tools.
+		// Registry retains the binding for an Agent registry call or a legacy
+		// service root. Local tools and service roots using RunInput.ServiceContract
+		// leave it nil. The Subject identifies the registry and tool of a service root.
 		Registry *tools.RegistryBinding
 		// Name is the fully-qualified tool identifier the runtime will execute.
 		Name tools.Ident
@@ -1055,8 +1067,9 @@ type (
 		ExecutionSequence uint64
 		// TextOnly is derived from the accepted run policy and disables UI interaction.
 		TextOnly bool `json:",omitempty"` //nolint:tagliatelle // Saved execution records retain Go field names.
-		// Registry carries the selected registration into the execution activity.
-		// Static tool calls leave it absent.
+		// Registry carries the binding for an Agent registry call or a legacy
+		// service root. It is nil for local tools and service roots whose activity
+		// loads RunInput.ServiceContract from the saved start.
 		Registry *tools.RegistryBinding
 		// RunID identifies the run that first issued this invocation. Later Task
 		// and input operations retain it; the workflow owns new result records.
@@ -1321,10 +1334,10 @@ const (
 	PendingInputKindToolResults PendingInputKind = "tool_results"
 
 	// RunSuspensionVersion identifies the checkpoint emitted by this runtime.
-	// Version 14 retains the generated result contracts for requested external
-	// input. A consumer validates these responses without importing the child
-	// provider's tools. Earlier versions are rejected without conversion.
-	RunSuspensionVersion = "goa-ai.run-suspension.v14"
+	// Version 15 stores the cumulative disjoint billing counts. The runtime
+	// rejects earlier versions before it can combine usage from different
+	// accounting contracts.
+	RunSuspensionVersion = "goa-ai.run-suspension.v15"
 
 	// ModelResponseFingerprintVersionV1 identifies the first stable rejected
 	// model-response fingerprint encoding stored in workflow payloads.

@@ -22,7 +22,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
 	brtypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"goa.design/goa-ai/features/model/internal/claudebeta"
 	"goa.design/goa-ai/features/model/internal/claudecaps"
@@ -34,7 +33,6 @@ import (
 	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/telemetry"
 	"goa.design/goa-ai/runtime/agent/tools"
-	"goa.design/goa-ai/runtime/agent/transcript"
 )
 
 const (
@@ -111,7 +109,6 @@ type requestParts struct {
 	modelClass              model.ModelClass
 	effectiveTools          []*model.ToolDefinition
 	effectiveToolChoice     *model.ToolChoice
-	thinking                thinkingConfig
 	messages                []brtypes.Message
 	system                  []brtypes.SystemContentBlock
 	outputConfig            *brtypes.OutputConfig
@@ -126,13 +123,6 @@ type requestParts struct {
 	// structuredOutputUsesTool. Complete and Stream read this single
 	// decision instead of re-deriving it from modelID.
 	structuredOutputToolName string
-}
-
-type thinkingConfig struct {
-	enable      bool
-	adaptive    bool // The resolved model chooses its own thinking budget.
-	interleaved bool
-	budget      int
 }
 
 var (
@@ -219,7 +209,7 @@ func (c *provider) Complete(ctx context.Context, req *model.Request) (*model.Res
 	if err != nil {
 		return nil, err
 	}
-	output, err := c.runtime.Converse(ctx, input, c.requestOptions(parts.thinking)...)
+	output, err := c.runtime.Converse(ctx, input)
 	if err != nil {
 		return nil, wrapBedrockError("converse", err)
 	}
@@ -247,8 +237,8 @@ func (c *provider) Complete(ctx context.Context, req *model.Request) (*model.Res
 	return resp, nil
 }
 
-// CountTokens asks Bedrock to count the exact input that Converse would
-// receive, including prior reasoning blocks and their provider signatures.
+// CountTokens counts the prepared Converse input, including any replayed
+// reasoning. For Ergo, which has no native counter, it returns a local estimate.
 func (c *provider) CountTokens(ctx context.Context, req *model.Request) (model.TokenCount, error) {
 	if _, err := model.NewRequestContract(req); err != nil {
 		return model.TokenCount{}, err
@@ -257,7 +247,13 @@ func (c *provider) CountTokens(ctx context.Context, req *model.Request) (model.T
 	if err != nil {
 		return model.TokenCount{}, err
 	}
-	if parts.outputConfig != nil {
+	if isErgoModel(parts.modelID) {
+		countReq := *req
+		countReq.Model = parts.modelID
+		countReq.Tools = parts.effectiveTools
+		return (model.TokenEstimator{}).CountTokens(ctx, &countReq)
+	}
+	if parts.outputConfig != nil && parts.outputConfig.TextFormat != nil {
 		return model.TokenCount{}, fmt.Errorf(
 			"bedrock: CountTokens cannot represent native structured output: %w",
 			model.ErrTokenCountingUnsupported,
@@ -341,7 +337,7 @@ func (c *provider) Stream(ctx context.Context, req *model.Request) (model.Stream
 	if err != nil {
 		return nil, err
 	}
-	out, err := c.runtime.ConverseStream(ctx, input, c.requestOptions(parts.thinking)...)
+	out, err := c.runtime.ConverseStream(ctx, input)
 	if err != nil {
 		var closeErr error
 		if out != nil {
@@ -400,9 +396,7 @@ func (c *provider) prepareRequest(req *model.Request) (*requestParts, error) {
 		)
 	}
 	// Claude 4.6 uses one private strict tool so Runtime CountTokens and
-	// Converse receive the same provider-enforced schema. Derive the tool choice
-	// before thinking so unsupported manual-thinking combinations fail before
-	// the provider call.
+	// Converse receive the same provider-enforced schema.
 	toolChoice := req.ToolChoice
 	useStructuredOutputTool := structuredOutputUsesTool(modelID, req.StructuredOutput)
 	if useStructuredOutputTool {
@@ -416,17 +410,9 @@ func (c *provider) prepareRequest(req *model.Request) (*requestParts, error) {
 		toolDefs = []*model.ToolDefinition{def}
 		toolChoice = &model.ToolChoice{Mode: model.ToolChoiceModeTool, Name: def.Name}
 	}
-	thinking, err := resolveThinking(req.Thinking, toolChoice, modelID)
+	thinking, err := resolveConverseThinking(modelID, req.Thinking)
 	if err != nil {
-		return nil, err
-	}
-	// Enforce provider constraints early when thinking is enabled.
-	// Adaptive thinking (Opus 4.6+) lets the model skip thinking blocks
-	// entirely, so the thinking-first ordering rule does not apply.
-	if thinking.enable && !thinking.adaptive {
-		if err := transcript.ValidateBedrock(req.Messages, true); err != nil {
-			return nil, fmt.Errorf("bedrock: invalid message ordering with thinking enabled (model=%s): %w", modelID, err)
-		}
+		return nil, fmt.Errorf("bedrock: %w", err)
 	}
 	// Extract cache options from request.
 	var cacheAfterSystem, cacheAfterTools bool
@@ -459,12 +445,30 @@ func (c *provider) prepareRequest(req *model.Request) (*requestParts, error) {
 			return nil, err
 		}
 	}
+	// Counting uses the same thinking mode and input shape. Only inference
+	// sends the typed effort field, alongside the output format if present.
+	if thinking.Mode != "" {
+		if additionalModelFields == nil {
+			additionalModelFields = make(map[string]any)
+		}
+		field := map[string]any{"type": string(thinking.Mode)}
+		if thinking.Summarized {
+			field["display"] = "summarized"
+		}
+		additionalModelFields["thinking"] = field
+	}
 	var outputConfig *brtypes.OutputConfig
 	if req.StructuredOutput != nil && !useStructuredOutputTool {
 		outputConfig, err = encodeOutputConfig(req.StructuredOutput)
 		if err != nil {
 			return nil, err
 		}
+	}
+	if thinking.Effort != "" {
+		if outputConfig == nil {
+			outputConfig = &brtypes.OutputConfig{}
+		}
+		outputConfig.Effort = aws.String(thinking.Effort)
 	}
 	structuredOutputToolName := ""
 	if useStructuredOutputTool {
@@ -503,7 +507,6 @@ func (c *provider) prepareRequest(req *model.Request) (*requestParts, error) {
 		modelClass:               req.ModelClass,
 		effectiveTools:           toolDefs,
 		effectiveToolChoice:      toolChoice,
-		thinking:                 thinking,
 		messages:                 messages,
 		system:                   system,
 		outputConfig:             outputConfig,
@@ -524,7 +527,7 @@ func (c *provider) buildConverseInput(
 		ModelId:  aws.String(parts.modelID),
 		Messages: parts.messages,
 	}
-	fields := requestModelFields(parts, req)
+	fields := additionalModelFieldsForRequest(parts.additionalModelFields, req)
 	if len(parts.system) > 0 {
 		input.System = parts.system
 	}
@@ -544,6 +547,7 @@ func (c *provider) buildConverseInput(
 	if len(fields) > 0 {
 		input.AdditionalModelRequestFields = document.NewLazyDocument(&fields)
 	}
+	input.AdditionalModelResponseFieldPaths = nativeUsagePaths(parts.modelID)
 	return input, nil
 }
 
@@ -551,7 +555,7 @@ func (c *provider) buildConverseInput(
 // is the foundation model ID resolved from parts.modelID (see FoundationModelID);
 // CountTokens rejects the cross-region inference-profile ID that Converse uses.
 func (c *provider) buildCountTokensInput(parts *requestParts, req *model.Request, foundationModelID string) *bedrockruntime.CountTokensInput {
-	fields := requestModelFields(parts, req)
+	fields := additionalModelFieldsForRequest(parts.additionalModelFields, req)
 	converse := brtypes.ConverseTokensRequest{
 		Messages: parts.messages,
 		System:   parts.system,
@@ -576,7 +580,7 @@ func (c *provider) buildConverseStreamInput(
 		ModelId:  aws.String(parts.modelID),
 		Messages: parts.messages,
 	}
-	fields := requestModelFields(parts, req)
+	fields := additionalModelFieldsForRequest(parts.additionalModelFields, req)
 	if len(parts.system) > 0 {
 		input.System = parts.system
 	}
@@ -589,6 +593,7 @@ func (c *provider) buildConverseStreamInput(
 	if len(fields) > 0 {
 		input.AdditionalModelRequestFields = document.NewLazyDocument(&fields)
 	}
+	input.AdditionalModelResponseFieldPaths = nativeUsagePaths(parts.modelID)
 	cfg, err := c.inferenceConfig(parts.modelID, req.MaxTokens, req.Temperature)
 	if err != nil {
 		return nil, err
@@ -597,6 +602,51 @@ func (c *provider) buildConverseStreamInput(
 		input.InferenceConfig = cfg
 	}
 	return input, nil
+}
+
+// nativeReasoningUsagePath is the JSON pointer, into the selected model's own
+// response, of the object that splits reasoning out of its output tokens.
+// Converse usage carries no such split, so the adapter asks Bedrock to copy
+// this object into AdditionalModelResponseFields.
+const nativeReasoningUsagePath = "/usage/output_tokens_details"
+
+// nativeUsagePaths returns the model response fields to request beside the
+// Converse usage object. Bedrock returns only the paths a model's response
+// has, so asking a model without the object yields no field. Nova is excluded:
+// this adapter translates no Nova reasoning setting.
+func nativeUsagePaths(modelID string) []string {
+	if isNovaModel(modelID) {
+		return nil
+	}
+	return []string{nativeReasoningUsagePath}
+}
+
+// nativeReasoningTokens reads the reasoning-token count from the fields
+// requested by nativeUsagePaths. Claude names it thinking_tokens and Amazon
+// Ergo reasoning_tokens. It returns zero when the model returned neither or the
+// fields cannot be read: the split is a breakdown of output tokens that are
+// already counted, so its absence loses no billed token.
+func nativeReasoningTokens(fields document.Interface) int {
+	if fields == nil {
+		return 0
+	}
+	raw, err := fields.MarshalSmithyDocument()
+	if err != nil {
+		return 0
+	}
+	var native struct {
+		Usage struct {
+			OutputTokensDetails struct {
+				ThinkingTokens  int `json:"thinking_tokens"`
+				ReasoningTokens int `json:"reasoning_tokens"`
+			} `json:"output_tokens_details"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(raw, &native); err != nil {
+		return 0
+	}
+	details := native.Usage.OutputTokensDetails
+	return max(details.ThinkingTokens, details.ReasoningTokens)
 }
 
 // encodeOutputConfig translates a provider-neutral structured-output request
@@ -635,7 +685,7 @@ func structuredOutputUsesTool(modelID string, output *model.StructuredOutput) bo
 	return output != nil &&
 		isAnthropicBedrockModel(modelID) &&
 		claudecaps.BedrockNativeStructuredOutputSupported(modelID) &&
-		claudecaps.AdaptiveThinkingSupported(modelID)
+		!claudecaps.BudgetOnlyThinking(modelID)
 }
 
 // structuredOutputToolDefinition adapts a provider-neutral structured-output
@@ -738,94 +788,39 @@ func reifyStructuredOutputTool(resp *model.Response, toolName string) error {
 	return nil
 }
 
-// resolveThinking derives the one Bedrock thinking contract used by unary and
-// streaming requests. Legacy thinking always carries an explicit positive
-// budget; models on the adaptive contract never carry a legacy budget.
-func resolveThinking(thinking *model.ThinkingOptions, toolChoice *model.ToolChoice, modelID string) (thinkingConfig, error) {
-	if thinking == nil || !thinking.Enable {
-		return thinkingConfig{}, nil
+// resolveConverseThinking shares Claude's request translation and handles
+// the separate Ergo and Nova provider contracts.
+func resolveConverseThinking(modelID string, options *model.ThinkingOptions) (claudecaps.Thinking, error) {
+	if options == nil || (options.Effort == model.ThinkingEffortDefault && !options.Summaries) {
+		return claudecaps.Thinking{}, nil
 	}
-	// Use adaptive thinking whenever the selected model accepts it so the model
-	// chooses its reasoning budget. Tool-choice restrictions are checked separately.
-	if claudecaps.AdaptiveThinkingSupported(modelID) {
-		return thinkingConfig{
-			enable:   true,
-			adaptive: true,
-		}, nil
+	ergo := isErgoModel(modelID)
+	if !ergo && !isNovaModel(modelID) {
+		return claudecaps.ResolveThinking(modelID, options)
 	}
-	if forcesToolUse(toolChoice) {
-		return thinkingConfig{}, errors.New("bedrock: manual thinking cannot be combined with forced tool choice")
+	if options.Summaries {
+		return claudecaps.Thinking{}, fmt.Errorf(
+			"model %q does not support thinking summaries: %w",
+			modelID,
+			model.ErrThinkingUnsupported,
+		)
 	}
-	budget := thinking.BudgetTokens
-	if budget <= 0 {
-		return thinkingConfig{}, errors.New("bedrock: thinking budget_tokens must be positive for legacy extended thinking")
+	effort := options.Effort
+	if !ergo || effort == model.ThinkingEffortNone || effort == model.ThinkingEffortMinimal {
+		return claudecaps.Thinking{}, fmt.Errorf(
+			"model %q does not support thinking effort %q: %w",
+			modelID,
+			effort,
+			model.ErrThinkingUnsupported,
+		)
 	}
-	return thinkingConfig{
-		enable:      true,
-		interleaved: thinking.Interleaved,
-		budget:      budget,
-	}, nil
+	return claudecaps.Thinking{Effort: string(effort)}, nil
 }
 
 // forcesToolUse reports whether a provider-neutral tool choice requires the
 // next assistant turn to contain a tool call.
 func forcesToolUse(choice *model.ToolChoice) bool {
 	return choice != nil && (choice.Mode == model.ToolChoiceModeAny || choice.Mode == model.ToolChoiceModeTool)
-}
-
-// Note on thinking preconditions:
-//
-// prepareRequest always enforces the shared planner tool-loop invariants.
-//
-// For models without adaptive thinking, Bedrock interleaved
-// thinking additionally requires reasoning to precede tool_use within the same
-// assistant message. prepareRequest enforces that representability constraint
-// via transcript.ValidateBedrock; transcript construction never invents missing
-// provider reasoning.
-//
-// For adaptive thinking models (Opus 4.6+), thinking is optional — the model
-// may skip reasoning entirely on simple turns. The thinking-first ordering
-// rule does not apply, and the beta header is not needed.
-
-func (c *provider) requestOptions(thinking thinkingConfig) []func(*bedrockruntime.Options) {
-	if !thinking.enable || thinking.adaptive || !thinking.interleaved {
-		// Adaptive thinking (Opus 4.6+) does not require the interleaved
-		// thinking beta header — the capability is built into the model.
-		return nil
-	}
-	return []func(*bedrockruntime.Options){
-		bedrockruntime.WithAPIOptions(
-			smithyhttp.AddHeaderValue("x-amzn-bedrock-beta", "interleaved-thinking-2025-05-14"),
-		),
-	}
-}
-
-// requestModelFields applies provider-neutral request fields and the resolved
-// thinking contract once so Converse and ConverseStream send identical JSON.
-func requestModelFields(parts *requestParts, req *model.Request) map[string]any {
-	fields := additionalModelFieldsForRequest(parts.additionalModelFields, req)
-	thinking := parts.thinking
-	if !thinking.enable {
-		return fields
-	}
-	if fields == nil {
-		fields = map[string]any{}
-	}
-	if thinking.adaptive {
-		fields["thinking"] = map[string]any{
-			"type":    "adaptive",
-			"display": "summarized",
-		}
-		return fields
-	}
-	fields["thinking"] = map[string]any{
-		"type":          "enabled",
-		"budget_tokens": thinking.budget,
-	}
-	if thinking.interleaved {
-		addAnthropicBeta(fields, "interleaved-thinking-2025-05-14")
-	}
-	return fields
 }
 
 func (c *provider) inferenceConfig(
@@ -846,10 +841,8 @@ func (c *provider) inferenceConfig(
 		}
 		cfg.MaxTokens = aws.Int32(converted)
 	}
-	if claudecaps.TemperatureSupported(modelID) {
-		if effectiveTemperature > 0 {
-			cfg.Temperature = aws.Float32(effectiveTemperature)
-		}
+	if effectiveTemperature > 0 && !isErgoModel(modelID) && claudecaps.TemperatureSupported(modelID) {
+		cfg.Temperature = aws.Float32(effectiveTemperature)
 	}
 	if cfg.MaxTokens == nil && cfg.Temperature == nil {
 		return nil, nil
@@ -1886,19 +1879,67 @@ func rejectedBedrockUsage(output *bedrockruntime.ConverseOutput, modelID string,
 // before content translation so malformed content cannot erase valid billing
 // evidence.
 func translateBedrockUsage(output *bedrockruntime.ConverseOutput, modelID string, modelClass model.ModelClass) model.TokenUsage {
-	usage := model.TokenUsage{
-		Model:      modelID,
-		ModelClass: modelClass,
+	if output == nil {
+		return model.TokenUsage{Model: modelID, ModelClass: modelClass}
 	}
-	if output == nil || output.Usage == nil {
-		return usage
+	return translateBedrockTokenUsage(
+		output.Usage,
+		modelID,
+		modelClass,
+		nativeReasoningTokens(output.AdditionalModelResponseFields),
+	)
+}
+
+// translateBedrockTokenUsage maps a Bedrock Converse TokenUsage into the
+// canonical model.TokenUsage used by both unary Complete and streaming
+// metadata handling. Callers supply any reasoning split already extracted from
+// native response fields.
+func translateBedrockTokenUsage(
+	usage *brtypes.TokenUsage,
+	modelID string,
+	modelClass model.ModelClass,
+	reasoningTokens int,
+) model.TokenUsage {
+	out := model.TokenUsage{
+		Model:           modelID,
+		ModelClass:      modelClass,
+		ReasoningTokens: reasoningTokens,
 	}
-	usage.InputTokens = int(ptrValue(output.Usage.InputTokens))
-	usage.OutputTokens = int(ptrValue(output.Usage.OutputTokens))
-	usage.TotalTokens = int(ptrValue(output.Usage.TotalTokens))
-	usage.CacheReadTokens = int(ptrValue(output.Usage.CacheReadInputTokens))
-	usage.CacheWriteTokens = int(ptrValue(output.Usage.CacheWriteInputTokens))
-	return usage
+	if usage == nil {
+		return out
+	}
+	// Converse reports the three input counts as disjoint: inputTokens
+	// excludes cache reads and cache writes.
+	in := int(ptrValue(usage.InputTokens))
+	outputTokens := int(ptrValue(usage.OutputTokens))
+	total := int(ptrValue(usage.TotalTokens))
+	out.InputTokens = in
+	out.OutputTokens = outputTokens
+	out.TotalTokens = total
+	out.CacheReadTokens = int(ptrValue(usage.CacheReadInputTokens))
+	out.CacheWriteTokens = int(ptrValue(usage.CacheWriteInputTokens))
+	out.UnclassifiedTokens = bedrockUnclassifiedTokens(usage, in, outputTokens, total)
+	return out
+}
+
+// bedrockUnclassifiedTokens keeps measured Converse TotalTokens that an
+// incomplete report cannot assign to input or output. Converse TotalTokens
+// excludes cache read and write, so the remainder is total-(in+out), not
+// total minus billed tokens. Complete reports never invent unclassified
+// tokens from an inflated total. Negative provider counts return 0 so a
+// malformed snapshot cannot invent remainder tokens or overflow math.MaxInt-in;
+// model.NewClient still rejects negative counts downstream.
+func bedrockUnclassifiedTokens(usage *brtypes.TokenUsage, in, out, total int) int {
+	if usage == nil || usage.TotalTokens == nil || bedrockTokenUsageComplete(usage) {
+		return 0
+	}
+	if in < 0 || out < 0 || total <= 0 {
+		return 0
+	}
+	if out > math.MaxInt-in {
+		return 0
+	}
+	return max(0, total-(in+out))
 }
 
 func decodeDocument(doc document.Interface) (rawjson.Message, error) {
@@ -2040,6 +2081,18 @@ func isNovaModel(modelID string) bool {
 	}
 	// Bedrock Nova models are prefixed with "amazon.nova-".
 	return strings.HasPrefix(modelID, "amazon.nova-")
+}
+
+// isErgoModel matches Ergo by its foundation ID or system-defined profile ID or ARN.
+func isErgoModel(modelID string) bool {
+	if _, profile, ok := strings.Cut(modelID, ":inference-profile/"); ok {
+		modelID = profile
+	}
+	scope, foundation, _ := strings.Cut(modelID, ".")
+	if slices.Contains(geoScopes, scope) {
+		modelID = foundation
+	}
+	return strings.HasPrefix(modelID, "amazon.ergo-")
 }
 
 func isAnthropicBedrockModel(modelID string) bool {

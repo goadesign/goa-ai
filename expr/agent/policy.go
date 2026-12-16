@@ -33,6 +33,9 @@ type (
 		History *HistoryExpr
 		// Cache configures prompt caching hints for planner/model calls.
 		Cache *CacheExpr
+		// Thinking is the reasoning choice for the agent's planner model calls.
+		// Nil means the design declares none.
+		Thinking *ThinkingExpr
 	}
 
 	// CapsExpr defines per-run limits on agent tool usage.
@@ -91,6 +94,19 @@ type (
 		AfterSystem bool
 		// AfterTools places a cache checkpoint after tool definitions.
 		AfterTools bool
+	}
+
+	// ThinkingExpr captures the design-time reasoning choice for an agent's
+	// planner model calls. It holds the same two settings as
+	// model.ThinkingOptions; the Thinking DSL function applies that type's
+	// validation rule before the expression is used.
+	ThinkingExpr struct {
+		// Policy is the run policy expression this thinking choice belongs to.
+		Policy *RunPolicyExpr
+		// Effort is the requested model.ThinkingEffort. It is required.
+		Effort string
+		// Summaries asks providers to return readable reasoning text.
+		Summaries bool
 	}
 )
 
@@ -178,6 +194,14 @@ func (c *CacheExpr) EvalName() string {
 		return "cache policy"
 	}
 	return fmt.Sprintf("cache policy for agent %q", c.Policy.Agent.Name)
+}
+
+// EvalName returns a descriptive identifier for error reporting.
+func (t *ThinkingExpr) EvalName() string {
+	if t == nil || t.Policy == nil || t.Policy.Agent == nil {
+		return "thinking policy"
+	}
+	return fmt.Sprintf("thinking policy for agent %q", t.Policy.Agent.Name)
 }
 
 // EvalName returns a descriptive identifier for error reporting.

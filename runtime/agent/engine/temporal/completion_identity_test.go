@@ -112,6 +112,61 @@ func TestQueryAcceptedRunPinsAcceptedExecution(t *testing.T) {
 	assert.Equal(t, "accepted-execution", backend.historyExecution)
 }
 
+func TestAttachWorkflowPinsMatchingDigest(t *testing.T) {
+	digest := [32]byte{7}
+	otherDigest := [32]byte{8}
+	payload, err := NewAgentDataConverter().ToPayload(digest[:])
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name           string
+		memo           *commonpb.Memo
+		expectedDigest [32]byte
+		wantConflict   bool
+		wantErr        string
+	}{
+		{
+			name:           "matching digest attaches exact execution",
+			memo:           &commonpb.Memo{Fields: map[string]*commonpb.Payload{startrecipe.MemoKey: payload}},
+			expectedDigest: digest,
+		},
+		{
+			name:           "mismatched digest returns conflict",
+			memo:           &commonpb.Memo{Fields: map[string]*commonpb.Payload{startrecipe.MemoKey: payload}},
+			expectedDigest: otherDigest,
+			wantConflict:   true,
+		},
+		{
+			name:           "missing memo fails",
+			expectedDigest: digest,
+			wantErr:        "accepted request digest is missing",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &completionIdentityClient{info: &workflowpb.WorkflowExecutionInfo{
+				Execution: &commonpb.WorkflowExecution{WorkflowId: "workflow", RunId: "accepted-execution"},
+				Memo:      tc.memo,
+				Status:    enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING,
+			}}
+			handle, err := (&Engine{client: backend}).AttachWorkflow(t.Context(), "workflow", tc.expectedDigest)
+			if tc.wantConflict {
+				require.ErrorIs(t, err, engine.ErrWorkflowStartConflict)
+				assert.Nil(t, handle)
+				assert.Empty(t, backend.fetched)
+				return
+			}
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.Nil(t, handle)
+				assert.Empty(t, backend.fetched)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, handle)
+			assert.Equal(t, "accepted-execution", backend.fetched)
+		})
+	}
+}
+
 func (c *completionIdentityClient) DescribeWorkflowExecution(context.Context, string, string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
 	return &workflowservice.DescribeWorkflowExecutionResponse{WorkflowExecutionInfo: c.info}, nil
 }

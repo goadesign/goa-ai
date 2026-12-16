@@ -37,6 +37,7 @@ const (
 	AttrGenAIUsageOutputTokens       = attribute.Key("gen_ai.usage.output_tokens")
 	AttrGenAIUsageCacheReadTokens    = attribute.Key("gen_ai.usage.cache_read.input_tokens")
 	AttrGenAIUsageCacheCreationToken = attribute.Key("gen_ai.usage.cache_creation.input_tokens")
+	AttrGenAIUsageReasoningTokens    = attribute.Key("gen_ai.usage.reasoning.output_tokens")
 	AttrGenAIToolName                = attribute.Key("gen_ai.tool.name")
 	AttrGenAIToolCallID              = attribute.Key("gen_ai.tool.call.id")
 	AttrGenAIPromptIDs               = attribute.Key("gen_ai.prompt.ids")
@@ -100,14 +101,23 @@ func GenAIOperationAttrs(ctx context.Context, operation string) []attribute.KeyV
 	return attrs
 }
 
-// GenAIUsageAttrs returns token usage attributes for a completed model call.
-func GenAIUsageAttrs(input, output, cacheRead, cacheCreation int) []attribute.KeyValue {
-	return []attribute.KeyValue{
+// GenAIUsageAttrs returns token usage attributes for a completed model call in
+// the shape the OpenTelemetry GenAI conventions define: input counts every
+// input token, including the cacheRead and cacheCreation tokens reported
+// beside it, and output includes reasoning. The reasoning attribute is omitted
+// when reasoning is zero, because a provider that reports no split has not
+// reported zero reasoning.
+func GenAIUsageAttrs(input, output, cacheRead, cacheCreation, reasoning int) []attribute.KeyValue {
+	attrs := []attribute.KeyValue{
 		AttrGenAIUsageInputTokens.Int(input),
 		AttrGenAIUsageOutputTokens.Int(output),
 		AttrGenAIUsageCacheReadTokens.Int(cacheRead),
 		AttrGenAIUsageCacheCreationToken.Int(cacheCreation),
 	}
+	if reasoning > 0 {
+		attrs = append(attrs, AttrGenAIUsageReasoningTokens.Int(reasoning))
+	}
+	return attrs
 }
 
 // GenAITemperatureOmittedAttrs returns the attributes a model adapter records

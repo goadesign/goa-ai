@@ -12,7 +12,6 @@ import (
 	"slices"
 
 	"goa.design/goa-ai/runtime/agent"
-	"goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/planner"
 	"goa.design/goa-ai/runtime/agent/run"
 	"goa.design/goa-ai/runtime/agent/stream"
@@ -115,16 +114,8 @@ func (c *Collector) Consume(event stream.Event) error {
 			return fmt.Errorf("usage requires an observed root run")
 		}
 		c.evidence.Usage = append(c.evidence.Usage, UsageRecord{
-			RunID: e.RunID(),
-			TokenUsage: model.TokenUsage{
-				Model:            e.Data.Model,
-				ModelClass:       e.Data.ModelClass,
-				InputTokens:      e.Data.InputTokens,
-				OutputTokens:     e.Data.OutputTokens,
-				TotalTokens:      e.Data.TotalTokens,
-				CacheReadTokens:  e.Data.CacheReadTokens,
-				CacheWriteTokens: e.Data.CacheWriteTokens,
-			},
+			RunID:      e.RunID(),
+			TokenUsage: e.Data.TokenUsage,
 		})
 	case stream.Workflow:
 		if e.RunID() != c.evidence.RunID {

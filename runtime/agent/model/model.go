@@ -498,9 +498,16 @@ type (
 		Description string
 	}
 
-	// TokenUsage tracks token counts and model attribution for a single model
-	// invocation. The counts are additive; the identity fields (Model,
-	// ModelClass) describe the source of the delta and are not aggregated by
+	// TokenUsage reports the tokens one model invocation was billed for, with
+	// the same meaning on every provider.
+	//
+	// The input, cache read, cache write, output, and unclassified counts are
+	// disjoint. ReasoningTokens is a breakdown of OutputTokens. Adapters
+	// convert overlapping provider counts into this shape, and the model
+	// client computes the billed total.
+	//
+	// The counts are additive across invocations. The identity fields (Model,
+	// ModelClass) describe the source of one report and are not aggregated by
 	// AddTokenUsage.
 	TokenUsage struct {
 		// Model is the provider-resolved model identifier that produced this
@@ -514,20 +521,38 @@ type (
 		// from the original request.
 		ModelClass ModelClass
 
-		// InputTokens is the number of tokens consumed by inputs.
+		// InputTokens counts input tokens billed at the model's standard input
+		// price: tokens that were neither read from a prompt cache nor written
+		// to one. It includes tokens a provider adds to the prompt on the
+		// caller's behalf, such as built-in tool prompts.
 		InputTokens int
 
-		// OutputTokens is the number of tokens produced by outputs.
+		// OutputTokens counts every token the model generated, including
+		// reasoning tokens that were not returned as text.
 		OutputTokens int
 
-		// TotalTokens is the total number of tokens consumed by the call.
+		// TotalTokens carries the provider's reported total below the model
+		// client. The client computes the billed total from the observed
+		// breakdown, or keeps the provider's measured total if it has no split.
 		TotalTokens int
 
-		// CacheReadTokens is tokens read from cache (reduced cost).
+		// CacheReadTokens counts input tokens the provider read from a prompt
+		// cache. They are not part of InputTokens.
 		CacheReadTokens int
 
-		// CacheWriteTokens is tokens written to cache.
+		// CacheWriteTokens counts input tokens the provider wrote to a prompt
+		// cache. They are not part of InputTokens.
 		CacheWriteTokens int
+
+		// ReasoningTokens counts the part of OutputTokens the model spent
+		// reasoning. It is zero when the provider reports no such split, which
+		// does not mean the model did not reason.
+		ReasoningTokens int `json:",omitempty"` //nolint:tagliatelle // Durable usage JSON retains Go field names.
+
+		// UnclassifiedTokens counts measured tokens whose input, output, or
+		// cache category the provider did not report. It preserves those
+		// tokens when several provider requests are combined.
+		UnclassifiedTokens int `json:",omitempty"` //nolint:tagliatelle // Durable usage JSON retains Go field names.
 	}
 
 	// TokenCount reports preflight input-token usage for a model request.
@@ -614,7 +639,8 @@ type (
 		// Stream requests streaming responses when true and supported.
 		Stream bool
 
-		// Thinking configures provider-specific reasoning behavior.
+		// Thinking is the caller's reasoning choice. Nil means no choice was
+		// made; see ThinkingOptions.
 		Thinking *ThinkingOptions
 
 		// StructuredOutput constrains the final assistant JSON when supported.
@@ -724,19 +750,6 @@ type (
 		OutputLimited bool
 	}
 
-	// ThinkingOptions configures provider thinking behavior.
-	ThinkingOptions struct {
-		// Enable turns provider thinking features on when supported.
-		Enable bool
-
-		// Interleaved requests interleaved thinking and assistant content when
-		// supported.
-		Interleaved bool
-
-		// BudgetTokens caps the number of thinking tokens when supported.
-		BudgetTokens int
-	}
-
 	// CacheOptions configures prompt caching behavior for a request. Provider
 	// adapters translate these flags to provider-specific caching directives.
 	// Providers that do not support caching ignore these options. When Cache is
@@ -818,8 +831,9 @@ type (
 		Chunk Chunk
 		// RejectedUsageDelta contains valid counts from one rejected usage chunk.
 		RejectedUsageDelta *TokenUsage
-		// RejectedUsageTotal contains the invocation total copied from a rejected
-		// complete response.
+		// RejectedUsageTotal replaces previously delivered usage deltas for the
+		// invocation. It carries the provider's terminal total when available,
+		// or the incomplete usage observed before rejection.
 		RejectedUsageTotal *TokenUsage
 		// Response is a safe copy of the complete response at EOF or rejection.
 		Response *Response
@@ -1178,7 +1192,9 @@ func HasObservedTokenCounts(usage TokenUsage) bool {
 		usage.OutputTokens != 0 ||
 		usage.TotalTokens != 0 ||
 		usage.CacheReadTokens != 0 ||
-		usage.CacheWriteTokens != 0
+		usage.CacheWriteTokens != 0 ||
+		usage.ReasoningTokens != 0 ||
+		usage.UnclassifiedTokens != 0
 }
 
 // NewToolDefinitionFromSpec converts a Goa tool specification into the contract

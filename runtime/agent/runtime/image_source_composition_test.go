@@ -60,10 +60,10 @@ func TestNativeImageRunAndSummaryBindingComposition(t *testing.T) {
 			provider.operations, provider.occurrences = nil, nil
 			provider.observed, preparations, holders = 0, 0, nil
 			bound := rt.imageSourceClient(base, run.Context{SessionID: holder})
-			client := newRequestConfiguredClient(bound, CachePolicy{},
+			client := newRequestConfiguredClient(bound, nil, CachePolicy{},
 				Compress(base, HistoryCompressionConfig{
 					CompressAtMaxInputTokens: 200, KeepMaxTurns: 1, AllowEstimatedTokens: true,
-				}), "fixture", nil, nil)
+				}), "fixture", nil, nil, nil)
 			request := &model.Request{Model: "fixture", Messages: messages, Tools: fitTools()}
 			if streaming {
 				stream, err := client.Stream(ctx, request)

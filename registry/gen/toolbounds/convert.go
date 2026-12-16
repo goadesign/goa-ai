@@ -323,33 +323,33 @@ func checkResultBoundsValue(in *ResultBounds) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkResultBoundsResultBoundsValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkResultBoundsResultBoundsValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkResultBoundsResultBoundsValue checks one generated value on the active path.
-func checkResultBoundsResultBoundsValue(in *ResultBounds, field string, active map[any]bool) error {
+// checkResultBoundsResultBoundsValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkResultBoundsResultBoundsValue(in *ResultBounds, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if in.NextCursor != nil {
 			if !utf8.ValidString(string(*in.NextCursor)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "next_cursor", false))
+				return generatedJSONChildPath("", "next_cursor", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		if in.RefinementHint != nil {
 			if !utf8.ValidString(string(*in.RefinementHint)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "refinement_hint", false))
+				return generatedJSONChildPath("", "refinement_hint", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 	}
-	return nil
+	return "", nil
 }

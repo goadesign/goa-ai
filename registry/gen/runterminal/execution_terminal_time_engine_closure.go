@@ -967,55 +967,55 @@ func checkExecutionFailureValue(in *ExecutionFailure) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkExecutionFailureExecutionFailureValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkExecutionFailureExecutionFailureValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkExecutionFailureExecutionFailureValue checks one generated value on the active path.
-func checkExecutionFailureExecutionFailureValue(in *ExecutionFailure, field string, active map[any]bool) error {
+// checkExecutionFailureExecutionFailureValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkExecutionFailureExecutionFailureValue(in *ExecutionFailure, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if in.Message != nil {
 			if !utf8.ValidString(string(*in.Message)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "message", false))
+				return generatedJSONChildPath("", "message", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		if in.DebugMessage != nil {
 			if !utf8.ValidString(string(*in.DebugMessage)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "debug_message", false))
+				return generatedJSONChildPath("", "debug_message", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		if in.Provider != nil {
 			if !utf8.ValidString(string(*in.Provider)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "provider", false))
+				return generatedJSONChildPath("", "provider", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		if in.Operation != nil {
 			if !utf8.ValidString(string(*in.Operation)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "operation", false))
+				return generatedJSONChildPath("", "operation", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		if in.Kind != nil {
 			if !utf8.ValidString(string(*in.Kind)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "kind", false))
+				return generatedJSONChildPath("", "kind", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		if in.Code != nil {
 			if !utf8.ValidString(string(*in.Code)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "code", false))
+				return generatedJSONChildPath("", "code", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkPreparationDecisionValue checks text and cycles before conversion.
@@ -1024,60 +1024,60 @@ func checkPreparationDecisionValue(in *PreparationDecision) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkPreparationDecisionPreparationDecisionValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkPreparationDecisionPreparationDecisionValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkPreparationDecisionPreparationDecisionValue checks one generated value on the active path.
-func checkPreparationDecisionPreparationDecisionValue(in *PreparationDecision, field string, active map[any]bool) error {
+// checkPreparationDecisionPreparationDecisionValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkPreparationDecisionPreparationDecisionValue(in *PreparationDecision, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if branch1, ok := in.State.AsProceed(); ok {
 			_ = branch1
-			if err := checkPreparationDecisionPreparationProceedValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "state", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkPreparationDecisionPreparationProceedValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "state", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.State.AsStop(); ok {
 			_ = branch1
-			if err := checkPreparationDecisionPreparationStateStopValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "state", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkPreparationDecisionPreparationStateStopValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "state", false), "value", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkPreparationDecisionPreparationProceedValue checks one generated value on the active path.
-func checkPreparationDecisionPreparationProceedValue(in *PreparationProceed, field string, active map[any]bool) error {
+// checkPreparationDecisionPreparationProceedValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkPreparationDecisionPreparationProceedValue(in *PreparationProceed, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 	}
-	return nil
+	return "", nil
 }
 
-// checkPreparationDecisionPreparationStateStopValue checks one generated value on the active path.
-func checkPreparationDecisionPreparationStateStopValue(in PreparationStateBranchStop, field string, active map[any]bool) error {
+// checkPreparationDecisionPreparationStateStopValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkPreparationDecisionPreparationStateStopValue(in PreparationStateBranchStop, active map[any]bool) (string, error) {
 	if !utf8.ValidString(string(in)) {
-		return fmt.Errorf("%s: invalid UTF-8", field)
+		return "", fmt.Errorf("invalid UTF-8")
 	}
-	return nil
+	return "", nil
 }
 
 // checkPreparationProceedValue checks text and cycles before conversion.
@@ -1086,8 +1086,8 @@ func checkPreparationProceedValue(in *PreparationProceed) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkPreparationDecisionPreparationProceedValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkPreparationDecisionPreparationProceedValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
@@ -1098,25 +1098,25 @@ func checkStartedExecutionValue(in *StartedExecution) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkStartedExecutionStartedExecutionValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkStartedExecutionStartedExecutionValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkStartedExecutionStartedExecutionValue checks one generated value on the active path.
-func checkStartedExecutionStartedExecutionValue(in *StartedExecution, field string, active map[any]bool) error {
+// checkStartedExecutionStartedExecutionValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkStartedExecutionStartedExecutionValue(in *StartedExecution, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 	}
-	return nil
+	return "", nil
 }
 
 // checkUnstartedExecutionTerminalValue checks text and cycles before conversion.
@@ -1125,209 +1125,209 @@ func checkUnstartedExecutionTerminalValue(in *UnstartedExecutionTerminal) error 
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue checks one generated value on the active path.
-func checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue(in *UnstartedExecutionTerminal, field string, active map[any]bool) error {
+// checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue(in *UnstartedExecutionTerminal, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.RunID)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "run_id", false))
+			return generatedJSONChildPath("", "run_id", false), fmt.Errorf("invalid UTF-8")
 		}
-		if err := checkUnstartedExecutionTerminalRunSubjectValue(in.Subject, generatedJSONChildPath(field, "subject", false), active); err != nil {
-			return err
+		if suffix, err := checkUnstartedExecutionTerminalRunSubjectValue(in.Subject, active); err != nil {
+			return generatedJSONChildPath("", "subject", false) + suffix, err
 		}
 		if in.SessionID != nil {
 			if !utf8.ValidString(string(*in.SessionID)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "session_id", false))
+				return generatedJSONChildPath("", "session_id", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
-		if err := checkUnstartedExecutionTerminalExecutionInvocationValue(in.Origin, generatedJSONChildPath(field, "origin", false), active); err != nil {
-			return err
+		if suffix, err := checkUnstartedExecutionTerminalExecutionInvocationValue(in.Origin, active); err != nil {
+			return generatedJSONChildPath("", "origin", false) + suffix, err
 		}
 		if branch1, ok := in.Time.AsWorkflowDecision(); ok {
 			_ = branch1
-			if err := checkUnstartedExecutionTerminalExecutionTerminalTimeWorkflowDecisionValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "time", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkUnstartedExecutionTerminalExecutionTerminalTimeWorkflowDecisionValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "time", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Time.AsEngineClosure(); ok {
 			_ = branch1
-			if err := checkUnstartedExecutionTerminalExecutionTerminalTimeEngineClosureValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "time", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkUnstartedExecutionTerminalExecutionTerminalTimeEngineClosureValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "time", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Outcome.AsFailed(); ok {
 			_ = branch1
-			if err := checkExecutionFailureExecutionFailureValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "outcome", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkExecutionFailureExecutionFailureValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "outcome", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Outcome.AsCanceled(); ok {
 			_ = branch1
-			if err := checkUnstartedExecutionTerminalUnstartedExecutionOutcomeCanceledValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "outcome", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkUnstartedExecutionTerminalUnstartedExecutionOutcomeCanceledValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "outcome", false), "value", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkUnstartedExecutionTerminalRunSubjectValue checks one generated value on the active path.
-func checkUnstartedExecutionTerminalRunSubjectValue(in *runidentity.RunSubject, field string, active map[any]bool) error {
+// checkUnstartedExecutionTerminalRunSubjectValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkUnstartedExecutionTerminalRunSubjectValue(in *runidentity.RunSubject, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if branch1, ok := in.Executor.AsAgent(); ok {
 			_ = branch1
-			if err := checkUnstartedExecutionTerminalRunExecutorAgentValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "executor", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkUnstartedExecutionTerminalRunExecutorAgentValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "executor", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Executor.AsServiceTool(); ok {
 			_ = branch1
-			if err := checkUnstartedExecutionTerminalServiceToolSubjectValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "executor", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkUnstartedExecutionTerminalServiceToolSubjectValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "executor", false), "value", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkUnstartedExecutionTerminalRunExecutorAgentValue checks one generated value on the active path.
-func checkUnstartedExecutionTerminalRunExecutorAgentValue(in runidentity.RunExecutorBranchAgent, field string, active map[any]bool) error {
+// checkUnstartedExecutionTerminalRunExecutorAgentValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkUnstartedExecutionTerminalRunExecutorAgentValue(in runidentity.RunExecutorBranchAgent, active map[any]bool) (string, error) {
 	if !utf8.ValidString(string(in)) {
-		return fmt.Errorf("%s: invalid UTF-8", field)
+		return "", fmt.Errorf("invalid UTF-8")
 	}
-	return nil
+	return "", nil
 }
 
-// checkUnstartedExecutionTerminalServiceToolSubjectValue checks one generated value on the active path.
-func checkUnstartedExecutionTerminalServiceToolSubjectValue(in *runidentity.ServiceToolSubject, field string, active map[any]bool) error {
+// checkUnstartedExecutionTerminalServiceToolSubjectValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkUnstartedExecutionTerminalServiceToolSubjectValue(in *runidentity.ServiceToolSubject, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.Registry)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "registry", false))
+			return generatedJSONChildPath("", "registry", false), fmt.Errorf("invalid UTF-8")
 		}
 		if !utf8.ValidString(string(in.Tool)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "tool", false))
+			return generatedJSONChildPath("", "tool", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkUnstartedExecutionTerminalExecutionInvocationValue checks one generated value on the active path.
-func checkUnstartedExecutionTerminalExecutionInvocationValue(in *registry.ExecutionInvocation, field string, active map[any]bool) error {
+// checkUnstartedExecutionTerminalExecutionInvocationValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkUnstartedExecutionTerminalExecutionInvocationValue(in *registry.ExecutionInvocation, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if branch1, ok := in.Invocation.AsRoot(); ok {
 			_ = branch1
-			if err := checkUnstartedExecutionTerminalRootInvocationValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "invocation", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkUnstartedExecutionTerminalRootInvocationValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "invocation", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Invocation.AsTool(); ok {
 			_ = branch1
-			if err := checkUnstartedExecutionTerminalToolInvocationValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "invocation", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkUnstartedExecutionTerminalToolInvocationValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "invocation", false), "value", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkUnstartedExecutionTerminalRootInvocationValue checks one generated value on the active path.
-func checkUnstartedExecutionTerminalRootInvocationValue(in *registry.RootInvocation, field string, active map[any]bool) error {
+// checkUnstartedExecutionTerminalRootInvocationValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkUnstartedExecutionTerminalRootInvocationValue(in *registry.RootInvocation, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.RunID)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "run_id", false))
+			return generatedJSONChildPath("", "run_id", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkUnstartedExecutionTerminalToolInvocationValue checks one generated value on the active path.
-func checkUnstartedExecutionTerminalToolInvocationValue(in *registry.ToolInvocation, field string, active map[any]bool) error {
+// checkUnstartedExecutionTerminalToolInvocationValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkUnstartedExecutionTerminalToolInvocationValue(in *registry.ToolInvocation, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.RunID)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "run_id", false))
+			return generatedJSONChildPath("", "run_id", false), fmt.Errorf("invalid UTF-8")
 		}
 		if !utf8.ValidString(string(in.ToolCallID)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "tool_call_id", false))
+			return generatedJSONChildPath("", "tool_call_id", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkUnstartedExecutionTerminalExecutionTerminalTimeWorkflowDecisionValue checks one generated value on the active path.
-func checkUnstartedExecutionTerminalExecutionTerminalTimeWorkflowDecisionValue(in ExecutionTerminalTimeBranchWorkflowDecision, field string, active map[any]bool) error {
+// checkUnstartedExecutionTerminalExecutionTerminalTimeWorkflowDecisionValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkUnstartedExecutionTerminalExecutionTerminalTimeWorkflowDecisionValue(in ExecutionTerminalTimeBranchWorkflowDecision, active map[any]bool) (string, error) {
 	if !utf8.ValidString(string(in)) {
-		return fmt.Errorf("%s: invalid UTF-8", field)
+		return "", fmt.Errorf("invalid UTF-8")
 	}
-	return nil
+	return "", nil
 }
 
-// checkUnstartedExecutionTerminalExecutionTerminalTimeEngineClosureValue checks one generated value on the active path.
-func checkUnstartedExecutionTerminalExecutionTerminalTimeEngineClosureValue(in ExecutionTerminalTimeBranchEngineClosure, field string, active map[any]bool) error {
+// checkUnstartedExecutionTerminalExecutionTerminalTimeEngineClosureValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkUnstartedExecutionTerminalExecutionTerminalTimeEngineClosureValue(in ExecutionTerminalTimeBranchEngineClosure, active map[any]bool) (string, error) {
 	if !utf8.ValidString(string(in)) {
-		return fmt.Errorf("%s: invalid UTF-8", field)
+		return "", fmt.Errorf("invalid UTF-8")
 	}
-	return nil
+	return "", nil
 }
 
-// checkUnstartedExecutionTerminalUnstartedExecutionOutcomeCanceledValue checks one generated value on the active path.
-func checkUnstartedExecutionTerminalUnstartedExecutionOutcomeCanceledValue(in UnstartedExecutionOutcomeBranchCanceled, field string, active map[any]bool) error {
+// checkUnstartedExecutionTerminalUnstartedExecutionOutcomeCanceledValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkUnstartedExecutionTerminalUnstartedExecutionOutcomeCanceledValue(in UnstartedExecutionOutcomeBranchCanceled, active map[any]bool) (string, error) {
 	if !utf8.ValidString(string(in)) {
-		return fmt.Errorf("%s: invalid UTF-8", field)
+		return "", fmt.Errorf("invalid UTF-8")
 	}
-	return nil
+	return "", nil
 }
 
 // checkUnstartedExecutionTerminalResultValue checks text and cycles before conversion.
@@ -1336,47 +1336,47 @@ func checkUnstartedExecutionTerminalResultValue(in *UnstartedExecutionTerminalRe
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkUnstartedExecutionTerminalResultUnstartedExecutionTerminalResultValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkUnstartedExecutionTerminalResultUnstartedExecutionTerminalResultValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkUnstartedExecutionTerminalResultUnstartedExecutionTerminalResultValue checks one generated value on the active path.
-func checkUnstartedExecutionTerminalResultUnstartedExecutionTerminalResultValue(in *UnstartedExecutionTerminalResult, field string, active map[any]bool) error {
+// checkUnstartedExecutionTerminalResultUnstartedExecutionTerminalResultValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkUnstartedExecutionTerminalResultUnstartedExecutionTerminalResultValue(in *UnstartedExecutionTerminalResult, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if branch1, ok := in.Result.AsStored(); ok {
 			_ = branch1
-			if err := checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "result", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "result", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Result.AsReplayed(); ok {
 			_ = branch1
-			if err := checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "result", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "result", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Result.AsExisting(); ok {
 			_ = branch1
-			if err := checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "result", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "result", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Result.AsStarted(); ok {
 			_ = branch1
-			if err := checkStartedExecutionStartedExecutionValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "result", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkStartedExecutionStartedExecutionValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "result", false), "value", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }

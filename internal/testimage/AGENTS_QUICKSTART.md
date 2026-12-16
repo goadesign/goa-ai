@@ -472,6 +472,9 @@ cfg := <agentpkg>.<AgentConfig>{Planner: myPlanner}
 * **`images.pictures`** 
 * **Tool: `pictures.view`**
 * *Inspect one selected retained image.*
+  * Bound to service method `View`; its validation and errors apply.
+  * Server data: `fixture.image.v1` (an image the model sees)
+* Exact input schemas for this agent, including `BindField` and lookup variants: `gen/images/agents/observer/specs/tool_schemas.json` (`input_binding`).
 * **Tools this agent EXPORTS for others to use:**
 * *This agent does not export any toolsets.*
 </details>

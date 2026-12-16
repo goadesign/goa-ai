@@ -40,3 +40,72 @@ func TestUntaggedUnionCorrectionSelectsJSONKindInsideArray(t *testing.T) {
 		})
 	}
 }
+
+func TestToolCorrectionCandidateForPathChecksIdenticalPathAndBranchPrefix(t *testing.T) {
+	t.Run("rejects equal-specificity distinct dynamic patterns when branch counts differ", func(t *testing.T) {
+		fields := []tools.FieldMetadata{
+			{
+				Path:        []tools.FieldPathSegment{tools.FixedField("labels"), tools.DynamicField{}, tools.FixedField("name")},
+				JSONType:    "string",
+				Description: "dynamic label",
+			},
+			{
+				Path:        []tools.FieldPathSegment{tools.FixedField("labels"), tools.FixedField("room"), tools.DynamicField{}},
+				JSONType:    "string",
+				Description: "dynamic room field",
+				Branches: []tools.UnionBranch{tools.TaggedUnionBranch{
+					Discriminator: []tools.FieldPathSegment{tools.FixedField("kind")},
+					Value:         "room",
+				}},
+			},
+		}
+		input := map[string]any{
+			"kind": "room",
+			"labels": map[string]any{
+				"room": map[string]any{"name": 42},
+			},
+		}
+		got := toolCorrectionCandidateForPath([]string{"labels", "room", "name"}, "must contain a JSON string.", input, fields)
+		assert.True(t, got.unsupported)
+	})
+
+	t.Run("selects nested untagged union branch inside outer tagged union", func(t *testing.T) {
+		outer := tools.TaggedUnionBranch{
+			Discriminator: []tools.FieldPathSegment{tools.FixedField("target"), tools.FixedField("kind")},
+			Value:         "scoped",
+		}
+		path := []tools.FieldPathSegment{tools.FixedField("target"), tools.FixedField("region")}
+		container := tools.FieldMetadata{
+			Path:        path,
+			Description: "Target region key or list of region keys.",
+			Branches:    []tools.UnionBranch{outer},
+		}
+		scalarBranch := tools.FieldMetadata{
+			Path:        path,
+			JSONType:    "string",
+			Description: "Target region key.",
+			Branches:    []tools.UnionBranch{outer, tools.UntaggedUnionBranch{Path: path, JSONKind: "string", Index: 0}},
+		}
+		arrayBranch := tools.FieldMetadata{
+			Path:        path,
+			JSONType:    "array",
+			Description: "Non-empty list of target region keys.",
+			Branches:    []tools.UnionBranch{outer, tools.UntaggedUnionBranch{Path: path, JSONKind: "array", Index: 1}},
+		}
+		input := map[string]any{
+			"target": map[string]any{
+				"kind":   "scoped",
+				"region": []any{},
+			},
+		}
+		for _, order := range [][]tools.FieldMetadata{
+			{container, scalarBranch, arrayBranch},
+			{arrayBranch, scalarBranch, container},
+		} {
+			got := toolCorrectionCandidateForPath([]string{"target", "region"}, "must contain at least 1 item.", input, order)
+			assert.False(t, got.unsupported)
+			assert.Equal(t, "array", got.field.JSONType)
+			assert.Equal(t, "Non-empty list of target region keys.", got.field.Description)
+		}
+	})
+}

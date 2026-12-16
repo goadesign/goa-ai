@@ -368,6 +368,8 @@ func TestCompleteRejectsOutputLimitedResponseWhenMalformed(t *testing.T) {
 		CacheWriteTokens: 1,
 	}
 	expectedEvidence := model.EvidenceForResponse(rejectedResponse)
+	expected := *rejectedResponse
+	expected.Usage.TotalTokens = 4 + 8 + 2 + 1
 
 	response, err := Complete(
 		t.Context(),
@@ -384,10 +386,11 @@ func TestCompleteRejectsOutputLimitedResponseWhenMalformed(t *testing.T) {
 	require.ErrorAs(t, err, &validationErr)
 	require.Equal(t, model.OutputValidationOutputLimited, validationErr.Kind())
 	require.Equal(t, expectedEvidence, validationErr.Evidence())
-	require.Equal(t, &rejectedResponse.Usage, validationErr.Usage())
+	require.Equal(t, &expected.Usage, validationErr.Usage())
+	require.Equal(t, 12, rejectedResponse.Usage.TotalTokens)
 	retained, retainErr := validationErr.RejectedResponse()
 	require.NoError(t, retainErr)
-	requireCompletionResponseEqual(t, rejectedResponse, retained)
+	requireCompletionResponseEqual(t, &expected, retained)
 }
 
 func TestCompletePreservesMalformedOutputPrecedenceWhenOutputLimited(t *testing.T) {

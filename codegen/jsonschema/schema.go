@@ -12,6 +12,7 @@ import (
 
 	"goa.design/goa-ai/codegen/internal/jsonshape"
 	goaexpr "goa.design/goa/v3/expr"
+	"goa.design/goa/v3/http/codegen/openapi"
 	openapiv2 "goa.design/goa/v3/http/codegen/openapi/v2"
 )
 
@@ -39,6 +40,7 @@ func build(api *goaexpr.APIExpr, att *goaexpr.AttributeExpr, identity goaexpr.Ex
 	}
 	generator := goaexpr.NewExampleGenerator(api.RandomizerFactory).At(identity)
 	schema := openapiv2.BuildAttributeSchema(api, att, generator)
+	removeExamples(schema)
 	encoded, err := schema.JSON()
 	if err != nil {
 		return nil, fmt.Errorf("encode Goa schema: %w", err)
@@ -66,7 +68,6 @@ func build(api *goaexpr.APIExpr, att *goaexpr.AttributeExpr, identity goaexpr.Ex
 		}
 		document = root
 	}
-	removeExamples(document)
 	defs, _ := document["$defs"].(map[string]any)
 	if err := alignSchemaNodeWithGeneratedDecoder(att, document, defs, make(map[string]struct{}), closeObjects); err != nil {
 		return nil, err
@@ -86,8 +87,8 @@ func build(api *goaexpr.APIExpr, att *goaexpr.AttributeExpr, identity goaexpr.Ex
 }
 
 // alignSchemaNodeWithGeneratedDecoder updates one schema node using its Goa type.
-// Named types are followed through $defs while seen prevents recursive types
-// from visiting the same definition forever.
+// Rewrite each shared definition once. Later references would otherwise look
+// for design field names after the first visit replaced them with JSON names.
 func alignSchemaNodeWithGeneratedDecoder(att *goaexpr.AttributeExpr, schema map[string]any, defs map[string]any, seen map[string]struct{}, closeObjects bool) error {
 	if att == nil || att.Type == nil || len(schema) == 0 {
 		return nil
@@ -119,7 +120,6 @@ func alignSchemaNodeWithGeneratedDecoder(att *goaexpr.AttributeExpr, schema map[
 			return fmt.Errorf("schema ref %q for generated decoder is missing from $defs", refName)
 		}
 		seen[refName] = struct{}{}
-		defer delete(seen, refName)
 		// A field's description belongs beside its reference. Align the shared
 		// definition with the named type so another field keeps its own wording.
 		definition := att
@@ -294,7 +294,6 @@ func rewriteUnionSchema(union *goaexpr.Union, schema map[string]any, defs map[st
 			return err
 		}
 	}
-	delete(schema, "example")
 	delete(schema, "anyOf")
 	delete(schema, "properties")
 	delete(schema, "required")
@@ -315,18 +314,24 @@ func schemaRefName(schema map[string]any) string {
 	return strings.TrimPrefix(ref, "#/$defs/")
 }
 
-// removeExamples strips values created by Goa's example generator; callers
-// restore only examples explicitly authored for the corresponding contract.
-func removeExamples(node any) {
-	switch value := node.(type) {
-	case map[string]any:
-		delete(value, "example")
-		for _, child := range value {
-			removeExamples(child)
-		}
-	case []any:
-		for _, child := range value {
-			removeExamples(child)
-		}
+// removeExamples clears annotations on Goa's schema nodes before encoding.
+// Properties, definitions and default values may themselves contain a key
+// named "example". Named references point into Defs and need no traversal.
+func removeExamples(schema *openapi.Schema) {
+	schema.Example = nil
+	for _, property := range schema.Properties {
+		removeExamples(property)
+	}
+	for _, definition := range schema.Defs {
+		removeExamples(definition)
+	}
+	if schema.Items != nil {
+		removeExamples(schema.Items)
+	}
+	if values, ok := schema.AdditionalProperties.(*openapi.Schema); ok {
+		removeExamples(values)
+	}
+	for _, branch := range schema.AnyOf {
+		removeExamples(branch)
 	}
 }

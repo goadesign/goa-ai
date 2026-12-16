@@ -128,9 +128,9 @@ func TestGRPCGatewayCompleteRoundTripPreservesRequestPartsAndUsageState(t *testi
 					ModelClass:       model.ModelClassHighReasoning,
 					InputTokens:      120,
 					OutputTokens:     30,
-					TotalTokens:      150,
 					CacheReadTokens:  10,
 					CacheWriteTokens: 20,
+					ReasoningTokens:  12,
 				},
 				UsageReported: true,
 				StopReason:    "tool_use",
@@ -201,9 +201,8 @@ func TestGRPCGatewayCompleteRoundTripPreservesRequestPartsAndUsageState(t *testi
 		MaxTokens:   2048,
 		Temperature: 0.25,
 		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			Interleaved:  true,
-			BudgetTokens: 1024,
+			Effort:    model.ThinkingEffortXHigh,
+			Summaries: true,
 		},
 		Cache: &model.CacheOptions{
 			AfterSystem: true,
@@ -220,7 +219,9 @@ func TestGRPCGatewayCompleteRoundTripPreservesRequestPartsAndUsageState(t *testi
 	require.Equal(t, req.Thinking, captured.Thinking)
 	require.Equal(t, req.Cache, captured.Cache)
 	require.True(t, resp.HasUsage())
-	require.Equal(t, 150, resp.Usage.TotalTokens)
+	// The total is the sum of the four disjoint counts on both sides of the wire.
+	require.Equal(t, 180, resp.Usage.TotalTokens)
+	require.Equal(t, 12, resp.Usage.ReasoningTokens)
 	require.Equal(t, "tool_use", resp.StopReason)
 	require.Len(t, resp.ToolCalls(), 1)
 	require.Equal(t, tools.Ident("svc.lookup"), resp.ToolCalls()[0].Name)
@@ -507,6 +508,16 @@ func TestGRPCGatewayCountTokensAndStructuredErrors(t *testing.T) {
 	gotReqVal = nil
 	require.ErrorAs(t, err, &gotReqVal)
 	require.EqualError(t, gotReqVal, "custom request validation cause")
+
+	// 3b. A remote adapter's local thinking refusal keeps its identity and its
+	// model-naming message.
+	completeErr = fmt.Errorf(
+		`bedrock: model "m" does not support thinking effort "minimal": %w`,
+		model.ErrThinkingUnsupported,
+	)
+	_, err = rawProvider.Complete(t.Context(), &model.Request{Model: "m"})
+	require.ErrorIs(t, err, model.ErrThinkingUnsupported)
+	require.ErrorContains(t, err, `model "m" does not support thinking effort "minimal"`)
 
 	// 4. ProviderError wrapping ErrRateLimited and multi-level wrapped plain error without message duplication.
 	wrappedPlain := fmt.Errorf("outer step: %w", fmt.Errorf("middle step: %w", errors.New("root cause")))

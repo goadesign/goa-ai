@@ -140,7 +140,7 @@ func TestRequestContractRejectsStructuredOutputSchemaViolations(t *testing.T) {
 			contract, err := NewRequestContract(structuredOutputRequest(test.schema))
 			require.NoError(t, err)
 			response := structuredOutputResponse(test.payload)
-			response.Usage.TotalTokens = 7
+			response.Usage.InputTokens = 7
 
 			validated, err := contract.ValidateResponse(response)
 

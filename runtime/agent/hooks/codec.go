@@ -420,6 +420,7 @@ func DecodeFromRecordInput(input *runlog.ActivityInput) (Event, error) {
 		}
 		scheduled := NewToolCallScheduledEvent(input.RunID, input.Subject, input.SessionID, p.ToolName, p.ToolCallID, p.Payload, p.Queue, p.ParentToolCallID, p.ExpectedChildrenTotal)
 		scheduled.ModelToolCallID = p.ModelToolCallID
+		scheduled.DisplayHint = p.DisplayHint
 		scheduled.Registry = p.Registry
 		scheduled.ContinuationRootToolCallID = p.ContinuationRootToolCallID
 		evt = scheduled

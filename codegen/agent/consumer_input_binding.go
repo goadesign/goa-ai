@@ -14,15 +14,18 @@ type (
 	// consumerBindingData contains linked names for one private assembly and its
 	// installation methods. No new application value type is generated.
 	consumerBindingData struct {
-		Local, Published, Prepare, Original, FullCodec, ModelCodec     string
-		LookupModelCodec, LookupLocal, LookupPublished, LookupPrepare  string
-		UnknownLookupKeyError                                          string
-		Runtime, Registry, Tools, RawJSON, Fmt, JSON, Slices       string
-		AgentID                                                    string
-		Model, TextOnly, Context, LookupModel, LookupTextOnly      *typeData
-		Fields                                                     []consumerBindingField
-		Lookup                                                     *consumerBindingField
-		HasTextOnly                                                bool
+		Local, Published, Prepare, Original, FullCodec, ModelCodec                        string
+		LookupModelCodec, LookupLocal, LookupPublished, LookupPrepare                     string
+		MultiLookupModelCodec, MultiLookupLocal, MultiLookupPublished, MultiLookupPrepare string
+		UnknownLookupKeyError, MultiLookupValidationError                                 string
+		Runtime, Registry, Tools, RawJSON, Fmt, JSON, Slices, Strings, Errors             string
+		AgentID                                                                           string
+		Model, TextOnly, Context, LookupModel, LookupTextOnly                             *typeData
+		MultiLookupModel, MultiLookupTextOnly                                             *typeData
+		Fields                                                                            []consumerBindingField
+		Lookup                                                                            *consumerBindingField
+		MultiLookup                                                                       *consumerBindingField
+		HasTextOnly                                                                       bool
 	}
 	// consumerBindingField describes one parameter using its provider field type.
 	consumerBindingField struct {
@@ -30,20 +33,27 @@ type (
 		Pointer                                   bool
 	}
 	// consumerToolsetFieldBindingData contains linked names for toolset-level
-	// Bind<Field>Input and Bind<Field>Lookup helpers.
+	// Bind<Field>Input, Bind<Field>Lookup, and Bind<Field>MultiLookup helpers.
 	consumerToolsetFieldBindingData struct {
-		FieldName                     string
-		Local, Published              string
-		LookupLocal, LookupPublished  string
-		Parameter, Type               string
-		Runtime, Registry             string
-		ToolLocals, ToolPublished     []string
-		LookupLocals, LookupPublisheds []string
+		FieldName                                string
+		Local, Published                         string
+		LookupLocal, LookupPublished             string
+		MultiLookupLocal, MultiLookupPublished   string
+		Parameter, Type                          string
+		Runtime, Registry                        string
+		ToolLocals, ToolPublished                []string
+		LookupLocals, LookupPublisheds           []string
+		MultiLookupLocals, MultiLookupPublisheds []string
 	}
 	// consumerLookupErrorHelperData contains package qualifiers for the lookup
 	// validation error constructor.
 	consumerLookupErrorHelperData struct {
 		Name, Fmt, Slices, Strings, Tools string
+	}
+	// consumerMultiLookupErrorHelperData contains package qualifiers for wrapping
+	// multi-lookup combination or combined-value validation failures.
+	consumerMultiLookupErrorHelperData struct {
+		Name, Errors, Fmt, Tools string
 	}
 )
 
@@ -67,6 +77,18 @@ func consumerBindingFile(plan *consumerInputPlan) (*codegen.File, error) {
 				Slices:  pkg.ImportName("slices"),
 				Strings: pkg.ImportName("strings"),
 				Tools:   pkg.ImportName("goa.design/goa-ai/runtime/agent/tools"),
+			},
+		})
+	}
+	if plan.multiLookupValidationError != nil {
+		sections = append(sections, &codegen.SectionTemplate{
+			Name:   "consumer-input-multi-lookup-error",
+			Source: consumerMultiLookupErrorHelperSource,
+			Data: &consumerMultiLookupErrorHelperData{
+				Name:   plan.multiLookupValidationError.Name(),
+				Errors: pkg.ImportName("errors"),
+				Fmt:    pkg.ImportName("fmt"),
+				Tools:  pkg.ImportName("goa.design/goa-ai/runtime/agent/tools"),
 			},
 		})
 	}
@@ -110,6 +132,18 @@ func consumerBindingFile(plan *consumerInputPlan) (*codegen.File, error) {
 			data.JSON = pkg.ImportName("encoding/json")
 			data.Slices = pkg.ImportName("slices")
 		}
+		if tool.multiLookupModel != nil {
+			data.MultiLookupModelCodec = tool.multiLookupModelCodec.Name()
+			data.MultiLookupLocal = tool.multiLookupLocal.Name()
+			data.MultiLookupPublished = tool.multiLookupPublished.Name()
+			data.MultiLookupPrepare = tool.multiLookupPrepare.Name()
+			data.MultiLookupValidationError = plan.multiLookupValidationError.Name()
+			data.MultiLookupModel = tool.multiLookupModel
+			data.MultiLookupTextOnly = tool.multiLookupTextOnly
+			data.MultiLookup = &data.Fields[0]
+			data.Strings = pkg.ImportName("strings")
+			data.Errors = pkg.ImportName("errors")
+		}
 		sections = append(sections, &codegen.SectionTemplate{Name: "consumer-input-binding-" + tool.expression.Name, Source: consumerBindingSource, Data: data})
 	}
 	for _, group := range plan.fieldBindings {
@@ -138,6 +172,14 @@ func consumerBindingFile(plan *consumerInputPlan) (*codegen.File, error) {
 				groupData.LookupPublisheds = append(groupData.LookupPublisheds, tool.lookupPublished.Name())
 			}
 		}
+		if group.hasMultiLookup {
+			groupData.MultiLookupLocal = group.multiLookupLocal.Name()
+			groupData.MultiLookupPublished = group.multiLookupPublish.Name()
+			for _, tool := range group.tools {
+				groupData.MultiLookupLocals = append(groupData.MultiLookupLocals, tool.multiLookupLocal.Name())
+				groupData.MultiLookupPublisheds = append(groupData.MultiLookupPublisheds, tool.multiLookupPublished.Name())
+			}
+		}
 		sections = append(sections, &codegen.SectionTemplate{
 			Name:   "consumer-field-binding-" + group.field,
 			Source: consumerToolsetFieldBindingSource,
@@ -161,6 +203,25 @@ func {{ .Name }}(field, value string, allowed []string) error {
 			Field:      field,
 			Constraint: "invalid_enum_value",
 			Allowed:    {{ .Slices }}.Clone(allowed),
+		}{{ "}" }},
+		nil,
+	)
+}
+`
+
+const consumerMultiLookupErrorHelperSource = `
+// {{ .Name }} converts a multi-lookup combination or combined-value validation
+// error into a structured tool validation error so model self-correction applies.
+func {{ .Name }}(field string, err error) error {
+	var verr *{{ .Tools }}.ValidationError
+	if {{ .Errors }}.As(err, &verr) && verr != nil {
+		return err
+	}
+	return {{ .Tools }}.NewValidationError(
+		{{ .Fmt }}.Sprintf("field %s: %v", field, err),
+		[]*{{ .Tools }}.FieldIssue{{ "{" }}{
+			Field:      field,
+			Constraint: "invalid_format",
 		}{{ "}" }},
 		nil,
 	)
@@ -369,6 +430,175 @@ func {{ .LookupPrepare }}(original {{ .Tools }}.ToolSpec, table map[string]{{ .L
     return bound, nil
 }
 {{- end }}
+{{- if .MultiLookup }}
+
+// {{ .MultiLookupModelCodec }} encodes and decodes the provider payload using
+// this consumer's scalar-or-slice lookup model fields before lookup resolution.
+func {{ .MultiLookupModelCodec }}() {{ .Tools }}.JSONCodec[{{ if .MultiLookupModel.Pointer }}*{{ end }}{{ .MultiLookupModel.FullRef }}] {
+    return {{ .Tools }}.JSONCodec[{{ if .MultiLookupModel.Pointer }}*{{ end }}{{ .MultiLookupModel.FullRef }}]{
+        ToJSON: {{ .MultiLookupModel.MarshalFunc }},
+        FromJSON: {{ .MultiLookupModel.UnmarshalFunc }},
+    }
+}
+
+// {{ .MultiLookupLocal }} validates and copies the supplied lookup table, then
+// installs this consumer's scalar-or-slice lookup model input on the compiled
+// local tool for one planning activity.
+func {{ .MultiLookupLocal }}(catalog *{{ .Runtime }}.RegistryCatalog, table map[string]{{ .MultiLookup.Type }}, combine func([]{{ .MultiLookup.Type }}) ({{ .MultiLookup.Type }}, error)) error {
+    original := {{ .Original }}()
+    {{- if .AgentID }}
+    // This consumer selects an exported Agent, so retain its child execution route.
+    original.IsAgentTool = true
+    original.AgentID = {{ printf "%q" .AgentID }}
+    {{- end }}
+    bound, err := {{ .MultiLookupPrepare }}(original, table, combine)
+    if err != nil { return err }
+    return catalog.BindInput(original, bound)
+}
+
+// {{ .MultiLookupPublished }} validates and copies the supplied lookup table,
+// then installs this consumer's scalar-or-slice lookup model input only on
+// publications of the exact selected source.
+func {{ .MultiLookupPublished }}(catalog *{{ .Runtime }}.RegistryCatalog, registry string, source *{{ .Registry }}.CatalogSource, table map[string]{{ .MultiLookup.Type }}, combine func([]{{ .MultiLookup.Type }}) ({{ .MultiLookup.Type }}, error)) error {
+    original := {{ .Original }}()
+    bound, err := {{ .MultiLookupPrepare }}(original, table, combine)
+    if err != nil { return err }
+    return catalog.BindSourceInput(registry, source, original, bound)
+}
+
+// {{ .MultiLookupPrepare }} captures a private validated copy of the lookup
+// table and resolves either one string lookup key or a non-empty slice of
+// string lookup keys into the provider's field value.
+func {{ .MultiLookupPrepare }}(original {{ .Tools }}.ToolSpec, table map[string]{{ .MultiLookup.Type }}, combine func([]{{ .MultiLookup.Type }}) ({{ .MultiLookup.Type }}, error)) ({{ .Tools }}.ToolSpec, error) {
+    if combine == nil {
+        return {{ .Tools }}.ToolSpec{}, {{ .Errors }}.New("bound multi-lookup field {{ .MultiLookup.Name }}: combine function is required")
+    }
+    captured := make(map[string]*{{ .Model.FullRef }}, len(table))
+    capturedEncoded := make(map[string][]byte, len(table))
+    allowedKeys := make([]string, 0, len(table))
+    for key, value := range table {
+        if key == "" {
+            return {{ .Tools }}.ToolSpec{}, {{ .Fmt }}.Errorf("bound lookup field {{ .MultiLookup.Name }}: empty lookup key")
+        }
+        if err := {{ .MultiLookup.Validate }}(value); err != nil {
+            return {{ .Tools }}.ToolSpec{}, {{ .Fmt }}.Errorf("bound lookup field {{ .MultiLookup.Name }}[%q]: %w", key, err)
+        }
+        values := &{{ .Model.FullRef }}{
+            {{ .MultiLookup.Name }}: {{ if .MultiLookup.Pointer }}&{{ end }}value,
+        }
+        encoded, err := {{ .Context.MarshalFunc }}(values)
+        if err != nil { return {{ .Tools }}.ToolSpec{}, {{ .Fmt }}.Errorf("encode bound lookup input %q: %w", key, err) }
+        decoded, err := {{ .Context.UnmarshalFunc }}(encoded)
+        if err != nil { return {{ .Tools }}.ToolSpec{}, {{ .Fmt }}.Errorf("validate bound lookup input %q: %w", key, err) }
+        captured[key] = decoded
+        capturedEncoded[key] = encoded
+        allowedKeys = append(allowedKeys, key)
+    }
+    {{ .Slices }}.Sort(allowedKeys)
+    decodeWithMultiLookup := func(data []byte, unmarshal func([]byte) ({{ if .Model.Pointer }}*{{ end }}{{ .Model.FullRef }}, error)) (any, error) {
+        payload, err := unmarshal(data)
+        if err != nil {
+            return nil, err
+        }
+        var raw struct {
+            Value {{ .JSON }}.RawMessage ` + "`" + `json:{{ printf "%q" .MultiLookup.JSONName }}` + "`" + `
+        }
+        if err := {{ .JSON }}.Unmarshal(data, &raw); err != nil {
+            return nil, err
+        }
+        trimmed := {{ .Strings }}.TrimSpace(string(raw.Value))
+        if trimmed == "" || trimmed == "null" {
+            return payload, nil
+        }
+        if trimmed[0] == '"' {
+            var key string
+            if err := {{ .JSON }}.Unmarshal(raw.Value, &key); err != nil {
+                return nil, err
+            }
+            resolved, ok := captured[key]
+            if !ok {
+                return nil, {{ .UnknownLookupKeyError }}({{ printf "%q" .MultiLookup.JSONName }}, key, allowedKeys)
+            }
+            payload.{{ .MultiLookup.Name }} = resolved.{{ .MultiLookup.Name }}
+            return payload, nil
+        }
+        var keys []string
+        if err := {{ .JSON }}.Unmarshal(raw.Value, &keys); err != nil {
+            return nil, err
+        }
+        for _, k := range keys {
+            if _, ok := capturedEncoded[k]; !ok {
+                return nil, {{ .UnknownLookupKeyError }}({{ printf "%q" .MultiLookup.JSONName }}, k, allowedKeys)
+            }
+        }
+        items := make([]{{ .MultiLookup.Type }}, len(keys))
+        for i, k := range keys {
+            cloned, err := {{ .Context.UnmarshalFunc }}(capturedEncoded[k])
+            if err != nil {
+                return nil, {{ .Fmt }}.Errorf("decode bound lookup input %q: %w", k, err)
+            }
+            items[i] = {{ if .MultiLookup.Pointer }}*{{ end }}cloned.{{ .MultiLookup.Name }}
+        }
+        combined, err := combine(items)
+        if err != nil {
+            return nil, {{ .MultiLookupValidationError }}({{ printf "%q" .MultiLookup.JSONName }}, err)
+        }
+        if err := {{ .MultiLookup.Validate }}(combined); err != nil {
+            return nil, {{ .MultiLookupValidationError }}({{ printf "%q" .MultiLookup.JSONName }}, err)
+        }
+        combinedValues := &{{ .Model.FullRef }}{
+            {{ .MultiLookup.Name }}: {{ if .MultiLookup.Pointer }}&{{ end }}combined,
+        }
+        combinedEncoded, err := {{ .Context.MarshalFunc }}(combinedValues)
+        if err != nil {
+            return nil, {{ .Fmt }}.Errorf("encode combined bound lookup input: %w", err)
+        }
+        combinedDecoded, err := {{ .Context.UnmarshalFunc }}(combinedEncoded)
+        if err != nil {
+            return nil, {{ .MultiLookupValidationError }}({{ printf "%q" .MultiLookup.JSONName }}, err)
+        }
+        payload.{{ .MultiLookup.Name }} = combinedDecoded.{{ .MultiLookup.Name }}
+        return payload, nil
+    }
+    bound := original
+    multiLookupCodec := {{ .MultiLookupModel.GenericCodec }}
+    multiLookupCodec.FromJSON = func(data []byte) (any, error) {
+        return decodeWithMultiLookup(data, {{ .MultiLookupModel.UnmarshalFunc }})
+    }
+    bound.Payload = {{ .Tools }}.TypeSpec{
+        Name: {{ printf "%q" .MultiLookupModel.TypeName }},
+        Schema: {{ .Tools }}.RawJSON({{ printf "%q" .MultiLookupModel.SchemaJSON }}),
+        SchemaWithoutRootExample: {{ .Tools }}.RawJSON({{ printf "%q" .MultiLookupModel.SchemaWithoutRootExampleJSON }}),
+        Fields: {{ .Tools }}.CloneFieldMetadata({{ .MultiLookupModel.FieldsVar }}),
+        Codec: multiLookupCodec,
+    }
+    {{- if .HasTextOnly }}
+    textOnly := *original.TextOnly
+    multiLookupTextOnlyCodec := {{ .MultiLookupTextOnly.GenericCodec }}
+    multiLookupTextOnlyCodec.FromJSON = func(data []byte) (any, error) {
+        return decodeWithMultiLookup(data, {{ .MultiLookupTextOnly.UnmarshalFunc }})
+    }
+    textOnly.Payload = {{ .Tools }}.TypeSpec{
+        Name: {{ printf "%q" .MultiLookupTextOnly.TypeName }},
+        Schema: {{ .Tools }}.RawJSON({{ printf "%q" .MultiLookupTextOnly.SchemaJSON }}),
+        SchemaWithoutRootExample: {{ .Tools }}.RawJSON({{ printf "%q" .MultiLookupTextOnly.SchemaWithoutRootExampleJSON }}),
+        Fields: {{ .Tools }}.CloneFieldMetadata({{ .MultiLookupTextOnly.FieldsVar }}),
+        Codec: multiLookupTextOnlyCodec,
+    }
+    bound.TextOnly = &textOnly
+    {{- end }}
+    bound.PrepareInput = func(decoded any) ({{ .RawJSON }}.Message, error) {
+        payload, ok := decoded.(*{{ .Model.FullRef }})
+        if !ok || payload == nil {
+            return nil, {{ .Fmt }}.Errorf("decoded input for %q has type %T", original.Name, decoded)
+        }
+        result, err := {{ .FullCodec }}().ToJSON(payload)
+        if err != nil { return nil, {{ .Fmt }}.Errorf("encode complete input: %w", err) }
+        return {{ .RawJSON }}.Message(result), nil
+    }
+    return bound, nil
+}
+{{- end }}
 `
 
 const consumerToolsetFieldBindingSource = `
@@ -405,6 +635,27 @@ func {{ .LookupLocal }}(catalog *{{ .Runtime }}.RegistryCatalog, table map[strin
 func {{ .LookupPublished }}(catalog *{{ .Runtime }}.RegistryCatalog, registry string, source *{{ .Registry }}.CatalogSource, table map[string]{{ .Type }}) error {
     {{- range .LookupPublisheds }}
     if err := {{ . }}(catalog, registry, source, table); err != nil { return err }
+    {{- end }}
+    return nil
+}
+{{- end }}
+{{- if .MultiLookupLocal }}
+
+// {{ .MultiLookupLocal }} installs a scalar-or-slice lookup table and combination
+// callback for {{ .FieldName }} across every tool in this toolset that declares it.
+func {{ .MultiLookupLocal }}(catalog *{{ .Runtime }}.RegistryCatalog, table map[string]{{ .Type }}, combine func([]{{ .Type }}) ({{ .Type }}, error)) error {
+    {{- range .MultiLookupLocals }}
+    if err := {{ . }}(catalog, table, combine); err != nil { return err }
+    {{- end }}
+    return nil
+}
+
+// {{ .MultiLookupPublished }} installs a scalar-or-slice lookup table and
+// combination callback for {{ .FieldName }} across every tool in this toolset
+// published from the selected source.
+func {{ .MultiLookupPublished }}(catalog *{{ .Runtime }}.RegistryCatalog, registry string, source *{{ .Registry }}.CatalogSource, table map[string]{{ .Type }}, combine func([]{{ .Type }}) ({{ .Type }}, error)) error {
+    {{- range .MultiLookupPublisheds }}
+    if err := {{ . }}(catalog, registry, source, table, combine); err != nil { return err }
     {{- end }}
     return nil
 }

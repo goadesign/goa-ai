@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -238,29 +239,33 @@ func TestPrepareRequestStructuredOutputRejectsExplicitTools(t *testing.T) {
 	require.ErrorContains(t, err, "structured output cannot be combined with request tool definitions")
 }
 
-func TestClaude45StructuredOutputUsesNativeOutputConfigWithLegacyThinking(t *testing.T) {
-	client := &provider{defaultModel: "us.anthropic.claude-sonnet-4-5-20250929-v1:0"}
+// TestErgoConverseCombinesEffortWithStructuredOutput verifies both wire
+// inputs carry the schema and effort in the same typed OutputConfig.
+func TestErgoConverseCombinesEffortWithStructuredOutput(t *testing.T) {
+	client := &provider{defaultModel: "us.amazon.ergo-1.0"}
 	req := &model.Request{
 		Messages: []*model.Message{{
 			Role:  model.ConversationRoleUser,
 			Parts: []model.Part{model.TextPart{Text: "draft the task"}},
 		}},
-		Thinking: &model.ThinkingOptions{
-			Enable:       true,
-			BudgetTokens: 2048,
-		},
+		Thinking: &model.ThinkingOptions{Effort: model.ThinkingEffortLow},
 		StructuredOutput: &model.StructuredOutput{
-			Name:        "complete_draft",
-			Description: "Return the completed task draft.",
-			Schema:      []byte(`{"type":"object","required":["title"],"properties":{"title":{"type":"string"}}}`),
+			Name:   "complete_draft",
+			Schema: []byte(`{"type":"object","required":["title"],"properties":{"title":{"type":"string"}}}`),
 		},
 	}
 
 	parts, err := client.prepareRequest(req)
-
 	require.NoError(t, err)
-	require.NotNil(t, parts.outputConfig)
-	require.Nil(t, parts.toolConfig)
+	unary, err := client.buildConverseInput(parts, req)
+	require.NoError(t, err)
+	stream, err := client.buildConverseStreamInput(parts, req)
+	require.NoError(t, err)
+	require.NotNil(t, unary.OutputConfig)
+	require.NotNil(t, unary.OutputConfig.TextFormat)
+	assert.Equal(t, brtypes.OutputFormatTypeJsonSchema, unary.OutputConfig.TextFormat.Type)
+	assert.Equal(t, "low", aws.ToString(unary.OutputConfig.Effort))
+	assert.Equal(t, unary.OutputConfig, stream.OutputConfig)
 }
 
 // TestCompleteAnthropicStructuredOutputReifiesToolCall proves the adapter turns

@@ -267,15 +267,7 @@ func (r *Runtime) ExecuteWorkflow(wfCtx engine.WorkflowContext, input *RunInput)
 	// the run loop; the terminal RunCompleted event must carry the run-scoped
 	// labels as provided at start, so capture them before the loop runs.
 	textOnly := input.Policy != nil && input.Policy.TextOnly
-	input.Labels = cloneLabels(input.Labels)
-	if textOnly && input.Labels == nil {
-		input.Labels = make(map[string]string)
-	}
-	if textOnly {
-		input.Labels["runtime.text_only"] = "true"
-	} else {
-		delete(input.Labels, "runtime.text_only")
-	}
+	input.Labels = agentStartLabels(input.Labels, textOnly)
 	startLabels = cloneLabels(input.Labels)
 	predecessorRunID := ""
 	if checkpoint != nil {
@@ -707,4 +699,19 @@ func (r *Runtime) newRunLoopWithState(
 		toolOpts,
 	)
 	return loop, nil
+}
+
+// agentStartLabels derives the run-scoped start labels recorded in RunStarted
+// for an Agent workflow by setting or clearing runtime.text_only.
+func agentStartLabels(labels map[string]string, textOnly bool) map[string]string {
+	out := cloneLabels(labels)
+	if textOnly && out == nil {
+		out = make(map[string]string)
+	}
+	if textOnly {
+		out["runtime.text_only"] = "true"
+	} else {
+		delete(out, "runtime.text_only")
+	}
+	return out
 }

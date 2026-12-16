@@ -108,6 +108,10 @@ func modelInvocationRecovery(recovery pendingModelRecovery) *ModelInvocationReco
 // records an activity result or schedules its replacement.
 func cloneModelInvocationRecovery(recovery *ModelInvocationRecovery) *ModelInvocationRecovery {
 	result := *recovery
+	if recovery.ContextWindowNewestTurnBytes != nil {
+		ceiling := *recovery.ContextWindowNewestTurnBytes
+		result.ContextWindowNewestTurnBytes = &ceiling
+	}
 	if recovery.ToolInput != nil {
 		input := *recovery.ToolInput
 		input.Calls = slices.Clone(input.Calls)
@@ -155,6 +159,14 @@ func validateModelInvocationRecovery(recovery *ModelInvocationRecovery) error {
 	}
 	if variants != 1 {
 		return errors.New("model-invocation recovery requires exactly one recovery variant")
+	}
+	if recovery.ContextWindowNewestTurnBytes != nil {
+		if !recovery.ContextWindow {
+			return errors.New("context-window newest-turn byte ceiling requires context-window recovery")
+		}
+		if *recovery.ContextWindowNewestTurnBytes < 0 {
+			return errors.New("context-window newest-turn byte ceiling cannot be negative")
+		}
 	}
 	if !utf8.ValidString(recovery.UnadvertisedToolName) {
 		return errors.New("model-invocation recovery name requires valid UTF-8")

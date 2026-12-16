@@ -75,7 +75,7 @@ func TestCompressReusedSummaryCountsActualDestinationRequest(t *testing.T) {
 	request.Tools = fitTools()
 	request.MaxTokens = 777
 	request.Temperature = 0.25
-	request.Thinking = &model.ThinkingOptions{Enable: true, BudgetTokens: 400}
+	request.Thinking = &model.ThinkingOptions{Effort: model.ThinkingEffortHigh, Summaries: true}
 	request.Cache = &model.CacheOptions{AfterSystem: true, AfterTools: true}
 	var counted []*model.Request
 	counter := historyCounterFunc(func(_ context.Context, actual *model.Request) (model.TokenCount, error) {

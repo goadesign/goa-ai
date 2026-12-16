@@ -166,7 +166,11 @@ func (r *Runtime) continuationActionsForHistory(ctx context.Context, input *reso
 	if err != nil {
 		return nil, err
 	}
-	return catalog.continuationActions(ctx, input, outputs)
+	actions, err = catalog.continuationActions(ctx, input, outputs)
+	if err != nil {
+		return nil, err
+	}
+	return filterCompactedContinuationActions(actions, input.Messages), nil
 }
 
 // bindContinuationCandidates applies the same provider and policy selection to

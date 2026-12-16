@@ -161,6 +161,9 @@ You are an agentic systems engineer. Optimize for elegance, strong contracts, co
   - Use `PlannerContext.ModelClient(id)` / `input.Agent.ModelClient(id)` and
     either pass its `ValidatedStream` to `planner.ConsumeStream` or drain it
     yourself.
+- Apply `RunPolicy.Thinking` only through `PlannerModelClient` when
+  `Request.Thinking` is nil. Calls through `ModelClient`, typed completions,
+  and history summaries use their own requests.
 - Register agent-as-tool toolsets with `agenttools.NewRegistration(...)` and runtime-owned options. You may set per-tool or shared text/template content, but never both text and template for the same tool.
 - If no prompt override is provided, the runtime builds the default prompt from the optional system prompt plus the tool payload. Validate custom templates with `runtime.ValidateAgentToolTemplates`; templates compile with `missingkey=error`.
 - Agent-as-tool runs as child workflows through `ExecuteAgentChild`. The child

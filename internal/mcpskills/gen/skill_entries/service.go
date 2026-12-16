@@ -1054,86 +1054,86 @@ func checkSkillEntryValue(in *SkillEntry) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkSkillEntrySkillEntryValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkSkillEntrySkillEntryValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkSkillEntrySkillEntryValue checks one generated value on the active path.
-func checkSkillEntrySkillEntryValue(in *SkillEntry, field string, active map[any]bool) error {
+// checkSkillEntrySkillEntryValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkSkillEntrySkillEntryValue(in *SkillEntry, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.URI)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "uri", false))
+			return generatedJSONChildPath("", "uri", false), fmt.Errorf("invalid UTF-8")
 		}
 		if len(in.Frontmatter) != 0 {
 			if _, err := readStrictJSON(in.Frontmatter); err != nil {
-				return fmt.Errorf("%s: invalid raw JSON: %w", generatedJSONChildPath(field, "frontmatter", false), err)
+				return generatedJSONChildPath("", "frontmatter", false), fmt.Errorf("invalid raw JSON: %w", err)
 			}
 		}
 		if branch1, ok := in.Resources.AsManifest(); ok {
 			_ = branch1
-			if err := checkSkillEntrySkillResourcesManifestValue(branch1, generatedJSONChildPath(field, "resources", false), active); err != nil {
-				return err
+			if suffix, err := checkSkillEntrySkillResourcesManifestValue(branch1, active); err != nil {
+				return generatedJSONChildPath("", "resources", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Resources.AsDynamic(); ok {
 			_ = branch1
-			if err := checkSkillEntrySkillResourcesDynamicValue(branch1, generatedJSONChildPath(field, "resources", false), active); err != nil {
-				return err
+			if suffix, err := checkSkillEntrySkillResourcesDynamicValue(branch1, active); err != nil {
+				return generatedJSONChildPath("", "resources", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkSkillEntrySkillResourcesManifestValue checks one generated value on the active path.
-func checkSkillEntrySkillResourcesManifestValue(in SkillResourcesBranchManifest, field string, active map[any]bool) error {
+// checkSkillEntrySkillResourcesManifestValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkSkillEntrySkillResourcesManifestValue(in SkillResourcesBranchManifest, active map[any]bool) (string, error) {
 	for index0, item0 := range in {
 		_ = index0
 		_ = item0
-		if err := checkSkillEntrySkillFileValue(item0, generatedJSONChildPath(field, strconv.Itoa(index0), true), active); err != nil {
-			return err
+		if suffix, err := checkSkillEntrySkillFileValue(item0, active); err != nil {
+			return generatedJSONChildPath("", strconv.Itoa(index0), true) + suffix, err
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkSkillEntrySkillFileValue checks one generated value on the active path.
-func checkSkillEntrySkillFileValue(in *SkillFile, field string, active map[any]bool) error {
+// checkSkillEntrySkillFileValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkSkillEntrySkillFileValue(in *SkillFile, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.URI)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "uri", false))
+			return generatedJSONChildPath("", "uri", false), fmt.Errorf("invalid UTF-8")
 		}
 		if !utf8.ValidString(string(in.Digest)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "digest", false))
+			return generatedJSONChildPath("", "digest", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkSkillEntrySkillResourcesDynamicValue checks one generated value on the active path.
-func checkSkillEntrySkillResourcesDynamicValue(in SkillResourcesBranchDynamic, field string, active map[any]bool) error {
+// checkSkillEntrySkillResourcesDynamicValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkSkillEntrySkillResourcesDynamicValue(in SkillResourcesBranchDynamic, active map[any]bool) (string, error) {
 	if !utf8.ValidString(string(in)) {
-		return fmt.Errorf("%s: invalid UTF-8", field)
+		return "", fmt.Errorf("invalid UTF-8")
 	}
-	return nil
+	return "", nil
 }
 
 // checkSkillFileValue checks text and cycles before conversion.
@@ -1142,8 +1142,8 @@ func checkSkillFileValue(in *SkillFile) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkSkillEntrySkillFileValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkSkillEntrySkillFileValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/openai/openai-go/v3/responses"
@@ -45,7 +46,10 @@ func translateResponse(
 	if err := preflightResponseSnapshot(resp); err != nil {
 		return nil, outputvalidation.New(model.OutputValidationOutputBounds, err)
 	}
-	usage := translateUsage(resp.Usage, chooseModelID(resp.Model, resolvedModelID), resolvedModelClass)
+	usage, err := translateUsage(resp.Usage, chooseModelID(resp.Model, resolvedModelID), resolvedModelClass)
+	if err != nil {
+		return nil, err
+	}
 	reported := openAIResponseUsageReported(resp)
 	observed := openAIResponseUsageObserved(resp)
 	translated := &model.Response{
@@ -54,9 +58,11 @@ func translateResponse(
 		UsageIncomplete: !reported && observed,
 	}
 	var (
-		pendingThinking []model.Part
-		reasoningRaw    []string
-		thinkingIndex   int
+		pendingThinking    []model.Part
+		reasoningRaw       []string
+		thinkingIndex      int
+		skippedPlaceholder bool
+		hasAnswerOrCall    bool
 	)
 	if search != nil {
 		thinkingIndex = search.thinking
@@ -104,6 +110,12 @@ func translateResponse(
 			if err != nil {
 				return nil, err
 			}
+			if len(message.Parts) == 0 {
+				// Keep reasoning in order for the next real output item.
+				skippedPlaceholder = true
+				continue
+			}
+			hasAnswerOrCall = hasAnswerOrCall || len(message.Parts) > len(pendingThinking)
 			appendMessage(message)
 			pendingThinking = nil
 			reasoningRaw = nil
@@ -126,6 +138,7 @@ func translateResponse(
 							actual.Name, actual.Name, actual.Namespace))
 				}
 			}
+			hasAnswerOrCall = true
 			appendMessage(model.Message{
 				Role: model.ConversationRoleAssistant,
 				Parts: []model.Part{model.ToolUsePart{
@@ -148,6 +161,7 @@ func translateResponse(
 			if err := search.record(actual); err != nil {
 				return nil, outputvalidation.New(model.OutputValidationResponseShape, err)
 			}
+			hasAnswerOrCall = true
 		default:
 			return nil, outputvalidation.New(
 				model.OutputValidationResponseShape,
@@ -156,6 +170,13 @@ func translateResponse(
 		}
 	}
 	flushThinking()
+	if skippedPlaceholder && !hasAnswerOrCall && len(translated.Content) > 0 {
+		// Reasoning alone cannot stand in for an empty assistant message.
+		return nil, outputvalidation.New(
+			model.OutputValidationResponseShape,
+			errors.New("openai: response contains only reasoning and empty assistant text"),
+		)
+	}
 	if search != nil {
 		search.thinking = thinkingIndex
 	}
@@ -208,6 +229,8 @@ func openAIOutputLimited(response *responses.Response) bool {
 		response.IncompleteDetails.Reason == openAIMaxOutputTokensReason
 }
 
+// translateAssistantMessage returns no parts for a provider placeholder
+// message. The caller retains any preceding reasoning until real output.
 func translateAssistantMessage(
 	message responses.ResponseOutputMessage,
 	thinking []model.Part,
@@ -218,6 +241,9 @@ func translateAssistantMessage(
 	for _, content := range message.Content {
 		switch actual := content.AsAny().(type) {
 		case responses.ResponseOutputText:
+			if actual.Text == "" && actual.JSON.Text.Valid() && len(actual.Annotations) == 0 {
+				continue
+			}
 			part, err := translateTextContent(actual)
 			if err != nil {
 				return model.Message{}, err
@@ -231,6 +257,9 @@ func translateAssistantMessage(
 				fmt.Errorf("openai: unsupported assistant content item %T", actual),
 			)
 		}
+	}
+	if len(message.Content) > 0 && len(parts) == len(thinking) {
+		return model.Message{}, nil
 	}
 	if len(parts) == 0 {
 		return model.Message{}, outputvalidation.New(
@@ -492,7 +521,7 @@ func openAIResponseUsageObserved(resp *responses.Response) bool {
 // openAIUsageReported reports whether a ResponseUsage block carries explicit
 // input and output token fields (or non-zero counts when constructed directly).
 func openAIUsageReported(usage responses.ResponseUsage) bool {
-	if usage.JSON.InputTokens.Valid() || usage.JSON.OutputTokens.Valid() || usage.JSON.TotalTokens.Valid() {
+	if usage.JSON.InputTokens.Valid() || usage.JSON.OutputTokens.Valid() {
 		return usage.JSON.InputTokens.Valid() && usage.JSON.OutputTokens.Valid()
 	}
 	return usage.InputTokens > 0 && usage.OutputTokens > 0
@@ -506,20 +535,79 @@ func openAIUsageObserved(usage responses.ResponseUsage) bool {
 		usage.JSON.TotalTokens.Valid() ||
 		usage.JSON.InputTokensDetails.Valid() ||
 		usage.JSON.OutputTokensDetails.Valid() ||
-		model.HasObservedTokenCounts(translateUsage(usage, "", ""))
+		usage.InputTokens != 0 ||
+		usage.OutputTokens != 0 ||
+		usage.TotalTokens != 0 ||
+		usage.InputTokensDetails.CachedTokens != 0 ||
+		usage.InputTokensDetails.CacheWriteTokens != 0 ||
+		usage.OutputTokensDetails.ReasoningTokens != 0
 }
 
-func translateUsage(usage responses.ResponseUsage, modelID string, modelClass model.ModelClass) model.TokenUsage {
-	cacheReadTokens := int(usage.InputTokensDetails.CachedTokens)
-	return model.TokenUsage{
-		Model:            modelID,
-		ModelClass:       modelClass,
-		InputTokens:      int(usage.InputTokens),
-		OutputTokens:     int(usage.OutputTokens),
-		TotalTokens:      int(usage.TotalTokens),
-		CacheReadTokens:  cacheReadTokens,
-		CacheWriteTokens: int(usage.InputTokensDetails.CacheWriteTokens),
+// translateUsage maps an OpenAI Responses usage object into model.TokenUsage.
+// OpenAI reports input_tokens inclusive of cached and cache-write input, so
+// standard InputTokens subtracts both cache counts and rejects inconsistent or
+// negative counts instead of clamping. Preserve the upstream total for
+// middleware beneath model.Client.
+func translateUsage(usage responses.ResponseUsage, modelID string, modelClass model.ModelClass) (model.TokenUsage, error) {
+	cached := usage.InputTokensDetails.CachedTokens
+	cacheWrite := usage.InputTokensDetails.CacheWriteTokens
+	reasoning := usage.OutputTokensDetails.ReasoningTokens
+	if usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.TotalTokens < 0 ||
+		cached < 0 || cacheWrite < 0 || reasoning < 0 {
+		return model.TokenUsage{}, outputvalidation.New(
+			model.OutputValidationUsage,
+			errors.New("openai: token usage contains negative counts"),
+		)
 	}
+	if cached > usage.InputTokens || cacheWrite > usage.InputTokens-cached {
+		return model.TokenUsage{}, outputvalidation.New(
+			model.OutputValidationUsage,
+			fmt.Errorf(
+				"openai: cached (%d) and cache_write (%d) tokens exceed input_tokens (%d)",
+				cached,
+				cacheWrite,
+				usage.InputTokens,
+			),
+		)
+	}
+	if reasoning > usage.OutputTokens {
+		return model.TokenUsage{}, outputvalidation.New(
+			model.OutputValidationUsage,
+			fmt.Errorf(
+				"openai: reasoning_tokens (%d) exceed output_tokens (%d)",
+				reasoning,
+				usage.OutputTokens,
+			),
+		)
+	}
+	if usage.InputTokens > math.MaxInt64-usage.OutputTokens {
+		return model.TokenUsage{}, outputvalidation.New(
+			model.OutputValidationUsage,
+			errors.New("openai: total token usage exceeds the supported integer range"),
+		)
+	}
+	categorized := usage.InputTokens + usage.OutputTokens
+	total := usage.TotalTokens
+	if total == 0 {
+		total = categorized
+	}
+	var unclassified int64
+	if !openAIUsageReported(usage) && total > categorized {
+		// OpenAI's total measures the entire response. Count any part it
+		// reported without assigning it to a missing billing category.
+		unclassified = total - categorized
+	}
+	return model.TokenUsage{
+		Model:              modelID,
+		ModelClass:         modelClass,
+		InputTokens:        int(usage.InputTokens - cached - cacheWrite),
+		OutputTokens:       int(usage.OutputTokens),
+		TotalTokens:        int(total),
+		CacheReadTokens:    int(cached),
+		CacheWriteTokens:   int(cacheWrite),
+		ReasoningTokens:    int(reasoning),
+		UnclassifiedTokens: int(unclassified),
+	}, nil
 }
 
 func chooseModelID(providerModel, resolvedModelID string) string {

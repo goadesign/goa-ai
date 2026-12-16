@@ -2,7 +2,6 @@ package transcript
 
 import (
 	"fmt"
-	"strings"
 
 	"goa.design/goa-ai/runtime/agent/model"
 )
@@ -115,44 +114,6 @@ func ValidatePlannerTranscript(messages []*model.Message) error {
 	return nil
 }
 
-// ValidateBedrock verifies Bedrock-specific representability constraints.
-// Callers own canonical transcript validation before they invoke provider
-// adapters.
-func ValidateBedrock(messages []*model.Message, thinkingEnabled bool) error {
-	if !thinkingEnabled {
-		return nil
-	}
-	for i, msg := range messages {
-		if msg == nil || msg.Role != model.ConversationRoleAssistant || !messageHasToolUse(msg) {
-			continue
-		}
-		if len(msg.Parts) == 0 {
-			return fmt.Errorf("bedrock: assistant message[%d] is empty where tool_use present", i)
-		}
-		if _, ok := msg.Parts[0].(model.ThinkingPart); !ok {
-			return fmt.Errorf(
-				"bedrock: assistant message[%d] with tool_use must start with thinking (parts: %s)",
-				i,
-				summarizeParts(msg.Parts),
-			)
-		}
-	}
-	return nil
-}
-
-// messageHasToolUse reports whether the message declares any tool_use parts.
-func messageHasToolUse(msg *model.Message) bool {
-	if msg == nil {
-		return false
-	}
-	for _, part := range msg.Parts {
-		if _, ok := part.(model.ToolUsePart); ok {
-			return true
-		}
-	}
-	return false
-}
-
 // toolUseIDs returns the number of tool_use parts plus their distinct IDs.
 func toolUseIDs(parts []model.Part) (int, map[string]struct{}) {
 	ids := make(map[string]struct{})
@@ -187,26 +148,4 @@ func toolResultIDs(parts []model.Part) (int, map[string]struct{}) {
 		}
 	}
 	return count, ids
-}
-
-// summarizeParts returns provider-neutral part names for validation errors.
-func summarizeParts(parts []model.Part) string {
-	names := make([]string, len(parts))
-	for i, part := range parts {
-		switch part.(type) {
-		case model.ThinkingPart:
-			names[i] = "thinking"
-		case model.TextPart:
-			names[i] = "text"
-		case model.CitationsPart:
-			names[i] = "citations"
-		case model.ToolUsePart:
-			names[i] = "tool_use"
-		case model.ToolResultPart:
-			names[i] = "tool_result"
-		default:
-			names[i] = fmt.Sprintf("%T", part)
-		}
-	}
-	return "[" + strings.Join(names, ", ") + "]"
 }

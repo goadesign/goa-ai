@@ -542,6 +542,40 @@ func TestExactWorkflowIDRetryReturnsFreshOutput(t *testing.T) {
 	require.NotSame(t, first, second)
 }
 
+func TestAttachWorkflowChecksDigestAndMissingMemo(t *testing.T) {
+	implementation := New().(*eng)
+	require.NoError(t, implementation.RegisterWorkflow(t.Context(), engine.WorkflowDefinition{
+		Name: "workflow",
+		Handler: func(engine.WorkflowContext, *api.RunInput) (*api.RunOutput, error) {
+			return mutableWorkflowOutput("run"), nil
+		},
+	}))
+	request := engine.WorkflowStartRequest{
+		ID: "run", Workflow: "workflow", TaskQueue: "test.queue",
+		Input: &api.RunInput{Subject: genrunidentity.RunSubject{Executor: genrunidentity.NewRunExecutorAgent("test.agent")}, RunID: "run"},
+	}
+	original, err := implementation.StartWorkflow(t.Context(), request)
+	require.NoError(t, err)
+	completion, err := implementation.QueryRunCompletion(t.Context(), "run")
+	require.NoError(t, err)
+
+	attached, err := implementation.AttachWorkflow(t.Context(), "run", completion.StartRequestDigest)
+	require.NoError(t, err)
+	require.Same(t, original, attached)
+
+	_, err = implementation.AttachWorkflow(t.Context(), "run", [32]byte{9})
+	require.ErrorIs(t, err, engine.ErrWorkflowStartConflict)
+
+	_, err = implementation.AttachWorkflow(t.Context(), "missing", completion.StartRequestDigest)
+	require.ErrorIs(t, err, engine.ErrWorkflowNotFound)
+
+	implementation.mu.Lock()
+	implementation.recipes["run"] = acceptedWorkflowRecipe{}
+	implementation.mu.Unlock()
+	_, err = implementation.AttachWorkflow(t.Context(), "run", [32]byte{})
+	require.ErrorContains(t, err, "accepted request digest is missing")
+}
+
 func TestChildWorkflowHandleGetReturnsFreshOutput(t *testing.T) {
 	implementation := New().(*eng)
 	childOutput := mutableWorkflowOutput("child")

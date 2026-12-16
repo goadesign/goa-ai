@@ -318,66 +318,66 @@ func checkRunSubjectValue(in *RunSubject) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkRunSubjectRunSubjectValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkRunSubjectRunSubjectValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkRunSubjectRunSubjectValue checks one generated value on the active path.
-func checkRunSubjectRunSubjectValue(in *RunSubject, field string, active map[any]bool) error {
+// checkRunSubjectRunSubjectValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkRunSubjectRunSubjectValue(in *RunSubject, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if branch1, ok := in.Executor.AsAgent(); ok {
 			_ = branch1
-			if err := checkRunSubjectRunExecutorAgentValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "executor", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkRunSubjectRunExecutorAgentValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "executor", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Executor.AsServiceTool(); ok {
 			_ = branch1
-			if err := checkRunSubjectServiceToolSubjectValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "executor", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkRunSubjectServiceToolSubjectValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "executor", false), "value", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkRunSubjectRunExecutorAgentValue checks one generated value on the active path.
-func checkRunSubjectRunExecutorAgentValue(in RunExecutorBranchAgent, field string, active map[any]bool) error {
+// checkRunSubjectRunExecutorAgentValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkRunSubjectRunExecutorAgentValue(in RunExecutorBranchAgent, active map[any]bool) (string, error) {
 	if !utf8.ValidString(string(in)) {
-		return fmt.Errorf("%s: invalid UTF-8", field)
+		return "", fmt.Errorf("invalid UTF-8")
 	}
-	return nil
+	return "", nil
 }
 
-// checkRunSubjectServiceToolSubjectValue checks one generated value on the active path.
-func checkRunSubjectServiceToolSubjectValue(in *ServiceToolSubject, field string, active map[any]bool) error {
+// checkRunSubjectServiceToolSubjectValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkRunSubjectServiceToolSubjectValue(in *ServiceToolSubject, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.Registry)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "registry", false))
+			return generatedJSONChildPath("", "registry", false), fmt.Errorf("invalid UTF-8")
 		}
 		if !utf8.ValidString(string(in.Tool)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "tool", false))
+			return generatedJSONChildPath("", "tool", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkServiceToolSubjectValue checks text and cycles before conversion.
@@ -386,8 +386,8 @@ func checkServiceToolSubjectValue(in *ServiceToolSubject) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkRunSubjectServiceToolSubjectValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkRunSubjectServiceToolSubjectValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }

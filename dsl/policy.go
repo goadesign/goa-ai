@@ -22,6 +22,7 @@ import (
 //   - OnMissingFields to configure validation behavior
 //   - History to configure how conversation history is truncated or compressed
 //   - Cache to configure prompt caching hints for supported providers
+//   - Thinking to set how much reasoning the agent's planner model calls request
 //
 // Example:
 //

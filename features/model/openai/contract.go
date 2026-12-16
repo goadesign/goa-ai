@@ -30,12 +30,13 @@
 //     before inference. Direct OpenAI supports both methods.
 //   - Cache-bearing requests and explicit cache checkpoints fail fast; the
 //     adapter does not silently drop unsupported cache semantics.
-//   - Enabled thinking uses the configured ThinkingEffort. Disabled thinking
-//     sends DisabledThinkingEffort only when configured; absent thinking always
-//     leaves the effort unspecified. These options apply to every model routed
-//     through the client; unsupported model settings remain provider errors.
-//     Enabled budgeted or interleaved thinking requests fail fast instead of
-//     being heuristically remapped.
+//   - Absent Request.Thinking and ThinkingEffortDefault without Summaries omit
+//     reasoning controls so the provider applies its own default. Explicit
+//     efforts (none, minimal, low, medium, high, xhigh, max) map to the
+//     matching reasoning.effort, and Summaries adds reasoning.summary:"auto".
+//     Unsupported model settings remain provider errors. Request temperature
+//     is rejected when reasoning is requested (minimal..max or Summaries), and
+//     a configured default temperature is omitted then.
 //   - Direct OpenAI counting remains unsupported. Bedrock estimates the fully
 //     prepared SDK request's byte size locally, including encrypted reasoning,
 //     with Exact=false. This is not a native count or a guaranteed upper bound;

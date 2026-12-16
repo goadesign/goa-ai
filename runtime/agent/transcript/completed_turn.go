@@ -43,6 +43,7 @@ func WithoutCompletedReasoning(messages []*model.Message) ([]*model.Message, err
 		if err := modelmetadata.WithoutAnthropicReasoning(message.Meta); err != nil {
 			return nil, err
 		}
+		modelmetadata.WithoutVertexReasoning(message.Meta)
 		if len(message.Parts) > 0 || len(message.Meta) > 0 {
 			out = append(out, message)
 		}

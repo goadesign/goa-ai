@@ -111,7 +111,7 @@ func TestTokenEstimatorIncludesReplayedThinking(t *testing.T) {
 				Parts: []Part{ThinkingPart{Text: "thinking-only message"}},
 			},
 		},
-		Thinking: &ThinkingOptions{Enable: true, BudgetTokens: 4096},
+		Thinking: &ThinkingOptions{Effort: ThinkingEffortHigh},
 	}
 	estimator := TokenEstimator{CharactersPerToken: 1, OverheadTokens: 1}
 

@@ -16,9 +16,13 @@ import (
 
 	"goa.design/goa-ai/runtime/agent/api"
 	"goa.design/goa-ai/runtime/agent/model"
+	"goa.design/goa-ai/runtime/agent/transcript"
 )
 
-type preparedHistoryKey struct{}
+type (
+	preparedHistoryKey         struct{}
+	preparedNewestTurnBytesKey struct{}
+)
 
 // prepareRequestHistory admits reusable context only for the exact source and
 // positions seen before. A different valid request still uses its normal policy.
@@ -49,15 +53,11 @@ func prepareRequestHistory(ctx context.Context, req *model.Request, counter mode
 		if err != nil {
 			return ctx, nil, fmt.Errorf("invalid history summary: %w", err)
 		}
-		want, err := json.Marshal(expected)
+		matched, _, err := summaryMessagesMatchOrCompactedNewest(req.Messages, expected, result.Messages)
 		if err != nil {
 			return ctx, nil, err
 		}
-		got, err := json.Marshal(result.Messages)
-		if err != nil {
-			return ctx, nil, err
-		}
-		if !bytes.Equal(want, got) {
+		if !matched {
 			return ctx, nil, errors.New("history policy messages do not match its declared summary replacement")
 		}
 		source, positions, _, err := historySourceHashes(req.Messages, result.Summary.SourceMessages)
@@ -81,7 +81,28 @@ func prepareRequestHistory(ctx context.Context, req *model.Request, counter mode
 			}
 		}
 	}
-	return context.WithValue(ctx, preparedHistoryKey{}, candidate), result.Messages, nil
+	ctx = context.WithValue(ctx, preparedHistoryKey{}, candidate)
+	ctx = context.WithValue(ctx, preparedNewestTurnBytesKey{}, preparedNewestTurnBytes(req.Messages, result.Messages))
+	return ctx, result.Messages, nil
+}
+
+func preparedNewestTurnBytes(requestMessages, preparedMessages []*model.Message) *int {
+	reqTurns := parseTurns(requestMessages[systemPrefixEnd(requestMessages):])
+	if len(reqTurns) == 0 {
+		return nil
+	}
+	newestLen := len(reqTurns[len(reqTurns)-1].messages)
+	if newestLen <= 0 || newestLen > len(preparedMessages) {
+		return nil
+	}
+	if _, hasToolResults := effectiveNewestTurnToolResultBytes(reqTurns[len(reqTurns)-1].messages); !hasToolResults {
+		return nil
+	}
+	ceiling, ok := effectiveNewestTurnToolResultBytes(preparedMessages[len(preparedMessages)-newestLen:])
+	if !ok {
+		return nil
+	}
+	return &ceiling
 }
 
 // validateHistoryContext checks durable activity data against the full saved
@@ -154,6 +175,101 @@ func cloneHistoryContext(saved *api.HistoryContext) (*api.HistoryContext, error)
 	owned := *saved
 	owned.Summary.Message = *messages[0]
 	return &owned, nil
+}
+
+// summaryMessagesMatchOrCompactedNewest verifies that actual matches expected
+// byte-for-byte, or matches expected byte-for-byte across the summary and every
+// retained older turn while applying valid ID-preserving ToolResultPart.Content
+// compaction on the newest turn. newestCompacted is true only when at least one
+// ToolResultPart in the newest turn was compacted relative to expected
+// (reducing CompactableToolResultBytes or newly introducing a compaction stub).
+func summaryMessagesMatchOrCompactedNewest(requestMessages, expected, actual []*model.Message) (bool, bool, error) {
+	want, err := json.Marshal(expected)
+	if err != nil {
+		return false, false, err
+	}
+	got, err := json.Marshal(actual)
+	if err != nil {
+		return false, false, err
+	}
+	if bytes.Equal(want, got) {
+		return true, false, nil
+	}
+	if len(expected) != len(actual) {
+		return false, false, nil
+	}
+	systemEnd := systemPrefixEnd(requestMessages)
+	turns := parseTurns(requestMessages[systemEnd:])
+	if len(turns) == 0 {
+		return false, false, nil
+	}
+	newestLen := len(turns[len(turns)-1].messages)
+	if newestLen <= 0 || newestLen > len(expected) {
+		return false, false, nil
+	}
+	prefixLen := len(expected) - newestLen
+	wantPrefix, err := json.Marshal(expected[:prefixLen])
+	if err != nil {
+		return false, false, err
+	}
+	gotPrefix, err := json.Marshal(actual[:prefixLen])
+	if err != nil {
+		return false, false, err
+	}
+	if !bytes.Equal(wantPrefix, gotPrefix) {
+		return false, false, nil
+	}
+	expectedNewest := expected[prefixLen:]
+	actualNewest := actual[prefixLen:]
+	compacted, verifyErr := transcript.VerifyCompactedTurnMessages(expectedNewest, actualNewest)
+	if verifyErr != nil || !compacted {
+		//nolint:nilerr // A structural mismatch means actual is not a valid compaction of expected, not an encoding failure.
+		return false, false, nil
+	}
+	if transcript.CompactableToolResultBytes(actualNewest) >= transcript.CompactableToolResultBytes(expectedNewest) &&
+		!newlyIntroducedTurnCompaction(expectedNewest, actualNewest) {
+		return false, false, nil
+	}
+	return true, true, nil
+}
+
+// newlyIntroducedTurnCompaction reports whether actualNewest introduced a
+// turn_input_budget compaction object on at least one successful ToolResultPart
+// that was not already compacted in expectedNewest.
+func newlyIntroducedTurnCompaction(expectedNewest, actualNewest []*model.Message) bool {
+	for i := range expectedNewest {
+		if expectedNewest[i] == nil || actualNewest[i] == nil {
+			continue
+		}
+		for j := range expectedNewest[i].Parts {
+			origTR, origOK := expectedNewest[i].Parts[j].(model.ToolResultPart)
+			candTR, candOK := actualNewest[i].Parts[j].(model.ToolResultPart)
+			if !origOK || !candOK || origTR.IsError || candTR.IsError {
+				continue
+			}
+			if !isCompactedToolResultContent(origTR.Content) && isCompactedToolResultContent(candTR.Content) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isCompactedToolResultContent(content any) bool {
+	if content == nil {
+		return false
+	}
+	raw, err := json.Marshal(content)
+	if err != nil {
+		return false
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return false
+	}
+	compacted, _ := obj["compacted"].(bool)
+	reason, _ := obj["reason"].(string)
+	return compacted && reason == transcript.ToolResultCompactedReasonTurnInputBudget
 }
 
 // exportHistoryContext uses the journal's existing response selection. A helper

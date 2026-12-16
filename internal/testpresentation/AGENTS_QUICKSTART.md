@@ -297,10 +297,14 @@ cfg := <agentpkg>.<AgentConfig>{Planner: myPlanner}
 * **`records.records`** 
 * **Tool: `records.erase`**
 * *Erase selected records after confirmation.*
+  * Requires confirmation before it runs
 * **Tool: `records.read`**
 * *Read a bounded record count.*
+  * Server data: `record.card`
 * **Tool: `records.show`**
 * *Show an interactive record chart.*
+  * Excluded from text-only runs: running it requires a UI
+* Exact input schemas for this agent, including `BindField` and lookup variants: `gen/records/agents/reader/specs/tool_schemas.json` (`input_binding`).
 * **Tools this agent EXPORTS for others to use:**
 * *This agent does not export any toolsets.*
 </details>

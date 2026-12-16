@@ -20,9 +20,11 @@ type (
 // ErrRequestByteCapacity reports that the complete request exceeds a known local
 // byte allowance, measured before remote inference dispatch. It is a terminal
 // RequestValidationError; adapters may wrap it to include the measured size.
-// History compression may select fewer optional older turns, but cannot discard
-// the newest turn or required summary evidence. Do not infer this error from
-// image presence, token counts, remote status codes, or unknown provider limits.
+// History compression may select fewer optional older turns and compact
+// successful ToolResultPart.Content payloads in request-scoped copies, without
+// discarding the newest turn or required summary evidence. Do not infer this
+// error from image presence, token counts, remote status codes, or unknown
+// provider limits.
 var ErrRequestByteCapacity = NewRequestValidationError(errors.New("model request exceeds local byte allowance"))
 
 // NewRequestValidationError marks a known local model-request rejection. cause

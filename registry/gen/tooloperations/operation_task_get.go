@@ -780,115 +780,115 @@ func checkToolOperationExecutionContinuationValue(in *ToolOperationExecutionCont
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkToolOperationExecutionContinuationToolOperationExecutionContinuationValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkToolOperationExecutionContinuationToolOperationExecutionContinuationValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkToolOperationExecutionContinuationToolOperationExecutionContinuationValue checks one generated value on the active path.
-func checkToolOperationExecutionContinuationToolOperationExecutionContinuationValue(in *ToolOperationExecutionContinuation, field string, active map[any]bool) error {
+// checkToolOperationExecutionContinuationToolOperationExecutionContinuationValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkToolOperationExecutionContinuationToolOperationExecutionContinuationValue(in *ToolOperationExecutionContinuation, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if branch1, ok := in.Operation.AsInput(); ok {
 			_ = branch1
-			if err := checkToolOperationExecutionContinuationToolOperationInputContinuationValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "operation", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkToolOperationExecutionContinuationToolOperationInputContinuationValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "operation", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Operation.AsTaskGet(); ok {
 			_ = branch1
-			if err := checkToolOperationExecutionContinuationoperationTaskGetValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "operation", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkToolOperationExecutionContinuationoperationTaskGetValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "operation", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Operation.AsTaskUpdate(); ok {
 			_ = branch1
-			if err := checkToolOperationExecutionContinuationToolOperationTaskAnswersValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "operation", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkToolOperationExecutionContinuationToolOperationTaskAnswersValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "operation", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Operation.AsTaskCancel(); ok {
 			_ = branch1
-			if err := checkToolOperationExecutionContinuationoperationTaskCancelValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "operation", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkToolOperationExecutionContinuationoperationTaskCancelValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "operation", false), "value", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkToolOperationExecutionContinuationToolOperationInputContinuationValue checks one generated value on the active path.
-func checkToolOperationExecutionContinuationToolOperationInputContinuationValue(in *ToolOperationInputContinuation, field string, active map[any]bool) error {
+// checkToolOperationExecutionContinuationToolOperationInputContinuationValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkToolOperationExecutionContinuationToolOperationInputContinuationValue(in *ToolOperationInputContinuation, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if in.State != nil {
 			if !utf8.ValidString(string(*in.State)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "state", false))
+				return generatedJSONChildPath("", "state", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		for key1, item1 := range in.Responses {
 			_ = item1
 			if !utf8.ValidString(string(key1)) {
-				return fmt.Errorf("%s: invalid UTF-8 map key", generatedJSONChildPath(field, "responses", false))
+				return generatedJSONChildPath("", "responses", false), fmt.Errorf("invalid UTF-8 map key")
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkToolOperationExecutionContinuationoperationTaskGetValue checks one generated value on the active path.
-func checkToolOperationExecutionContinuationoperationTaskGetValue(in OperationBranchTaskGet, field string, active map[any]bool) error {
+// checkToolOperationExecutionContinuationoperationTaskGetValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkToolOperationExecutionContinuationoperationTaskGetValue(in OperationBranchTaskGet, active map[any]bool) (string, error) {
 	if !utf8.ValidString(string(in)) {
-		return fmt.Errorf("%s: invalid UTF-8", field)
+		return "", fmt.Errorf("invalid UTF-8")
 	}
-	return nil
+	return "", nil
 }
 
-// checkToolOperationExecutionContinuationToolOperationTaskAnswersValue checks one generated value on the active path.
-func checkToolOperationExecutionContinuationToolOperationTaskAnswersValue(in *ToolOperationTaskAnswers, field string, active map[any]bool) error {
+// checkToolOperationExecutionContinuationToolOperationTaskAnswersValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkToolOperationExecutionContinuationToolOperationTaskAnswersValue(in *ToolOperationTaskAnswers, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.TaskID)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "task_id", false))
+			return generatedJSONChildPath("", "task_id", false), fmt.Errorf("invalid UTF-8")
 		}
 		for key1, item1 := range in.Responses {
 			_ = item1
 			if !utf8.ValidString(string(key1)) {
-				return fmt.Errorf("%s: invalid UTF-8 map key", generatedJSONChildPath(field, "responses", false))
+				return generatedJSONChildPath("", "responses", false), fmt.Errorf("invalid UTF-8 map key")
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkToolOperationExecutionContinuationoperationTaskCancelValue checks one generated value on the active path.
-func checkToolOperationExecutionContinuationoperationTaskCancelValue(in OperationBranchTaskCancel, field string, active map[any]bool) error {
+// checkToolOperationExecutionContinuationoperationTaskCancelValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkToolOperationExecutionContinuationoperationTaskCancelValue(in OperationBranchTaskCancel, active map[any]bool) (string, error) {
 	if !utf8.ValidString(string(in)) {
-		return fmt.Errorf("%s: invalid UTF-8", field)
+		return "", fmt.Errorf("invalid UTF-8")
 	}
-	return nil
+	return "", nil
 }
 
 // checkToolOperationHostRequestValue checks text and cycles before conversion.
@@ -897,28 +897,28 @@ func checkToolOperationHostRequestValue(in *ToolOperationHostRequest) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkToolOperationHostRequestToolOperationHostRequestValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkToolOperationHostRequestToolOperationHostRequestValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkToolOperationHostRequestToolOperationHostRequestValue checks one generated value on the active path.
-func checkToolOperationHostRequestToolOperationHostRequestValue(in *ToolOperationHostRequest, field string, active map[any]bool) error {
+// checkToolOperationHostRequestToolOperationHostRequestValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkToolOperationHostRequestToolOperationHostRequestValue(in *ToolOperationHostRequest, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.Method)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "method", false))
+			return generatedJSONChildPath("", "method", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkToolOperationInputContinuationValue checks text and cycles before conversion.
@@ -927,8 +927,8 @@ func checkToolOperationInputContinuationValue(in *ToolOperationInputContinuation
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkToolOperationExecutionContinuationToolOperationInputContinuationValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkToolOperationExecutionContinuationToolOperationInputContinuationValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
@@ -939,117 +939,117 @@ func checkToolOperationPendingExecutionValue(in *ToolOperationPendingExecution) 
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkToolOperationPendingExecutionToolOperationPendingExecutionValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkToolOperationPendingExecutionToolOperationPendingExecutionValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkToolOperationPendingExecutionToolOperationPendingExecutionValue checks one generated value on the active path.
-func checkToolOperationPendingExecutionToolOperationPendingExecutionValue(in *ToolOperationPendingExecution, field string, active map[any]bool) error {
+// checkToolOperationPendingExecutionToolOperationPendingExecutionValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkToolOperationPendingExecutionToolOperationPendingExecutionValue(in *ToolOperationPendingExecution, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if branch1, ok := in.Outcome.AsInput(); ok {
 			_ = branch1
-			if err := checkToolOperationPendingExecutionToolOperationPendingInputValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "outcome", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkToolOperationPendingExecutionToolOperationPendingInputValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "outcome", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Outcome.AsTaskWait(); ok {
 			_ = branch1
-			if err := checkToolOperationPendingExecutionToolOperationTaskWaitValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "outcome", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkToolOperationPendingExecutionToolOperationTaskWaitValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "outcome", false), "value", false) + suffix, err
 			}
 		}
 		if branch1, ok := in.Outcome.AsTaskInput(); ok {
 			_ = branch1
-			if err := checkToolOperationPendingExecutionToolOperationTaskInputValue(branch1, generatedJSONChildPath(generatedJSONChildPath(field, "outcome", false), "value", false), active); err != nil {
-				return err
+			if suffix, err := checkToolOperationPendingExecutionToolOperationTaskInputValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "outcome", false), "value", false) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkToolOperationPendingExecutionToolOperationPendingInputValue checks one generated value on the active path.
-func checkToolOperationPendingExecutionToolOperationPendingInputValue(in *ToolOperationPendingInput, field string, active map[any]bool) error {
+// checkToolOperationPendingExecutionToolOperationPendingInputValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkToolOperationPendingExecutionToolOperationPendingInputValue(in *ToolOperationPendingInput, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if in.State != nil {
 			if !utf8.ValidString(string(*in.State)) {
-				return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "state", false))
+				return generatedJSONChildPath("", "state", false), fmt.Errorf("invalid UTF-8")
 			}
 		}
 		for key1, item1 := range in.Requests {
 			_ = item1
 			if !utf8.ValidString(string(key1)) {
-				return fmt.Errorf("%s: invalid UTF-8 map key", generatedJSONChildPath(field, "requests", false))
+				return generatedJSONChildPath("", "requests", false), fmt.Errorf("invalid UTF-8 map key")
 			}
-			if err := checkToolOperationHostRequestToolOperationHostRequestValue(item1, generatedJSONChildPath(generatedJSONChildPath(field, "requests", false), string(key1), true), active); err != nil {
-				return err
+			if suffix, err := checkToolOperationHostRequestToolOperationHostRequestValue(item1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "requests", false), string(key1), true) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkToolOperationPendingExecutionToolOperationTaskWaitValue checks one generated value on the active path.
-func checkToolOperationPendingExecutionToolOperationTaskWaitValue(in *ToolOperationTaskWait, field string, active map[any]bool) error {
+// checkToolOperationPendingExecutionToolOperationTaskWaitValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkToolOperationPendingExecutionToolOperationTaskWaitValue(in *ToolOperationTaskWait, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.TaskID)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "task_id", false))
+			return generatedJSONChildPath("", "task_id", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
-// checkToolOperationPendingExecutionToolOperationTaskInputValue checks one generated value on the active path.
-func checkToolOperationPendingExecutionToolOperationTaskInputValue(in *ToolOperationTaskInput, field string, active map[any]bool) error {
+// checkToolOperationPendingExecutionToolOperationTaskInputValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkToolOperationPendingExecutionToolOperationTaskInputValue(in *ToolOperationTaskInput, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.TaskID)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "task_id", false))
+			return generatedJSONChildPath("", "task_id", false), fmt.Errorf("invalid UTF-8")
 		}
 		for key1, item1 := range in.Requests {
 			_ = item1
 			if !utf8.ValidString(string(key1)) {
-				return fmt.Errorf("%s: invalid UTF-8 map key", generatedJSONChildPath(field, "requests", false))
+				return generatedJSONChildPath("", "requests", false), fmt.Errorf("invalid UTF-8 map key")
 			}
-			if err := checkToolOperationHostRequestToolOperationHostRequestValue(item1, generatedJSONChildPath(generatedJSONChildPath(field, "requests", false), string(key1), true), active); err != nil {
-				return err
+			if suffix, err := checkToolOperationHostRequestToolOperationHostRequestValue(item1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "requests", false), string(key1), true) + suffix, err
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkToolOperationPendingInputValue checks text and cycles before conversion.
@@ -1058,8 +1058,8 @@ func checkToolOperationPendingInputValue(in *ToolOperationPendingInput) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkToolOperationPendingExecutionToolOperationPendingInputValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkToolOperationPendingExecutionToolOperationPendingInputValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
@@ -1070,8 +1070,8 @@ func checkToolOperationTaskAnswersValue(in *ToolOperationTaskAnswers) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkToolOperationExecutionContinuationToolOperationTaskAnswersValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkToolOperationExecutionContinuationToolOperationTaskAnswersValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
@@ -1082,8 +1082,8 @@ func checkToolOperationTaskInputValue(in *ToolOperationTaskInput) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkToolOperationPendingExecutionToolOperationTaskInputValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkToolOperationPendingExecutionToolOperationTaskInputValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
@@ -1094,8 +1094,8 @@ func checkToolOperationTaskWaitValue(in *ToolOperationTaskWait) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkToolOperationPendingExecutionToolOperationTaskWaitValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkToolOperationPendingExecutionToolOperationTaskWaitValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }

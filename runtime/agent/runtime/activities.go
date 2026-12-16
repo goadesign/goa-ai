@@ -1770,7 +1770,7 @@ func (r *Runtime) plannerContext(
 		if historyPolicy == nil {
 			return nil, nil, errors.New("context-window recovery requires a history policy")
 		}
-		historyPolicy = requireHistoryCompaction(historyPolicy)
+		historyPolicy = requireHistoryCompaction(historyPolicy, input.ModelInvocationRecovery.ContextWindowNewestTurnBytes)
 	}
 	agentCtx := newAgentContext(agentContextOptions{
 		runContext:          input.RunContext,
@@ -1785,6 +1785,7 @@ func (r *Runtime) plannerContext(
 		events:              events,
 		invocations:         invocations,
 		cache:               reg.Policy.Cache,
+		thinking:            reg.Policy.Thinking,
 		history:             historyPolicy,
 		historyMessages:     historyMessages,
 		historyContext:      historyContext,

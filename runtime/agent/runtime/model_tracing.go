@@ -71,6 +71,24 @@ type (
 	}
 )
 
+// Span attributes that record the thinking choice sent with one model call.
+// They are present only when the request carries ThinkingOptions.
+const (
+	// attrThinkingEffort holds the model.ThinkingEffort sent to the provider.
+	attrThinkingEffort = "goa_ai.request.thinking.effort"
+	// attrThinkingSummaries reports whether readable reasoning was requested.
+	attrThinkingSummaries = "goa_ai.request.thinking.summaries"
+	// attrThinkingSource names who made the choice: thinkingSourceRequest or
+	// thinkingSourceRunPolicy.
+	attrThinkingSource = "goa_ai.request.thinking.source"
+
+	// thinkingSourceRequest marks a choice written on the request by its caller.
+	thinkingSourceRequest = "request"
+	// thinkingSourceRunPolicy marks a choice the runtime copied from the
+	// agent's RunPolicy, whether declared in the design or set at registration.
+	thinkingSourceRunPolicy = "run_policy"
+)
+
 func newTracedClient(inner model.Client, tracer telemetry.Tracer, logger telemetry.Logger, modelID string, genAI telemetry.GenAIContext, captureMessages bool) model.Client {
 	if tracer == nil {
 		tracer = telemetry.NewNoopTracer()
@@ -264,6 +282,8 @@ func (s *tracedStream) ObserveStreamRecv(observation model.StreamObservation) er
 		s.usage.TotalTokens += usage.Usage.TotalTokens
 		s.usage.CacheReadTokens += usage.Usage.CacheReadTokens
 		s.usage.CacheWriteTokens += usage.Usage.CacheWriteTokens
+		s.usage.ReasoningTokens += usage.Usage.ReasoningTokens
+		s.usage.UnclassifiedTokens += usage.Usage.UnclassifiedTokens
 		s.mu.Unlock()
 	}
 	if isFirstGenAIOutputChunk(observation.Chunk.Kind()) {
@@ -324,6 +344,20 @@ func modelSpanAttrs(ctx context.Context, req *model.Request) []attribute.KeyValu
 	if req.MaxTokens > 0 {
 		attrs = append(attrs, telemetry.AttrGenAIRequestMaxTokens.Int(req.MaxTokens))
 	}
+	if req.Thinking != nil {
+		// A request without a thinking choice carries none of these attributes:
+		// the provider then applied its own default.
+		source := thinkingSourceRequest
+		if ctx.Value(thinkingFromPolicyKey{}) != nil {
+			source = thinkingSourceRunPolicy
+		}
+		attrs = append(
+			attrs,
+			attribute.String(attrThinkingEffort, string(req.Thinking.Effort)),
+			attribute.Bool(attrThinkingSummaries, req.Thinking.Summaries),
+			attribute.String(attrThinkingSource, source),
+		)
+	}
 	if len(req.PromptRefs) > 0 {
 		ids := make([]string, len(req.PromptRefs))
 		versions := make([]string, len(req.PromptRefs))
@@ -352,12 +386,16 @@ func modelUsageAttrs(usage model.TokenUsage) []attribute.KeyValue {
 	if usage.Model != "" {
 		attrs = append(attrs, telemetry.AttrGenAIResponseModel.String(usage.Model))
 	}
-	if hasTokenUsageCounts(usage) {
+	input := usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens
+	if input != 0 || usage.OutputTokens != 0 || usage.ReasoningTokens != 0 {
+		// TokenUsage keeps cached input out of InputTokens; the span attribute
+		// counts all input, so the three input counts are added back together.
 		attrs = append(attrs, telemetry.GenAIUsageAttrs(
-			usage.InputTokens,
+			input,
 			usage.OutputTokens,
 			usage.CacheReadTokens,
 			usage.CacheWriteTokens,
+			usage.ReasoningTokens,
 		)...)
 	}
 	return attrs
@@ -437,13 +475,6 @@ func requestedModelName(req *model.Request) string {
 		return string(req.ModelClass)
 	}
 	panic("runtime: model request must set Model or ModelClass for GenAI tracing")
-}
-
-func hasTokenUsageCounts(usage model.TokenUsage) bool {
-	return usage.InputTokens != 0 ||
-		usage.OutputTokens != 0 ||
-		usage.CacheReadTokens != 0 ||
-		usage.CacheWriteTokens != 0
 }
 
 func (s *tracedStream) recordFirstChunk() {

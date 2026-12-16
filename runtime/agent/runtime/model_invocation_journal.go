@@ -31,23 +31,24 @@ type (
 	// modelInvocationCandidate holds one complete model call until the planner
 	// returns the result that selected it.
 	modelInvocationCandidate struct {
-		response                 *model.Response
-		responseEvidence         model.ResponseEvidence
-		summary                  bool
-		usageSeen                bool
-		finished                 bool
-		requestModelClass        model.ModelClass
-		cancel                   context.CancelFunc
-		done                     chan struct{}
-		usage                    model.TokenUsage
-		err                      error
-		rejectedResponseEvidence *model.ResponseEvidence
-		recoveryCorrection       string
-		unadvertisedToolName     string
-		rejectedValidationErr    *model.OutputValidationError
-		rejectedOutputErr        error
-		outcome                  *modelcall.Outcome
-		historyContext           *api.HistoryContext
+		response                  *model.Response
+		responseEvidence          model.ResponseEvidence
+		summary                   bool
+		usageSeen                 bool
+		finished                  bool
+		requestModelClass         model.ModelClass
+		cancel                    context.CancelFunc
+		done                      chan struct{}
+		usage                     model.TokenUsage
+		err                       error
+		rejectedResponseEvidence  *model.ResponseEvidence
+		recoveryCorrection        string
+		unadvertisedToolName      string
+		rejectedValidationErr     *model.OutputValidationError
+		rejectedOutputErr         error
+		outcome                   *modelcall.Outcome
+		historyContext            *api.HistoryContext
+		newestTurnToolResultBytes *int
 	}
 
 	// modelFacingToolCall is the provider transcript identity of a planner
@@ -129,7 +130,10 @@ func (j *modelInvocationJournal) beginModelInvocationWithRole(
 	if j.outputErr != nil {
 		return modelInvocationID{}, j.outputErr
 	}
-	var historyContext *api.HistoryContext
+	var (
+		historyContext  *api.HistoryContext
+		newestTurnBytes *int
+	)
 	if !summary {
 		if value := ctx.Value(preparedHistoryKey{}); value != nil {
 			var ok bool
@@ -138,17 +142,28 @@ func (j *modelInvocationJournal) beginModelInvocationWithRole(
 				return modelInvocationID{}, errors.New("model invocation has invalid prepared history context")
 			}
 		}
+		if value := ctx.Value(preparedNewestTurnBytesKey{}); value != nil {
+			ceiling, ok := value.(*int)
+			if !ok {
+				return modelInvocationID{}, errors.New("model invocation has invalid prepared newest-turn byte ceiling")
+			}
+			if ceiling != nil {
+				copied := *ceiling
+				newestTurnBytes = &copied
+			}
+		}
 	}
 	id := provenance.New()
 	if j.invocations == nil {
 		j.invocations = make(map[modelInvocationID]*modelInvocationCandidate)
 	}
 	j.invocations[id] = &modelInvocationCandidate{
-		summary:           summary,
-		requestModelClass: requestModelClass,
-		cancel:            cancel,
-		done:              make(chan struct{}),
-		historyContext:    historyContext,
+		summary:                   summary,
+		requestModelClass:         requestModelClass,
+		cancel:                    cancel,
+		done:                      make(chan struct{}),
+		historyContext:            historyContext,
+		newestTurnToolResultBytes: newestTurnBytes,
 	}
 	j.order = append(j.order, id)
 	return id, nil
@@ -980,6 +995,92 @@ func (j *modelInvocationJournal) exportUsage() model.TokenUsage {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.usage
+}
+
+// supersededSummaryInvocationLocked reports whether j.order[index] is a
+// finished history-compression summary call that stopped cleanly at
+// contextWindowStopReason or failed strictly with model.ErrRequestByteCapacity
+// before being superseded by a later cleanly completed summary call in the same
+// planner activity. Unrelated auth, network, observer, or provider failures are
+// never treated as superseded. The caller must hold j.mu.
+func (j *modelInvocationJournal) supersededSummaryInvocationLocked(index int) bool {
+	if index < 0 || index >= len(j.order) {
+		return false
+	}
+	candidate := j.invocations[j.order[index]]
+	if !supersededSummaryAttemptEligible(candidate) {
+		return false
+	}
+	for _, laterID := range j.order[index+1:] {
+		if cleanCompletedSummaryCall(j.invocations[laterID]) {
+			return true
+		}
+	}
+	return false
+}
+
+func supersededSummaryAttemptEligible(candidate *modelInvocationCandidate) bool {
+	if candidate == nil || !candidate.summary || !candidate.finished ||
+		candidate.outcome == nil || candidate.rejectedOutputErr != nil {
+		return false
+	}
+	outcome := candidate.outcome
+	if outcome.ValidateFinalized() != nil || !outcome.HasFinalizer || outcome.Incomplete ||
+		outcome.ProviderClose.Err != nil || outcome.Context.Err != nil || outcome.Framework.Err != nil ||
+		!cleanResults(outcome.CompletionObservers) || !cleanResults(outcome.StreamSetupObservers) ||
+		!cleanResults(outcome.CloseObservers) || !cleanResults(outcome.Finishers) ||
+		!cleanResults(outcome.Aborts) || !cleanResults(outcome.Usage) || !cleanResults(outcome.Staging) ||
+		!cleanResults(outcome.ProviderReceives) {
+		return false
+	}
+	for _, results := range outcome.ReceiveObservers {
+		if !cleanResults(results) {
+			return false
+		}
+	}
+	if candidate.response != nil {
+		return candidate.response.StopReason == contextWindowStopReason &&
+			candidate.err == nil &&
+			outcome.Error() == nil &&
+			outcome.ProviderCall.Called &&
+			outcome.ProviderCall.Err == nil &&
+			cleanResults(outcome.Validations)
+	}
+	for _, result := range outcome.Validations {
+		if result.Err != nil {
+			return false
+		}
+	}
+	return outcome.ProviderCall.Called &&
+		outcome.ProviderCall.Err != nil &&
+		onlyRequestByteCapacityError(outcome.ProviderCall.Err)
+}
+
+//nolint:errorlint // Inspect each exact branch so a wrapped join cannot hide a non-byte-capacity error.
+func onlyRequestByteCapacityError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if err == model.ErrRequestByteCapacity {
+		return true
+	}
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		branches := wrapped.Unwrap()
+		if len(branches) == 0 {
+			return false
+		}
+		for _, branch := range branches {
+			if !onlyRequestByteCapacityError(branch) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return onlyRequestByteCapacityError(wrapped.Unwrap())
+	default:
+		return false
+	}
 }
 
 // sealedError reports why provider callbacks can no longer modify the journal.

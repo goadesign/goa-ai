@@ -87,7 +87,7 @@ func TestBedrockImageCountDimensionsAndPerImageLimits(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, test.tokens, count)
 			if test.name == "at patch limit" {
-				raw, err := newProvider(Options{DefaultModel: bedrockTestModel, ThinkingEffort: "medium", transport: &mockTransport{}}, true)
+				raw, err := newProvider(Options{DefaultModel: bedrockTestModel, transport: &mockTransport{}}, true)
 				require.NoError(t, err)
 				request := bedrockTestRequest()
 				part := model.ImagePart{Format: model.ImageFormatPNG, Bytes: encoded.Bytes()}
@@ -200,7 +200,7 @@ func TestBedrockImageCountDefaultPolicyAndMalformedImage(t *testing.T) {
 	require.ErrorContains(t, err, "requires an encoded image data URL")
 	var picture bytes.Buffer
 	require.NoError(t, png.Encode(&picture, image.NewGray(image.Rect(0, 0, 33, 33))))
-	raw, err := newProvider(Options{DefaultModel: "future-vision-model", ThinkingEffort: "medium", transport: &mockTransport{}}, true)
+	raw, err := newProvider(Options{DefaultModel: "future-vision-model", transport: &mockTransport{}}, true)
 	require.NoError(t, err)
 	request := bedrockTestRequest()
 	request.Messages[1].Parts = append(request.Messages[1].Parts, model.ImagePart{Format: model.ImageFormatPNG, Bytes: picture.Bytes()})
@@ -222,7 +222,7 @@ func TestBedrockImageCountIncludesNativeToolResults(t *testing.T) {
 	var encoded bytes.Buffer
 	require.NoError(t, png.Encode(&encoded, image.NewGray(image.Rect(0, 0, 1, 1))))
 	data := base64.StdEncoding.EncodeToString(encoded.Bytes())
-	raw, err := newProvider(Options{DefaultModel: bedrockTestModel, ThinkingEffort: "medium", transport: &mockTransport{}}, true)
+	raw, err := newProvider(Options{DefaultModel: bedrockTestModel, transport: &mockTransport{}}, true)
 	require.NoError(t, err)
 	request := bedrockTestRequest()
 	request.Messages = []*model.Message{

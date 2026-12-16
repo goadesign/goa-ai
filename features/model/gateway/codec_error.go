@@ -35,6 +35,7 @@ const (
 	sentinelRateLimited                 genmodelgateway.GatewayErrorNodeDetailBranchSentinel = "rate_limited"
 	sentinelEmptyStream                 genmodelgateway.GatewayErrorNodeDetailBranchSentinel = "empty_stream"
 	sentinelTokenCountingUnsupported    genmodelgateway.GatewayErrorNodeDetailBranchSentinel = "token_counting_unsupported"
+	sentinelThinkingUnsupported         genmodelgateway.GatewayErrorNodeDetailBranchSentinel = "thinking_unsupported"
 	sentinelRequestByteCapacity         genmodelgateway.GatewayErrorNodeDetailBranchSentinel = "request_byte_capacity"
 	sentinelImageSourceCapacity         genmodelgateway.GatewayErrorNodeDetailBranchSentinel = "image_source_capacity"
 	sentinelContextCanceled             genmodelgateway.GatewayErrorNodeDetailBranchSentinel = "context_canceled"
@@ -594,6 +595,8 @@ func sentinelCode(err error) (genmodelgateway.GatewayErrorNodeDetailBranchSentin
 		return sentinelEmptyStream, true
 	case model.ErrTokenCountingUnsupported:
 		return sentinelTokenCountingUnsupported, true
+	case model.ErrThinkingUnsupported:
+		return sentinelThinkingUnsupported, true
 	case model.ErrRequestByteCapacity:
 		return sentinelRequestByteCapacity, true
 	case model.ErrImageSourceCapacity:
@@ -624,6 +627,8 @@ func fromSentinelCode(code genmodelgateway.GatewayErrorNodeDetailBranchSentinel)
 		return model.ErrEmptyStream
 	case sentinelTokenCountingUnsupported:
 		return model.ErrTokenCountingUnsupported
+	case sentinelThinkingUnsupported:
+		return model.ErrThinkingUnsupported
 	case sentinelRequestByteCapacity:
 		return model.ErrRequestByteCapacity
 	case sentinelImageSourceCapacity:

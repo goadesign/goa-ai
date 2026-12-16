@@ -676,6 +676,9 @@ func validateWorkflowRunInput(input *RunInput) error {
 	if _, isAgent := input.Subject.Executor.AsAgent(); !isAgent {
 		return errors.New("agent workflow requires an Agent run subject")
 	}
+	if len(input.ServiceContract) != 0 {
+		return errors.New("agent workflow cannot include a service contract")
+	}
 	if input.Continuation == nil {
 		if input.Policy != nil {
 			if input.Policy.ProviderRetryBudget < 0 {

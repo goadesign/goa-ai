@@ -377,9 +377,17 @@ func toolCorrectionCandidateForPath(
 			selectedDynamicSegments = dynamicSegments
 			continue
 		}
-		if selected != nil && (selected.JSONType != field.JSONType ||
-			selected.Description != field.Description ||
-			tools.FieldPathString(selected.Path) != tools.FieldPathString(field.Path)) {
+		if tools.IsUnionContainerOf(*selected, field) {
+			copy := field
+			selected = &copy
+			continue
+		}
+		if tools.IsUnionContainerOf(field, *selected) {
+			continue
+		}
+		if !slices.Equal(selected.Path, field.Path) ||
+			selected.JSONType != field.JSONType ||
+			selected.Description != field.Description {
 			return toolCorrectionCandidate{unsupported: true}
 		}
 	}

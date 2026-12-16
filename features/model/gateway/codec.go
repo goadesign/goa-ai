@@ -89,9 +89,8 @@ func toGenRequest(req *model.Request) (*genmodelgateway.ModelRequest, error) {
 	}
 	if req.Thinking != nil {
 		out.Thinking = &genmodelgateway.ThinkingOptions{
-			Enable:       req.Thinking.Enable,
-			Interleaved:  req.Thinking.Interleaved,
-			BudgetTokens: int64(req.Thinking.BudgetTokens),
+			Effort:    string(req.Thinking.Effort),
+			Summaries: req.Thinking.Summaries,
 		}
 	}
 	if req.StructuredOutput != nil {
@@ -210,14 +209,9 @@ func fromGenRequest(in *genmodelgateway.ModelRequest) (*model.Request, error) {
 		}
 	}
 	if in.Thinking != nil {
-		budget, err := int64ToInt(in.Thinking.BudgetTokens, "thinking.budget_tokens")
-		if err != nil {
-			return nil, err
-		}
 		req.Thinking = &model.ThinkingOptions{
-			Enable:       in.Thinking.Enable,
-			Interleaved:  in.Thinking.Interleaved,
-			BudgetTokens: budget,
+			Effort:    model.ThinkingEffort(in.Thinking.Effort),
+			Summaries: in.Thinking.Summaries,
 		}
 	}
 	if in.StructuredOutput != nil {
@@ -825,13 +819,15 @@ func fromGenChunk(in *genmodelgateway.StreamChunk) (model.Chunk, error) {
 // toGenUsage converts model.TokenUsage into its Goa-generated wire representation.
 func toGenUsage(u model.TokenUsage) *genmodelgateway.TokenUsage {
 	return &genmodelgateway.TokenUsage{
-		Model:            u.Model,
-		ModelClass:       string(u.ModelClass),
-		InputTokens:      int64(u.InputTokens),
-		OutputTokens:     int64(u.OutputTokens),
-		TotalTokens:      int64(u.TotalTokens),
-		CacheReadTokens:  int64(u.CacheReadTokens),
-		CacheWriteTokens: int64(u.CacheWriteTokens),
+		Model:              u.Model,
+		ModelClass:         string(u.ModelClass),
+		InputTokens:        int64(u.InputTokens),
+		OutputTokens:       int64(u.OutputTokens),
+		TotalTokens:        int64(u.TotalTokens),
+		CacheReadTokens:    int64(u.CacheReadTokens),
+		CacheWriteTokens:   int64(u.CacheWriteTokens),
+		ReasoningTokens:    int64(u.ReasoningTokens),
+		UnclassifiedTokens: int64(u.UnclassifiedTokens),
 	}
 }
 
@@ -860,14 +856,24 @@ func fromGenUsage(in *genmodelgateway.TokenUsage) (model.TokenUsage, error) {
 	if err != nil {
 		return model.TokenUsage{}, err
 	}
+	reasoning, err := int64ToInt(in.ReasoningTokens, "usage.reasoning_tokens")
+	if err != nil {
+		return model.TokenUsage{}, err
+	}
+	unclassified, err := int64ToInt(in.UnclassifiedTokens, "usage.unclassified_tokens")
+	if err != nil {
+		return model.TokenUsage{}, err
+	}
 	return model.TokenUsage{
-		Model:            in.Model,
-		ModelClass:       model.ModelClass(in.ModelClass),
-		InputTokens:      inTokens,
-		OutputTokens:     outTokens,
-		TotalTokens:      totalTokens,
-		CacheReadTokens:  cacheRead,
-		CacheWriteTokens: cacheWrite,
+		Model:              in.Model,
+		ModelClass:         model.ModelClass(in.ModelClass),
+		InputTokens:        inTokens,
+		OutputTokens:       outTokens,
+		TotalTokens:        totalTokens,
+		CacheReadTokens:    cacheRead,
+		CacheWriteTokens:   cacheWrite,
+		ReasoningTokens:    reasoning,
+		UnclassifiedTokens: unclassified,
 	}, nil
 }
 

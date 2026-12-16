@@ -25,7 +25,10 @@ func TestRegisteredRootTaskInputContinuation(t *testing.T) {
 	var calls uint64
 	backend := registeredRootTestEngine{Engine: engineinmem.New(), execute: func(_ context.Context, input *api.ToolInput) (*api.ToolOutput, error) {
 		assert.Equal(t, *invocation.Invocation, input.Invocation)
-		assert.Equal(t, invocation.Arguments, []byte(input.OriginalArguments))
+		// The activity reads arguments and the contract from the accepted request.
+		assert.Empty(t, input.OriginalArguments)
+		assert.Empty(t, input.Payload)
+		assert.Nil(t, input.Registry)
 		assert.Equal(t, calls, input.ExecutionSequence)
 		calls++
 		if input.ExecutionSequence == 0 {

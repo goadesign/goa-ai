@@ -759,6 +759,9 @@ func (p *anthropicChunkProcessor) Handle(event sdk.MessageStreamEventUnion) erro
 		if ev.Usage.JSON.CacheCreationInputTokens.Valid() {
 			cumulative.CacheWriteTokens = int(ev.Usage.CacheCreationInputTokens)
 		}
+		if ev.Usage.OutputTokensDetails.JSON.ThinkingTokens.Valid() {
+			cumulative.ReasoningTokens = int(ev.Usage.OutputTokensDetails.ThinkingTokens)
+		}
 		cumulative.TotalTokens = cumulative.InputTokens + cumulative.OutputTokens
 		delta, err := subtractAnthropicUsage(cumulative, p.usage)
 		if err != nil {
@@ -877,8 +880,10 @@ func anthropicTerminalEvidence(event sdk.MessageStreamEventUnion) bool {
 	}
 }
 
-// anthropicUsage converts one cumulative Anthropic usage snapshot into the
-// provider-neutral token fields validated by the model stream.
+// anthropicUsage converts one Anthropic usage report into model.TokenUsage.
+// Anthropic already reports the three input counts as disjoint: input_tokens
+// excludes cache reads and cache writes. thinking_tokens is the part of
+// output_tokens spent reasoning, billed whether or not its text is returned.
 func anthropicUsage(usage sdk.Usage) model.TokenUsage {
 	return model.TokenUsage{
 		InputTokens:      int(usage.InputTokens),
@@ -886,6 +891,7 @@ func anthropicUsage(usage sdk.Usage) model.TokenUsage {
 		TotalTokens:      int(usage.InputTokens + usage.OutputTokens),
 		CacheReadTokens:  int(usage.CacheReadInputTokens),
 		CacheWriteTokens: int(usage.CacheCreationInputTokens),
+		ReasoningTokens:  int(usage.OutputTokensDetails.ThinkingTokens),
 	}
 }
 
@@ -907,12 +913,14 @@ func subtractAnthropicUsage(current, previous model.TokenUsage) (model.TokenUsag
 		TotalTokens:      current.TotalTokens - previous.TotalTokens,
 		CacheReadTokens:  current.CacheReadTokens - previous.CacheReadTokens,
 		CacheWriteTokens: current.CacheWriteTokens - previous.CacheWriteTokens,
+		ReasoningTokens:  current.ReasoningTokens - previous.ReasoningTokens,
 	}
 	if delta.InputTokens < 0 ||
 		delta.OutputTokens < 0 ||
 		delta.TotalTokens < 0 ||
 		delta.CacheReadTokens < 0 ||
-		delta.CacheWriteTokens < 0 {
+		delta.CacheWriteTokens < 0 ||
+		delta.ReasoningTokens < 0 {
 		return model.TokenUsage{}, errors.New("anthropic stream: cumulative usage decreased")
 	}
 	return delta, nil

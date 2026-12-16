@@ -213,19 +213,27 @@ When an agent consumes a provider toolset via `Use`, some provider payload field
 
 ```go
 Use(ProviderToolset, func() {
-    BindInput("update_order_shipping",
-        // Hide account_id from the model schema; resolve it at decode time from execution context.
-        BindField("account_id"),
-        // Replace the provider's complex AddressTarget struct with a model-facing AddressKey string.
-        BindField("destination", func() {
-            Lookup(AddressKey, "address_label", "postal_code")
-        }),
-    )
+    // Hide account_id on one tool; resolve it at decode time from application state.
+    BindInput("update_order_shipping", "account_id")
+
+    // Bind region across every tool in ProviderToolset that declares it, exposing
+    // either one string key or a non-empty list of string keys to the model.
+    BindField("region", func() {
+        Lookup(String, "Region key.", func() {
+            MinLength(1)
+            Example("us-east")
+        })
+        MultiLookup(func() {
+            MaxLength(20)
+            Example([]string{"us-east", "eu-west"})
+        })
+    })
 })
 ```
 
-- **Context-Bound Fields (`BindField("field")`)**: Omitted from the model-facing JSON Schema and consumer payload struct. Before the provider tool executes, the generated `ConsumerInputResolver` populates the field from the verified execution context. Every matched tool receives a dedicated `Bind<Tool>Input` installer using its exact Go field type. When all matched tools share an equivalent Go type layout for the bound field, toolset-wide `Bind<Field>Input` and `Bind<Field>SourceInput` convenience wrappers are generated; when tools declare distinct Go types, toolset-wide wrappers are omitted.
-- **Lookup-Bound Fields (`BindField("field", func() { Lookup(keyType, ...) })`)**: Replaced in the model-facing schema with `keyType` (or inlined key attributes). At decode time, the runtime decodes the model's payload into the consumer-specific struct, invokes the registered typed lookup resolver to translate the model's key into the provider's domain type, and constructs the canonical provider payload via generated `InputBindingTransform` helpers (`codegen/agent/consumer_input_*.go`). When `Lookup` omits a description, each key inherits its own provider field description; an explicit lookup description overrides it. Invalid keys produce field-specific correction guidance from this advertised description, without repeating error messages or runtime lookup-table contents. Every matched tool receives a dedicated `Bind<Tool>Lookup` installer using its exact Go field type. When bound field types are uniform across all matched tools, toolset-wide `Bind<Field>Lookup` and `Bind<Field>SourceLookup` convenience wrappers are generated; when types differ, only per-tool lookup installers are emitted.
+- **Context-Bound Fields (`BindInput(tool, fields...)` and `BindField("field")`)**: Omitted from the model-facing JSON Schema and consumer transport struct. Before the provider tool executes, the generated `PrepareInput` closure populates the field from the application's validated bound copy. Every matched tool receives dedicated `Bind<Tool>Input` and `Bind<Tool>SourceInput` installers using its exact Go field type. When all matched tools share an equivalent Go type layout for a `BindField` declaration, toolset-wide `Bind<Field>Input` and `Bind<Field>SourceInput` convenience wrappers are generated; when tools declare distinct Go types, toolset-wide wrappers are omitted.
+- **Lookup-Bound Fields (`BindField("field", func() { Lookup(String, ...) })`)**: Replaced in the model-facing schema with the declared `String` lookup key attribute. At decode time, the generated codec validates the model's payload against the lookup JSON Schema, resolves the model's string key through the caller-supplied `map[string]<FieldType>` lookup table, and constructs the canonical provider payload. When `Lookup` omits a description, each key inherits its own provider field description; an explicit lookup description overrides it. Unknown keys return a structured `invalid_enum_value` validation error listing the sorted allowed keys, and model-facing recovery guidance uses only the advertised field description without leaking runtime lookup-table contents. Every matched tool receives `Bind<Tool>Lookup` and `Bind<Tool>SourceLookup` installers (plus toolset-wide `Bind<Field>Lookup` and `Bind<Field>SourceLookup` when bound field types are uniform).
+- **Multi-Lookup-Bound Fields (`MultiLookup(fn ...func())` alongside `Lookup`)**: When `MultiLookup` is also declared inside `BindField`, generation keeps emitting the static (`Bind<Tool>Input`) and scalar (`Bind<Tool>Lookup`) installers unchanged and additionally emits `Bind<Tool>MultiLookup` / `Bind<Tool>SourceMultiLookup` (plus toolset-wide `Bind<Field>MultiLookup` / `Bind<Field>SourceMultiLookup` when uniform). The multi-lookup installer requires a non-nil `combine func([]<FieldType>) (<FieldType>, error)` callback and advertises a `oneOf` JSON Schema accepting either the scalar `Lookup` string or a non-empty array of `Lookup` strings (`minItems >= 1`, defaulting to `1`). When the model supplies a string, the decoder resolves that key directly; when the model supplies a string slice, the decoder verifies every key against the lookup table, passes freshly decoded copies of the resolved values to `combine`, validates the combined value against the provider field's Goa constraints, and wraps any `combine` or validation failure into a structured `*tools.ValidationError` for model self-correction. Because `combine` may be invoked both during model-output contract validation and during consumer input preparation, `combine` must be pure, deterministic, and safe for concurrent use, and combination constraints should be stated in the advertised `Lookup` or `MultiLookup` `Description`. When `MultiLookup` is omitted, zero multi-lookup types or installers are emitted.
 - **Context-Injected Strings (`Inject`)**: For tool fields that are simple strings fixed at run start (such as `session_id` or `tenant_id`), `Inject("field_name")` hides the field from the model schema and populates it from `run.Context` via `runtime.ToolCallExecutor` interceptors.
 
 ### Presentation, Server Data, and Text-Only Contracts
@@ -273,7 +281,7 @@ Tool("cancel_order", "Cancel an existing customer order", func() {
 When the model invokes a tool with a `Confirmation` policy (or a runtime-registered confirmation rule via `WithToolConfirmation`), the workflow does not execute the tool activity. Instead, it evaluates the confirmation rule against the validated payload:
 
 - If a runtime `ToolConfirmation.Prompt` or `ToolConfirmation.DeniedResult` callback returns an error implementing `planner.ToolFailureProvider`, the runtime refuses the call before prompting. In an agent turn, unconfirmed sibling tool calls still execute, the refused call is recorded as a failed `ToolResult` in original tool-call order without emitting `await_confirmation`, and the workflow resumes the planner directly if no other calls require confirmation. In a direct single-tool operation, the refusal emits scheduled/failed tool events and terminates the operation with the refusal's `ToolError`. Ordinary callback errors that do not implement `planner.ToolFailureProvider` remain fatal workflow errors.
-- Otherwise, the workflow renders `PromptTemplate` (or `Prompt`), publishes an `await_confirmation` event, persists a `goa-ai.run-suspension.v14` checkpoint, and exits the workflow cleanly. When the user approves or denies via `ProvideConfirmation`, a new workflow continuation either executes the tool with the exact checkpointed payload or injects the rendered `DeniedResultTemplate` into the transcript.
+- Otherwise, the workflow renders `PromptTemplate` (or `Prompt`), publishes an `await_confirmation` event, persists a `goa-ai.run-suspension.v15` checkpoint, and exits the workflow cleanly. When the user approves or denies via `ProvideConfirmation`, a new workflow continuation either executes the tool with the exact checkpointed payload or injects the rendered `DeniedResultTemplate` into the transcript.
 
 #### Tool Call and Result Hints (`runtime/agent/runtime/hints`)
 
@@ -331,12 +339,46 @@ Service("documents", func() {
 - **`StartOneShotOperation`**: Starts a stateless, sessionless operation workflow.
 - **`StartToolOperation` / `StartOneShotToolOperation` / `EnsureToolOperationCompletion` / `EnsureOneShotToolOperationCompletion`**: Executes a single registered tool directly through the runtime's durable workflow and activity machinery without invoking a planner model.
 
+A registered service start saves only its selected tool's execution contract in
+`api.RunInput.ServiceContract`: title, argument schema, result schema, bounds,
+confirmation, required labels, and server data schemas. The invocation's service
+target supplies the provider identity. `internal/registrycontract` owns the
+record's encoding and strict decoding, and `runtime/toolregistry/contract`
+compiles its codecs with the same functions it uses for complete declarations.
+Catalog readers never receive the record. Scheduled tool records use the saved
+title as their display hint, and service checkpoints do not repeat the start
+request's arguments. A tool that declares a confirmation must declare a result
+schema, because a denial is encoded as that result.
+
+Service workers also read the complete Registry binding in requests and
+checkpoints written by earlier versions, and such runs keep their original
+activity input, checkpoint, and scheduled record shapes so both worker versions
+can share a service queue. When the engine holds a service start
+accepted before the upgrade, start retries and completion repair rebuild that
+earlier request from the same arguments and accept its digest, so hosts need no
+format option. Recovery never writes a second start: the bundled engines attach
+read-only through `AttachWorkflow`, and other engines recover only a finished
+run. Workers deploy before submitters. This fallback and the earlier
+binding reader are deleted once every pre-upgrade service run and suspended
+checkpoint has finished.
+
+`ValidateOperation`, `ValidateOneShotOperation`, `ValidateToolOperation`, and
+`ValidateOneShotToolOperation` build the request with the same constructor as
+submission. They check the encoded workflow start against the inclusive
+1,048,576-byte engine allowance, and the run-started record against the
+1,000,000-byte run-log allowance and its storage command against the engine
+allowance. Agent operation validation sizes that record with the caller's labels;
+labels added later by provider preparation are outside its reach. Registered service validation also checks the tool-call scheduled
+record and, for a declared confirmation, the suspended output and its storage
+command. Size rejections wrap `engine.PayloadSizeError`. Validation performs no
+provider call, engine start, or storage write.
+
 ### Service-Owned Typed Completions
 
 When a service needs a single, schema-constrained structured output from a model without any tool calls or workflow persistence (for example, generating a concise session title or parsing a natural-language filter into a struct), it declares a `Completion(name, description, func() { Return(ResultType) })` in the DSL (`dsl/completion.go`):
 
 - `codegen/agent` emits `gen/<svc>/completions/` with a canonical JSON Schema and typed `JSONCodec` for `ResultType`.
-- At runtime, `completion.Complete` / `completion.Stream` invokes the model with constrained decoding (`StructuredOutput` schema enforcement) and validates the response through the generated codec before returning the Go struct to the caller. These helpers preserve the caller's thinking choice: absent `Request.Thinking` leaves provider defaults unchanged, while an explicit choice passes through to the provider.
+- At runtime, `completion.Complete` / `completion.Stream` invokes the model with constrained decoding (`StructuredOutput` schema enforcement) and validates the response through the generated codec before returning the Go struct to the caller. These helpers preserve the caller's [per-request thinking choice](docs/runtime.md#thinking-effort).
 - Completion names must be 1–64 ASCII characters matching `^[A-Za-z0-9_-]+$` so they satisfy every model provider's structured-output schema name rules.
 
 ### Composable Prompt Management and Template Registry
@@ -402,6 +444,13 @@ Each turn of an agent workflow invokes the agent's `planner.Planner` implementat
    - `replan`: Removes the failed tool from the next turn's catalog so the model chooses an alternative tool.
    - `finish`: Strips domain tools (preserving only active pagination continuations) and forces the planner to synthesize a final response from the evidence gathered so far.
 
+### Non-Destructive Tool-Result Batch and Turn Compaction
+
+While each individual successful tool result is bounded to `64 KiB` in model-facing transcript state (`transcript.MaxToolResultContentBytes`) and stored untrimmed up to `1 MB` in chunked `ToolResultReceivedEvent` run-log records, large parallel tool batches can exceed run-log delta or model context budgets in aggregate. Goa-AI bounds aggregate successful `ToolResultPart.Content` payloads non-destructively through `runtime/agent/transcript`:
+
+1. **Run-Log Delta Budget (`1,000,000` bytes)**: When a parallel tool batch's `RunLogMessagesAppended` delta exceeds `workflowcodec.MaxRecordPayloadBytes`, `appendUserToolRecordResults` compacts the largest successful `ToolResultPart.Content` values in $O(N)$ linear time via water-filling fair byte shares in a cloned message slice until the delta fits, preserving 1-to-1 `ToolUseID`, `IsError`, `Blocks`, `bounds`, `preview`, scalar summary fields, leading collection items (with `retained_items` truncation counts, or a UTF-8 JSON preview when a single item exceeds the share), and `{"compacted":true,"reason":"turn_input_budget","original_bytes":...}` while leaving `ToolResultReceivedEvent` records untrimmed. The workflow accumulates the union of compacted `ToolUseID`s across rebuild rounds until stable so every compacted result replaces `NextCursor` / `ContinueTool` next-page reminders with current-page compaction guidance, and planning activities drop generated `continue_<hash>` continuation actions whose latest page was compacted so the model recovers omitted items only by re-querying.
+2. **History Compression & Monotonic Context-Window Recovery**: When the newest turn (or `summary + newest`) exceeds `CompressAtMaxInputTokens` or `model.ErrRequestByteCapacity`, `Compress` progressively compacts newest-turn `ToolResultPart.Content` values in at most five bounded `CountTokens` probes per compaction pass (at most two passes when fitting both the newest turn and an added summary) while keeping `HistoryContext` (`HistorySummary`) valid and reusable, and request preparation strips any generated `continue_<hash>` continuation action whose latest page was compacted from `Request.Tools` before sending the request. Historical summary prompts bound quoted successful `ToolResultPart.Content` payloads to `256 KiB` (`4 * transcript.MaxToolResultContentBytes`) and step down locally on `model.ErrRequestByteCapacity` or summary context-window stops without poisoning planner invocation recovery. Forced workflow context-window recovery carries `ContextWindowNewestTurnBytes` across recovery turns so each attempt shrinks strictly below the previous failed attempt's ceiling and terminates once minimal stubs cannot fit.
+
 ### Run Timing and Workflow Continuations
 
 #### Bounded Turn and Workflow Budgets
@@ -411,12 +460,12 @@ Agent runs separate **Workflow Engine timeouts** from **RunPolicy budgets** (`ru
 - `MaxConsecutiveFailedToolCalls`: Maximum consecutive failed tool steps before the runtime halts tool execution and transitions to finalization.
 - `TimeBudget`: Wall-clock budget for active planner and tool execution within a single run segment.
 
-#### Zero-Wait Workflow Suspensions (`goa-ai.run-suspension.v14`)
+#### Zero-Wait Workflow Suspensions (`goa-ai.run-suspension.v15`)
 
 Goa-AI workflows **never** block inside a Temporal workflow awaiting human input (`await_clarification`, `await_confirmation`, or `await_external_tools`). Holding a workflow open across human think-time ties up worker deployment versions and complicates rollouts. Instead:
 
-1. **Suspend & Checkpoint**: When the planner (or confirmation gate) requests external input, the workflow invokes the `runtime.store` activity with the `Suspension` command, which writes an immutable **`goa-ai.run-suspension.v14`** checkpoint document to the session store (`session.Store`), emits the `await_*` stream event followed by `run_stream_end`, and returns from the Temporal workflow function (`COMPLETED` at the Temporal layer, `suspended` in `session.RunMeta`).
-2. **Prepare Continuation**: When the user or external caller supplies input via `ProvideClarification`, `ProvideConfirmation`, or `ProvideToolResults`, the service calls `PrepareContinuation` (`SeedBegin` -> `SeedAppend` -> `SeedPublish` / `PreparationBegin`), validating the supplied response ID and payload against the saved `goa-ai.run-suspension.v14` checkpoint.
+1. **Suspend & Checkpoint**: When the planner (or confirmation gate) requests external input, the workflow invokes the `runtime.store` activity with the `Suspension` command, which writes an immutable **`goa-ai.run-suspension.v15`** checkpoint document to the session store (`session.Store`), emits the `await_*` stream event followed by `run_stream_end`, and returns from the Temporal workflow function (`COMPLETED` at the Temporal layer, `suspended` in `session.RunMeta`).
+2. **Prepare Continuation**: When the user or external caller supplies input via `ProvideClarification`, `ProvideConfirmation`, or `ProvideToolResults`, the service calls `PrepareContinuation` (`SeedBegin` -> `SeedAppend` -> `SeedPublish` / `PreparationBegin`), validating the supplied response ID and payload against the saved `goa-ai.run-suspension.v15` checkpoint.
 3. **Resume on Current Workers**: The runtime launches a fresh Temporal workflow execution for the continuation turn on the currently active `WorkerDeploymentVersion`. The new workflow loads the prior transcript and validated continuation seed from the session store and resumes at `PlanResume`.
 
 #### Cancellation, Relinquishment, and Task Consumer Pending Execution
@@ -445,24 +494,46 @@ Every event emitted during an agent turn flows through the in-process `hooks.Bus
 
 ### Provider Stream Integrity Contract
 
-Streaming model adapters (`features/model/bedrock`, `anthropic`, `openai`, `gemini`, `ollama`) enforce a strict state-machine contract over provider token streams before emitting `model.Chunk` values to the planner (`planner.ConsumeStream` / `PlannerModelClient`):
+Streaming adapters for Anthropic, Bedrock, OpenAI Responses, and Vertex enforce a strict state-machine contract over provider token streams before emitting `model.Chunk` values to the planner (`planner.ConsumeStream` / `PlannerModelClient`):
 
 1. **Complete Tool Call Assembly**: Provider adapters accumulate streamed JSON fragments for `ToolUse` blocks internally and emit a `ChunkTypeToolCall` only when the provider signals block completion and the JSON payload is syntactically complete. Truncated or malformed JSON tool deltas fail the stream immediately rather than reaching the tool decoder.
-2. **Cryptographic Thought Signatures**: When reasoning models (such as Claude 3.7+/4 with extended thinking or Gemini 2.5+ thinking) emit signed thinking blocks, the adapter preserves the exact `ThinkingPart.Signature` and `RedactedThinkingPart` byte payloads. `runtime/agent/transcript` replays these blocks unmodified in subsequent assistant turns so multi-turn tool loops never trigger provider signature-verification errors.
+2. **Cryptographic Thought Signatures**: When a reasoning model returns signed or redacted thinking, the adapter preserves the exact signature and opaque bytes in `ThinkingPart`. Subsequent requests to the same provider replay those blocks so the provider can verify them across tool turns.
 3. **Explicit Stop Reason and Usage Accounting**: Every valid model stream must close with an explicit `ChunkTypeStop` carrying the canonical stop reason (`end_turn`, `tool_use`, `max_tokens`, `content_filtered`) and reconciled token `Usage` (input, output, cache read, and cache write tokens). Premature EOF without a stop chunk is classified as a transport error.
+
+When the OpenAI Responses API returns an explicit empty text block without
+annotations, the adapter omits that placeholder from the reply a caller sees.
+A message containing only placeholders leaves any preceding reasoning with
+the next output. Both streaming and non-streaming completions retain the
+original provider items for visible messages and reasoning so later requests
+can replay them in order. The model client rejects a reply with no remaining
+assistant content. A placeholder-only answer fails even when the provider
+includes reasoning.
 
 ### Model Clients, Adaptive Rate Limiting, and Capability Gates
 
 - **Adaptive Token-Bucket Rate Limiter (`features/model/middleware`)**: `AdaptiveRateLimiter` wraps any `model.Client` with cluster-coordinated (Pulse `rmap`) or process-local AIMD (Additive Increase / Multiplicative Decrease) token budgeting:
   - Before invoking the model, `Reserve` estimates input token cost and acquires capacity from the shared token bucket.
   - When the stream finishes, `Settle` reconciles actual provider-reported token usage against the reservation and adjusts the target TPM (tokens per minute) rate—increasing linearly on sustained throughput and backing off multiplicatively when a provider returns `429 TooManyRequests` / throttling exceptions.
-- **Claude Capability Gates (`features/model/internal/claudecaps`)**: Centralizes model-family capability detection across Anthropic and AWS Bedrock Converse (such as whether the target Claude model version supports interleaved thinking, adaptive thinking budgets, tool-result image blocks, or `AfterTools` prompt cache breakpoints) so adapters fail fast or specialize requests deterministically at construction time.
+- **Claude Capability Gates (`features/model/internal/claudecaps`)**: Anthropic Messages and Bedrock Converse share model detection and thinking translation. The selected model determines the thinking mode, its off setting, and whether the adapter can ask it to reason. Each adapter encodes the result with its provider SDK. The same package owns model checks for capabilities such as structured output and forced tool choice.
+
+### Planner thinking policy
+
+An agent can declare its reasoning choice through `Thinking` in the run policy.
+Code generation carries that choice into registration, where the generated
+configuration can replace it for a deployment. The runtime validates and
+copies the registered policy. When a planner calls `PlannerModelClient`, the
+runtime fills in a nil `Request.Thinking` before history selection so the token
+counter can use the thinking mode for the destination request. The adapter omits
+effort from its counting request and translates the full choice for inference.
+Calls through `ModelClient`, typed completions, and history summaries use the
+thinking choice supplied on their own request. See [thinking effort](docs/runtime.md#thinking-effort)
+for the caller and upgrade contracts.
 
 ### GenAI Observability Contract
 
 `runtime/agent/telemetry` instruments every run, planner turn, model call, and tool execution following the OpenTelemetry Semantic Conventions for Generative AI (`gen_ai.*`):
 - **Span Hierarchy**: `gen_ai.agent.run` (root/child workflow) -> `gen_ai.planner.turn` -> `gen_ai.chat` (model invocation) and `gen_ai.execute_tool` (tool activity or child agent).
-- **Recorded Attributes**: `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.response.finish_reasons`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, and `goa_ai.run_id` / `goa_ai.session_id`.
+- **Recorded Attributes**: `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, the cache read, cache creation, and reasoning usage attributes described in [token usage](docs/runtime.md#token-usage), `gen_ai.response.finish_reasons`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, and `goa_ai.run_id` / `goa_ai.session_id`.
 
 ### Runtime Tracing Error Contract
 
@@ -558,6 +629,14 @@ Per the MCP JSON-RPC 2.0 specification, inbound JSON-RPC **notifications** (mess
 
 ### Generated Server, Adapter, Client, and Transport
 
+Goa plugins that generate additional clients can call `codegen/mcp.ToolContract`
+after MCP prepares the transport. It returns the tool arguments and structured
+result used by the generated adapter, including the selected result view and
+the argument fields available after URL binding and authentication. Filtered
+named arguments and structured results have distinct type identities. The
+contract also reports whether the tool returns a task that the client must
+follow to completion.
+
 Running `goa gen` on an MCP-enabled service produces two coordinated packages:
 1. **`gen/mcp_<service>/`**:
    - `server.go` & `adapter.go`: The `MCPAdapter` implementing the MCP protocol methods by calling your Goa `Service` interface, validating URI templates, and converting results into MCP content blocks (`content_types.go`).
@@ -646,7 +725,7 @@ var _ = Service("assistant", func() {
 
 - **Single-Edge Authorization and Context Propagation**: Validate OAuth bearer tokens, session ownership, and principal privileges at the HTTP/gRPC ingress boundary before calling `StartRun` or `PrepareContinuation`. Pass verified identity and scope identifiers via `run.Context` (`Inject`) or `ConsumerInputResolver` (`BindInput`) so the model can never forge tenant or account identifiers in tool arguments.
 - **Strict Schema and Boundary Rejection**: Never sanitize, coerce, or heuristically rewrite malformed model tool calls. Generated JSON Schemas and Goa codecs reject unknown fields, invalid enum variants, and out-of-range numbers at the boundary before any domain service method is invoked. For an overlong string, correction guidance names the advertised field and includes the schema's maximum, not the submitted string.
-- **Confirmation Gates for Mutating Tools**: Any tool that modifies external state or dispatches irreversible commands should declare a `Confirmation` block so the workflow suspends (`goa-ai.run-suspension.v14`) and requires an explicit, authenticated user `ProvideConfirmation` call bound to the exact checkpointed payload.
+- **Confirmation Gates for Mutating Tools**: Any tool that modifies external state or dispatches irreversible commands should declare a `Confirmation` block so the workflow suspends (`goa-ai.run-suspension.v15`) and requires an explicit, authenticated user `ProvideConfirmation` call bound to the exact checkpointed payload.
 
 ### Private OAuth credential storage
 
@@ -714,4 +793,4 @@ When a non-task Goa service method bound to a tool declares non-fault, non-timeo
 
 Goa-AI unifies **Goa's design-first code generation** with a **durable, production-grade agentic runtime**:
 - **Single Source of Truth**: Services, toolsets, agents, direct operations, typed completions, evaluation suites, and MCP servers are all declared in Goa DSL and compiled into zero-reflection Go packages.
-- **Strong Boundary Contracts**: Model inputs are validated against exact JSON Schemas and generated Goa codecs; human waits use zero-wait `goa-ai.run-suspension.v14` checkpoints; remote tool providers connect over Wire Protocol v15 streams; and real-time session streams (`session/<session_id>`) deliver audience-filtered updates with deterministic `run_stream_end` completion markers.
+- **Strong Boundary Contracts**: Model inputs are validated against exact JSON Schemas and generated Goa codecs; human waits use zero-wait `goa-ai.run-suspension.v15` checkpoints; remote tool providers connect over Wire Protocol v15 streams; and real-time session streams (`session/<session_id>`) deliver audience-filtered updates with deterministic `run_stream_end` completion markers.

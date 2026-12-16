@@ -12,7 +12,6 @@ import (
 	genregistry "goa.design/goa-ai/registry/gen/registry"
 	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/tools"
-	"goa.design/goa-ai/runtime/toolregistry/schema"
 	"goa.design/goa-ai/runtime/toolserverdata"
 )
 
@@ -48,6 +47,9 @@ func Compile(declaration *genregistry.ToolSchema) (tools.ToolSpec, error) {
 	if contract.Kind != "service" && contract.Kind != agentKind {
 		return tools.ToolSpec{}, fmt.Errorf("tool %q requires compiled %s execution", declaration.Name, contract.Kind)
 	}
+	if contract.Confirmation != nil && contract.Result == nil {
+		return tools.ToolSpec{}, fmt.Errorf("tool %q confirmation requires a result schema", declaration.Name)
+	}
 	if contract.ReplanOnTimeout && contract.Kind != agentKind {
 		return tools.ToolSpec{}, fmt.Errorf("tool %q timeout recovery requires an agent tool", declaration.Name)
 	}
@@ -68,7 +70,7 @@ func Compile(declaration *genregistry.ToolSchema) (tools.ToolSpec, error) {
 	if err != nil {
 		return tools.ToolSpec{}, fmt.Errorf("tool %q payload: %w", declaration.Name, err)
 	}
-	executionCodec, err := schema.Codec(declaration.ExecutionPayloadSchema)
+	executionCodec, err := compileExecutionCodec(declaration.Name, declaration.ExecutionPayloadSchema, contract.Bounds, false)
 	if err != nil {
 		return tools.ToolSpec{}, fmt.Errorf("tool %q execution payload: %w", declaration.Name, err)
 	}
@@ -93,20 +95,7 @@ func Compile(declaration *genregistry.ToolSchema) (tools.ToolSpec, error) {
 		if err := search.Validate(); err != nil {
 			return tools.ToolSpec{}, err
 		}
-		cursorField := ""
-		if contract.Bounds != nil && contract.Bounds.Paging != nil {
-			paging := contract.Bounds.Paging
-			if paging.ContinueTool != nil && *paging.ContinueTool == declaration.Name && (paging.SourceTool == nil || *paging.SourceTool == "") {
-				composed, err := schema.PagingComposition(text.ExecutionSchema, paging.CursorField)
-				if err != nil {
-					return tools.ToolSpec{}, fmt.Errorf("tool %q text-only paging execution: %w", spec.Name, err)
-				}
-				if composed {
-					cursorField = paging.CursorField
-				}
-			}
-		}
-		execution, err := compileTextOnlyExecutionCodec(text.ExecutionSchema, cursorField)
+		execution, err := compileExecutionCodec(declaration.Name, text.ExecutionSchema, contract.Bounds, true)
 		if err != nil {
 			return tools.ToolSpec{}, fmt.Errorf("text-only execution schema: %w", err)
 		}
@@ -129,47 +118,17 @@ func Compile(declaration *genregistry.ToolSchema) (tools.ToolSpec, error) {
 		}
 	}
 	if contract.Result != nil {
-		spec.Result, err = compileType(declaration.ResultSchema, contract.Result)
+		result, err := compileResultType(declaration.ResultSchema, contract.Bounds)
 		if err != nil {
 			return tools.ToolSpec{}, fmt.Errorf("tool %q result: %w", declaration.Name, err)
 		}
-		if contract.Bounds != nil {
-			spec.Result.Codec, err = compileBoundedResultCodec(declaration.ResultSchema, contract.Bounds)
-			if err != nil {
-				return tools.ToolSpec{}, fmt.Errorf("tool %q bounded result: %w", declaration.Name, err)
-			}
+		spec.Result, err = compileTypeMetadata(result, contract.Result)
+		if err != nil {
+			return tools.ToolSpec{}, fmt.Errorf("tool %q result: %w", declaration.Name, err)
 		}
 	}
-	if contract.Bounds != nil {
-		spec.Bounds = &tools.BoundsSpec{}
-		if paging := contract.Bounds.Paging; paging != nil {
-			spec.Bounds.Paging = &tools.PagingSpec{
-				RetainedFields:  slices.Clone(paging.RetainedFields),
-				CursorField:     paging.CursorField,
-				NextCursorField: paging.NextCursorField,
-			}
-			if paging.ContinueTool != nil {
-				spec.Bounds.Paging.ContinueTool = tools.Ident(*paging.ContinueTool)
-			}
-			if paging.SourceTool != nil {
-				spec.Bounds.Paging.SourceTool = tools.Ident(*paging.SourceTool)
-			}
-		}
-	}
-	if spec.Bounds != nil && spec.Bounds.Paging != nil && spec.Bounds.Paging.SourceTool == "" && spec.Bounds.Paging.ContinueTool == spec.Name {
-		if _, err := schema.PagingComposition(spec.ExecutionPayloadSchema, spec.Bounds.Paging.CursorField); err != nil {
-			return tools.ToolSpec{}, fmt.Errorf("tool %q paging execution: %w", spec.Name, err)
-		}
-	}
-	if confirmation := contract.Confirmation; confirmation != nil {
-		spec.Confirmation = &tools.ConfirmationSpec{
-			PromptTemplate:       confirmation.PromptTemplate,
-			DeniedResultTemplate: confirmation.DeniedResultTemplate,
-		}
-		if confirmation.Title != nil {
-			spec.Confirmation.Title = *confirmation.Title
-		}
-	}
+	spec.Bounds = compileBounds(contract.Bounds)
+	spec.Confirmation = compileConfirmation(contract.Confirmation)
 	if contract.ResultReminder != nil {
 		spec.ResultReminder = *contract.ResultReminder
 	}
@@ -179,17 +138,14 @@ func Compile(declaration *genregistry.ToolSchema) (tools.ToolSpec, error) {
 			if item == nil {
 				return tools.ToolSpec{}, fmt.Errorf("tool %q server_data[%d]: item is required", declaration.Name, index)
 			}
-			if item.NativeImage && item.Audience != "evidence" {
-				return tools.ToolSpec{}, fmt.Errorf("tool %q native image %q requires evidence audience", declaration.Name, item.Kind)
-			}
-			if _, exists := contracts[item.Kind]; exists {
-				return tools.ToolSpec{}, fmt.Errorf("tool %q repeats server data kind %q", declaration.Name, item.Kind)
-			}
-			dataType, err := compileType(item.Schema, item.Type)
+			dataType, err := contracts.add(item.Kind, item.Audience, item.NativeImage, item.Schema)
 			if err != nil {
 				return tools.ToolSpec{}, fmt.Errorf("tool %q server_data[%d] %q: %w", declaration.Name, index, item.Kind, err)
 			}
-			contracts[item.Kind] = serverDataContract{audience: item.Audience, codec: dataType.Codec}
+			dataType, err = compileTypeMetadata(dataType, item.Type)
+			if err != nil {
+				return tools.ToolSpec{}, fmt.Errorf("tool %q server_data[%d] %q: %w", declaration.Name, index, item.Kind, err)
+			}
 			specItem := &tools.ServerDataSpec{
 				Kind:        item.Kind,
 				Audience:    tools.ServerDataAudience(item.Audience),
@@ -210,16 +166,17 @@ func Compile(declaration *genregistry.ToolSchema) (tools.ToolSpec, error) {
 // type. Null field, branch, and path records return errors because they cannot
 // identify executable metadata. The codec preserves exact JSON numbers.
 func compileType(document []byte, metadata *genregistry.ToolTypeMetadata) (tools.TypeSpec, error) {
-	codec, err := schema.Codec(document)
+	result, err := compileSchemaType(document)
 	if err != nil {
 		return tools.TypeSpec{}, err
 	}
-	result := tools.TypeSpec{
-		Schema:                   slices.Clone(document),
-		SchemaWithoutRootExample: slices.Clone(metadata.SchemaWithoutRootExample),
-		ExampleJSON:              slices.Clone(metadata.ExampleJSON),
-		Codec:                    codec,
-	}
+	return compileTypeMetadata(result, metadata)
+}
+
+// compileTypeMetadata adds catalog fields without changing execution codecs.
+func compileTypeMetadata(result tools.TypeSpec, metadata *genregistry.ToolTypeMetadata) (tools.TypeSpec, error) {
+	result.SchemaWithoutRootExample = slices.Clone(metadata.SchemaWithoutRootExample)
+	result.ExampleJSON = slices.Clone(metadata.ExampleJSON)
 	if metadata.Name != nil {
 		result.Name = *metadata.Name
 	}

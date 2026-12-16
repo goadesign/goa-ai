@@ -1391,7 +1391,7 @@ func TestPlanStartActivityBoundsOversizedStreamUsageModel(t *testing.T) {
 	require.Equal(t, model.TokenUsage{
 		InputTokens:      1,
 		OutputTokens:     2,
-		TotalTokens:      3,
+		TotalTokens:      1 + 2 + 4 + 5,
 		CacheReadTokens:  4,
 		CacheWriteTokens: 5,
 	}, out.Usage)

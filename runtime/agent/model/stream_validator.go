@@ -146,10 +146,26 @@ func (v *streamValidator) accept(chunk Chunk) error {
 	if err != nil {
 		return classifyOutputValidation(OutputValidationResponseShape, err)
 	}
-	if kind, err := validateCanonicalChunkOutput(owned); err != nil {
+	owned, kind, err := v.validateOwnedChunk(owned)
+	if err != nil {
 		return classifyOutputValidation(kind, fmt.Errorf("invalid model chunk: %w", err))
 	}
 	return v.acceptOwned(owned)
+}
+
+// validateOwnedChunk checks raw reported counts before deriving a billed delta.
+// The request owns the logical model class for both validation and output.
+func (v *streamValidator) validateOwnedChunk(chunk Chunk) (Chunk, OutputValidationKind, error) {
+	if usage, ok := chunk.(UsageChunk); ok {
+		v.stampUsageIdentity(&usage.Usage)
+		if err := validateTokenUsage(usage.Usage); err != nil {
+			return usage, OutputValidationUsage, err
+		}
+		usage.Usage.TotalTokens = usage.Usage.canonicalTotal()
+		return usage, "", nil
+	}
+	kind, err := validateCanonicalChunkOutput(chunk)
+	return chunk, kind, err
 }
 
 // acceptOwned validates one chunk whose mutable content belongs to the model
@@ -275,9 +291,7 @@ func (v *streamValidator) acceptOwned(chunk Chunk) error {
 		delete(v.toolDeltaPayloads, actual.ToolCall.ID)
 		v.toolCalls = append(v.toolCalls, snapshotToolCall(actual.ToolCall))
 	case UsageChunk:
-		usage := actual.Usage
-		v.stampUsageIdentity(&usage)
-		accumulated, err := addStreamUsage(v.usage, usage)
+		accumulated, err := addStreamUsage(v.usage, actual.Usage)
 		if err != nil {
 			return classifyOutputValidation(OutputValidationUsage, err)
 		}
@@ -358,8 +372,15 @@ func (v *streamValidator) acceptOwned(chunk Chunk) error {
 }
 
 // finish validates EOF and reconciles every recorded chunk with the complete
-// provider response.
-func (v *streamValidator) finish(response *Response) error {
+// provider response and its billed usage.
+func (v *streamValidator) finish(response *Response, responseUsage TokenUsage, usageErr error) error {
+	if response != nil {
+		if usageErr == nil {
+			response.Usage = responseUsage
+		} else {
+			v.stampUsageIdentity(&response.Usage)
+		}
+	}
 	if v.expectsCompletion && v.completion == nil {
 		kind := OutputValidationStructuredOutput
 		if v.outputLimited || (response != nil && response.OutputLimited) {
@@ -418,8 +439,9 @@ func (v *streamValidator) finish(response *Response) error {
 			)
 		}
 	}
-	responseUsage := response.Usage
-	v.stampUsageIdentity(&responseUsage)
+	if usageErr != nil {
+		return classifyOutputValidation(OutputValidationUsage, usageErr)
+	}
 	if v.usageSeen && v.usage != responseUsage {
 		return classifyOutputValidation(
 			OutputValidationUsage,
@@ -662,14 +684,24 @@ func addStreamUsage(current, delta TokenUsage) (TokenUsage, error) {
 	if err != nil {
 		return TokenUsage{}, err
 	}
+	reasoning, err := addStreamTokenCount("reasoning", current.ReasoningTokens, delta.ReasoningTokens)
+	if err != nil {
+		return TokenUsage{}, err
+	}
+	unclassified, err := addStreamTokenCount("unclassified", current.UnclassifiedTokens, delta.UnclassifiedTokens)
+	if err != nil {
+		return TokenUsage{}, err
+	}
 	return TokenUsage{
-		Model:            current.Model,
-		ModelClass:       current.ModelClass,
-		InputTokens:      input,
-		OutputTokens:     output,
-		TotalTokens:      total,
-		CacheReadTokens:  cacheRead,
-		CacheWriteTokens: cacheWrite,
+		Model:              current.Model,
+		ModelClass:         current.ModelClass,
+		InputTokens:        input,
+		OutputTokens:       output,
+		TotalTokens:        total,
+		CacheReadTokens:    cacheRead,
+		CacheWriteTokens:   cacheWrite,
+		ReasoningTokens:    reasoning,
+		UnclassifiedTokens: unclassified,
 	}, nil
 }
 
@@ -685,10 +717,28 @@ func addStreamTokenCount(name string, current, delta int) (int, error) {
 	return sum, nil
 }
 
-// stampUsageIdentity applies the logical model class from the immutable
-// request contract. Missing provider model identity remains empty.
+// stampUsageIdentity applies the logical model class from the request.
 func (v *streamValidator) stampUsageIdentity(usage *TokenUsage) {
 	if v.modelClass != "" {
 		usage.ModelClass = v.modelClass
 	}
+}
+
+// terminalUsage checks raw counters and derives their billed total. The
+// difference between the accepted total and its categorized counts is the
+// measured usage from deltas reported without a breakdown.
+func (v *streamValidator) terminalUsage(usage TokenUsage) (TokenUsage, error) {
+	v.stampUsageIdentity(&usage)
+	if err := validateReportedTokenUsage(usage); err != nil {
+		return TokenUsage{}, err
+	}
+	if billed := usage.BilledTokens(); billed > 0 {
+		unclassified := v.usage.TotalTokens - v.usage.BilledTokens()
+		total, err := addStreamTokenCount("total", billed, unclassified)
+		if err != nil {
+			return TokenUsage{}, err
+		}
+		usage.TotalTokens = total
+	}
+	return usage, nil
 }

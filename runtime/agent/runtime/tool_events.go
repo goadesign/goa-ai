@@ -16,22 +16,33 @@ import (
 	"goa.design/goa-ai/runtime/agent/api"
 	"goa.design/goa-ai/runtime/agent/planner"
 	"goa.design/goa-ai/runtime/agent/rawjson"
+	"goa.design/goa-ai/runtime/agent/tools"
 )
 
 // encodeToolEvent converts one result using its call's selected codec. The
 // returned event contains only JSON bytes and can cross a workflow boundary.
 func encodeToolEvent(event *planner.ToolResult, call ToolCall, lookup toolSpecLookup) (*api.ToolEvent, error) {
+	if _, historical := event.Result.(historicalToolResult); historical {
+		return encodeToolEventForSpec(event, tools.ToolSpec{})
+	}
+	spec, ok, err := lookupOwnedCallSpec(call, lookup)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("encode tool result: no contract for %q", call.Name)
+	}
+	return encodeToolEventForSpec(event, spec)
+}
+
+// encodeToolEventForSpec converts one result with an already-resolved ToolSpec
+// so callers that already validated the operation contract do not recompile it.
+func encodeToolEventForSpec(event *planner.ToolResult, spec tools.ToolSpec) (*api.ToolEvent, error) {
 	var result rawjson.Message
 	if historical, ok := event.Result.(historicalToolResult); ok {
 		result = append(rawjson.Message(nil), historical.result...)
 	} else {
-		spec, ok, err := lookupOwnedCallSpec(call, lookup)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, fmt.Errorf("encode tool result: no contract for %q", call.Name)
-		}
+		var err error
 		result, err = EncodeCanonicalToolResult(spec, event.Result, event.Bounds)
 		if err != nil {
 			return nil, fmt.Errorf("encode tool result for %s: %w", event.Name, err)

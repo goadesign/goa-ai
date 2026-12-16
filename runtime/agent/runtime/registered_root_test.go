@@ -17,11 +17,14 @@ import (
 	engineinmem "goa.design/goa-ai/runtime/agent/engine/inmem"
 	"goa.design/goa-ai/runtime/agent/hooks"
 	"goa.design/goa-ai/runtime/agent/internal/startrecipe"
+	"goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/planner"
+	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/run"
 	"goa.design/goa-ai/runtime/agent/session"
 	"goa.design/goa-ai/runtime/agent/storage"
 	storageinmem "goa.design/goa-ai/runtime/agent/storage/inmem"
+	"goa.design/goa-ai/runtime/agent/tools"
 	"goa.design/goa-ai/runtime/content"
 )
 
@@ -189,7 +192,10 @@ func TestRegisteredRootWorkflowCompletesAndReplaysWithoutAgent(t *testing.T) {
 	backend := registeredRootTestEngine{Engine: engineinmem.New(), execute: func(_ context.Context, input *api.ToolInput) (*api.ToolOutput, error) {
 		calls++
 		assert.Equal(t, *invocation.Invocation, input.Invocation)
-		assert.Equal(t, invocation.Arguments, []byte(input.OriginalArguments))
+		// The activity reads arguments and the contract from the accepted request.
+		assert.Empty(t, input.OriginalArguments)
+		assert.Empty(t, input.Payload)
+		assert.Nil(t, input.Registry)
 		assert.Empty(t, input.SessionID)
 		return &api.ToolOutput{Payload: []byte(`{"value":9007199254740993}`)}, nil
 	}}
@@ -284,6 +290,98 @@ func TestRegisteredRootConfirmationContinuationRecoversExactRequest(t *testing.T
 			assert.Equal(t, session.ContinuedSuspension{RunID: "successor"}, predecessor.SuspensionResolution)
 		})
 	}
+}
+
+// A worker can read and deny a saved confirmation with no provider connection.
+func TestRegisteredRootDenialReadsSavedCheckpointWithoutProvider(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	resolution, invocation := registeredRootFixture()
+	declaration := testRuntimeRegistryResolution("records.find", strings.Repeat("a", 64)).Toolset.Tools[0]
+	resolution.Toolset.Tools[0].ConsumerContract.Confirmation = declaration.ConsumerContract.Confirmation
+	store := newTestStore()
+	_, err := store.CreateSession(ctx, "service-session", time.Now().UTC())
+	require.NoError(t, err)
+	runtime := New(store, WithEngine(engineinmem.New()), WithToolWorkflowQueue("service-worker"))
+	require.NoError(t, runtime.RegisterToolWorkflow(ctx))
+	handle, err := runtime.StartToolOperation(ctx, "service-session", "registry", resolution, invocation, nil, nil)
+	require.NoError(t, err)
+	output, err := handle.Wait(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, output.Suspension)
+
+	reader := New(store, WithEngine(engineinmem.New()), WithToolWorkflowQueue("service-worker"))
+	require.NoError(t, reader.RegisterToolWorkflow(ctx))
+	saved, err := reader.LoadRunSuspension(ctx, "service-root")
+	require.NoError(t, err)
+	checkpoint, err := decodeRegisteredRootCheckpoint(saved)
+	require.NoError(t, err)
+	assert.Equal(t, registeredRootCheckpointVersion, saved.Version)
+	answer := &api.RunContinuationInput{Response: &api.PendingInputResponse{
+		Confirmation: &api.ConfirmationDecision{ID: saved.Pending[0].Confirmation.ID, Approved: false},
+	}}
+	next, err := reader.prepareOperationContinuationRequest(ctx, "service-root", "successor", answer, nil)
+	require.NoError(t, err)
+	handle, err = reader.startWorkflow(ctx, next)
+	require.NoError(t, err)
+	denied, err := handle.Wait(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, denied.FinalToolResult)
+	assert.JSONEq(t, string(checkpoint.Denied), string(denied.FinalToolResult.Result))
+
+	agentInput := &resolvedPlanActivityInput{PlanActivityInput: &PlanActivityInput{
+		RunID: "service-root", AgentID: "example.agent", RunContext: run.Context{RunID: "service-root", SessionID: "service-session"},
+	}}
+	_, err = reader.loadHistoricalContinuationOutputs(ctx, agentInput, nil)
+	require.ErrorIs(t, err, storage.ErrRunRecordOwnerMismatch)
+	literal := selectedContinuationReader{runtime: reader, input: agentInput}
+	outputs, err := literal.loadLiteralContinuationOutputs(ctx, []*model.Message{
+		{Parts: []model.Part{model.ToolUsePart{ID: "service-root", Name: declaration.Name}}},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, outputs)
+}
+
+// A runtime confirmation for a tool without a result schema saves no denial
+// value, and a denial completes with an empty result.
+func TestRegisteredRootReadsResultlessConfirmation(t *testing.T) {
+	resolution, invocation := registeredRootFixture()
+	resolution.Toolset.Tools[0].ConsumerContract.Result = nil
+	store := newTestStore()
+	_, err := store.CreateSession(t.Context(), "service-session", time.Now().UTC())
+	require.NoError(t, err)
+	runtime := New(store, WithEngine(engineinmem.New()), WithToolWorkflowQueue("service-worker"),
+		WithToolConfirmation(&ToolConfirmationConfig{Confirm: map[tools.Ident]*ToolConfirmation{
+			"records.find": {
+				Prompt:       func(context.Context, *ToolCall) (string, error) { return "Read the records?", nil },
+				DeniedResult: func(context.Context, *ToolCall) (any, error) { return nil, nil },
+			},
+		}}))
+	require.NoError(t, runtime.RegisterToolWorkflow(t.Context()))
+	handle, err := runtime.StartToolOperation(t.Context(), "service-session", "registry", resolution, invocation, nil, nil)
+	require.NoError(t, err)
+	output, err := handle.Wait(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, output.Suspension)
+
+	checkpoint, err := decodeRegisteredRootCheckpoint(output.Suspension)
+	require.NoError(t, err)
+	assert.Empty(t, checkpoint.Denied)
+	invalid, err := registeredRootSuspension(&checkpoint.Input, &registeredRootState{
+		queue: checkpoint.Queue, call: checkpoint.Call, confirmation: checkpoint.Confirmation, denied: rawjson.Message(`{}`),
+	})
+	require.NoError(t, err)
+	_, err = decodeRegisteredRootCheckpoint(invalid)
+	require.ErrorContains(t, err, "denied result requires a result schema")
+
+	response := &api.PendingInputResponse{Confirmation: &api.ConfirmationDecision{ID: checkpoint.Confirmation.ID, Approved: false}}
+	handle, err = runtime.StartToolContinuation(t.Context(), "service-root", "successor", response, nil)
+	require.NoError(t, err)
+	denied, err := handle.Wait(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, denied.FinalToolResult)
+	assert.Empty(t, denied.FinalToolResult.Result)
+	assert.Nil(t, denied.FinalToolResult.Failure)
 }
 
 // A selected tool failure is part of the durable operation result even though

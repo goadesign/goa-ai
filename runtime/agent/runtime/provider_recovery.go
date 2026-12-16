@@ -28,7 +28,10 @@ func (j *modelInvocationJournal) retryableProviderFailure(err error) *model.Prov
 		j.outputErr != nil || len(j.order) == 0 || !j.selected.IsZero() {
 		return nil
 	}
-	for _, id := range j.order[:len(j.order)-1] {
+	for i, id := range j.order[:len(j.order)-1] {
+		if j.supersededSummaryInvocationLocked(i) {
+			continue
+		}
 		prior := j.invocations[id]
 		if !cleanCompletedSummaryCall(prior) {
 			return nil
@@ -99,6 +102,7 @@ func (j *modelInvocationJournal) retryableProviderFailure(err error) *model.Prov
 func cleanCompletedSummaryCall(candidate *modelInvocationCandidate) bool {
 	if candidate == nil || !candidate.summary || !candidate.finished ||
 		candidate.outcome == nil || candidate.response == nil ||
+		candidate.response.StopReason == contextWindowStopReason ||
 		candidate.err != nil || candidate.rejectedOutputErr != nil {
 		return false
 	}

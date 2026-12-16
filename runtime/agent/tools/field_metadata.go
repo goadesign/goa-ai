@@ -5,6 +5,7 @@ package tools
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -102,35 +103,91 @@ func (UntaggedUnionBranch) unionBranch() {}
 
 // LookupFieldMetadata returns the one field that matches a dotted field path or
 // a slash-separated JSON Pointer. DynamicField matches exactly one array index
-// or map key. Several matching union records are accepted only when they
-// advertise the same type and description.
+// or map key. When a union container record and its branch-specific child
+// records share the exact same path, the enclosing container record is selected.
+// Several matching sibling union records are accepted only when they share the
+// exact same path, type, and description.
 func LookupFieldMetadata(fields []FieldMetadata, path string) (FieldMetadata, bool) {
 	actual, ok := fieldPathSegments(path)
 	if !ok {
 		return FieldMetadata{}, false
 	}
-	var matched FieldMetadata
-	found := false
+	var candidates []FieldMetadata
 	dynamicSegments := 0
 	for _, field := range fields {
 		if !fieldPathMatches(field.Path, actual) {
 			continue
 		}
 		candidateDynamicSegments := countDynamicFields(field.Path)
-		if !found || candidateDynamicSegments < dynamicSegments {
-			matched = field
-			found = true
+		if len(candidates) == 0 || candidateDynamicSegments < dynamicSegments {
+			candidates = append(candidates[:0], field)
 			dynamicSegments = candidateDynamicSegments
 			continue
 		}
 		if candidateDynamicSegments > dynamicSegments {
 			continue
 		}
-		if matched.JSONType != field.JSONType || matched.Description != field.Description {
+		candidates = append(candidates, field)
+	}
+	if len(candidates) == 0 {
+		return FieldMetadata{}, false
+	}
+	var top []FieldMetadata
+	for i, cand := range candidates {
+		enclosed := false
+		for j, other := range candidates {
+			if i != j && IsUnionContainerOf(other, cand) {
+				enclosed = true
+				break
+			}
+		}
+		if !enclosed {
+			top = append(top, cand)
+		}
+	}
+	first := top[0]
+	for _, cand := range top[1:] {
+		if !slices.Equal(first.Path, cand.Path) ||
+			first.JSONType != cand.JSONType ||
+			first.Description != cand.Description {
 			return FieldMetadata{}, false
 		}
 	}
-	return matched, found
+	return first, true
+}
+
+// IsUnionContainerOf reports whether container and branch share the exact same
+// field path and container.Branches is a strict prefix of branch.Branches.
+func IsUnionContainerOf(container, branch FieldMetadata) bool {
+	if !slices.Equal(container.Path, branch.Path) || len(container.Branches) >= len(branch.Branches) {
+		return false
+	}
+	return hasBranchPrefix(branch.Branches, container.Branches)
+}
+
+func hasBranchPrefix(longer, shorter []UnionBranch) bool {
+	if len(shorter) > len(longer) {
+		return false
+	}
+	for i := range shorter {
+		if !equalUnionBranch(longer[i], shorter[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func equalUnionBranch(a, b UnionBranch) bool {
+	switch left := a.(type) {
+	case TaggedUnionBranch:
+		right, ok := b.(TaggedUnionBranch)
+		return ok && left.Value == right.Value && slices.Equal(left.Discriminator, right.Discriminator)
+	case UntaggedUnionBranch:
+		right, ok := b.(UntaggedUnionBranch)
+		return ok && left.JSONKind == right.JSONKind && left.Index == right.Index && slices.Equal(left.Path, right.Path)
+	default:
+		return false
+	}
 }
 
 // FieldPathString renders a field path for model and user guidance. Common

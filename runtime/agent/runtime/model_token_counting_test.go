@@ -144,7 +144,7 @@ func TestRuntimeModelClientPreservesTokenCounting(t *testing.T) {
 					ModelClass: model.ModelClassHighReasoning,
 					Messages:   []*model.Message{{Role: model.ConversationRoleUser, Parts: []model.Part{model.TextPart{Text: "test input"}}}},
 					MaxTokens:  32,
-					Thinking:   &model.ThinkingOptions{Enable: true, BudgetTokens: 16},
+					Thinking:   &model.ThinkingOptions{Effort: model.ThinkingEffortLow},
 				}
 
 				got, err := client.CountTokens(ctx, request)

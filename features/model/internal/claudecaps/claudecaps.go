@@ -67,25 +67,38 @@ func TemperatureSupported(modelID string) bool {
 	return true
 }
 
-// AdaptiveThinkingSupported reports whether modelID accepts adaptive thinking.
-// Adapters choose adaptive mode whenever it is available so the model chooses
-// its reasoning budget. Tool-choice restrictions are checked separately.
-// Older 4.5 models require manual thinking with a token budget.
-func AdaptiveThinkingSupported(modelID string) bool {
+// BudgetOnlyThinking reports whether modelID is a known Claude model whose
+// reasoning can only be switched on with a manual token budget: Opus and
+// Sonnet before 4.6, Haiku before 5, and the "claude-3-*" generation. The
+// provider-neutral request contract carries effort levels and no budgets, so
+// adapters refuse to request reasoning from these models.
+//
+// Every other ID reports false, including unknown families and unparseable
+// IDs such as application inference-profile ARNs. Adapters send those the
+// adaptive-thinking request: a wrong send fails with the provider's own error,
+// while a wrong refusal would hide a model that works.
+func BudgetOnlyThinking(modelID string) bool {
 	if IsFableGeneration(modelID) {
-		return true
-	}
-	if strings.Contains(modelID, "claude-mythos-preview") {
-		return true
-	}
-	if gen, minor, hasMinor, ok := familyVersion(modelID, "claude-sonnet-"); ok {
-		return gen >= 5 || (gen == 4 && hasMinor && minor >= 6)
-	}
-	gen, minor, hasMinor, ok := familyVersion(modelID, "claude-opus-")
-	if !ok {
 		return false
 	}
-	return gen >= 5 || (gen == 4 && hasMinor && minor >= 6)
+	for _, family := range []string{"claude-sonnet-", "claude-opus-"} {
+		if gen, minor, hasMinor, ok := familyVersion(modelID, family); ok {
+			return gen < 4 || (gen == 4 && (!hasMinor || minor < 6))
+		}
+	}
+	if gen, _, _, ok := familyVersion(modelID, "claude-haiku-"); ok {
+		return gen < 5
+	}
+	return strings.Contains(modelID, "claude-3-")
+}
+
+// ThinkingOffUsesBetweenTools reports whether modelID turns reasoning off
+// with thinking type "between_tools" instead of "disabled". Claude Sonnet 5.5
+// rejects "disabled" and names "between_tools" as its off setting; no other
+// model accepts that type.
+func ThinkingOffUsesBetweenTools(modelID string) bool {
+	gen, minor, hasMinor, ok := familyVersion(modelID, "claude-sonnet-")
+	return ok && gen == 5 && hasMinor && minor == 5
 }
 
 // StructuredOutputSupported reports whether the Claude Messages API accepts

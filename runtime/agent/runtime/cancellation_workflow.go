@@ -20,6 +20,7 @@ import (
 	"goa.design/goa-ai/runtime/agent/internal/startrecipe"
 	"goa.design/goa-ai/runtime/agent/session"
 	"goa.design/goa-ai/runtime/agent/storage"
+	toolcontract "goa.design/goa-ai/runtime/toolregistry/contract"
 )
 
 // startSuspendedCancellation accepts a supervisor for the highest parent's
@@ -339,7 +340,7 @@ func (r *Runtime) cancellationLaunch(ctx context.Context, owner session.RunMeta)
 				checkpoint.Context.ParentRunID != "" || checkpoint.Context.ParentAgentID != "" || checkpoint.Context.ParentToolCallID != "" {
 				return AgentRoute{}, workflowLaunchSettings{}, storage.NewContractError(storage.ErrRunRecordOwnerMismatch)
 			}
-			spec, err = exactOperationSpec(spec, &PolicyOverrides{TextOnly: checkpoint.Context.TextOnly})
+			spec, err = toolcontract.SelectExecution(spec, checkpoint.Context.TextOnly)
 			if err != nil {
 				return AgentRoute{}, workflowLaunchSettings{}, storage.NewContractError(err)
 			}

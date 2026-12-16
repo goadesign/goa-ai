@@ -72,6 +72,9 @@ func preflightRequestWithWalk(request *Request, walk *dynamicValueWalk) error {
 		if err := walk.visit(); err != nil {
 			return fmt.Errorf("model request thinking options: %w", err)
 		}
+		if err := chargeString(walk, string(request.Thinking.Effort)); err != nil {
+			return fmt.Errorf("model request thinking effort: %w", err)
+		}
 	}
 	if request.StructuredOutput != nil {
 		if err := preflightStructuredOutput(request.StructuredOutput, walk); err != nil {

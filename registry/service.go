@@ -756,6 +756,20 @@ func (s *Service) routeUnpublishedToolCall(
 			}
 			return s.rejectPreparedToolCall(ctx, prepared, err)
 		}
+		// A new admission saves the time left until this deadline. The caller's
+		// request deadline caps it: a provider still running after the caller
+		// stopped waiting produces a result nobody reads, and providers plan
+		// partial work against the deadline they receive. The cap applies only
+		// here, after a healthy provider is found, because the caller's deadline
+		// ends this transport attempt, not the call: a caller that stops waiting
+		// for a provider can retry the same call. An existing admission keeps
+		// the deadline it was saved with.
+		if callerDeadline, ok := ctx.Deadline(); ok {
+			executionTimeout = min(executionTimeout, time.Until(callerDeadline))
+			if executionTimeout < time.Millisecond {
+				return nil, genregistry.MakeServiceUnavailable(context.DeadlineExceeded)
+			}
+		}
 		admission, _, err := s.callAdmissions.Ensure(
 			ctx, prepared.toolset, prepared.toolUseID, registration.RegistrationToken,
 			prepared.admissionDigest, executionTimeout, s.resultStreamTTL,

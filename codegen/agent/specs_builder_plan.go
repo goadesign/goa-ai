@@ -15,7 +15,6 @@ import (
 	"goa.design/goa-ai/codegen/ir"
 	"goa.design/goa-ai/expr/agent"
 	mcpexpr "goa.design/goa-ai/expr/mcp"
-	"goa.design/goa-ai/internal/mcpinput"
 	goacodegen "goa.design/goa/v3/codegen"
 	"goa.design/goa/v3/codegen/service"
 	goaexpr "goa.design/goa/v3/expr"
@@ -501,11 +500,7 @@ func expandToolExpressions(mcpRoot *mcpexpr.RootExpr, name string, expr *agent.T
 		}
 		if tool.Method != nil {
 			var err error
-			planned.Args, err = mcpinput.Arguments(tool.Method)
-			if err != nil {
-				return nil, err
-			}
-			planned.Return, err = mcpcontract.ToolResult(tool)
+			planned.Args, planned.Return, err = mcpcontract.ToolContract(tool)
 			if err != nil {
 				return nil, err
 			}

@@ -488,28 +488,28 @@ func checkAnswerValue(in *Answer) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkAnswerAnswerValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkAnswerAnswerValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkAnswerAnswerValue checks one generated value on the active path.
-func checkAnswerAnswerValue(in *Answer, field string, active map[any]bool) error {
+// checkAnswerAnswerValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAnswerAnswerValue(in *Answer, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.Text)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "text", false))
+			return generatedJSONChildPath("", "text", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkAskPayloadValue checks text and cycles before conversion.
@@ -518,26 +518,26 @@ func checkAskPayloadValue(in *AskPayload) error {
 		return fmt.Errorf("missing root value")
 	}
 	active := make(map[any]bool)
-	if err := checkAskPayloadAskPayloadValue(in, "$", active); err != nil {
-		return err
+	if suffix, err := checkAskPayloadAskPayloadValue(in, active); err != nil {
+		return fmt.Errorf("%s%s: %w", "$", suffix, err)
 	}
 	return nil
 }
 
-// checkAskPayloadAskPayloadValue checks one generated value on the active path.
-func checkAskPayloadAskPayloadValue(in *AskPayload, field string, active map[any]bool) error {
+// checkAskPayloadAskPayloadValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkAskPayloadAskPayloadValue(in *AskPayload, active map[any]bool) (string, error) {
 	if in == nil {
-		return nil
+		return "", nil
 	}
 	if active[in] {
-		return fmt.Errorf("%s: cyclic Go value", field)
+		return "", fmt.Errorf("cyclic Go value")
 	}
 	active[in] = true
 	defer delete(active, in)
 	if in != nil {
 		if !utf8.ValidString(string(in.Question)) {
-			return fmt.Errorf("%s: invalid UTF-8", generatedJSONChildPath(field, "question", false))
+			return generatedJSONChildPath("", "question", false), fmt.Errorf("invalid UTF-8")
 		}
 	}
-	return nil
+	return "", nil
 }

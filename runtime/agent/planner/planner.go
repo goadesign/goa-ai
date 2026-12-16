@@ -119,11 +119,18 @@ type PlannerContext interface {
 	// availability are applied, but PlannerEvents emission is not. Planners that
 	// want runtime-owned text/thinking/usage streaming should use
 	// PlannerModelClient instead.
+	//
+	// The agent's thinking policy is not applied: a request sent through this
+	// client carries exactly the Request.Thinking its caller wrote.
 	ModelClient(id string) (model.Client, bool)
 
 	// PlannerModelClient returns a planner-scoped model client that owns
 	// PlannerEvents emission for the current turn. The boolean result is false
 	// when the requested model is not configured.
+	//
+	// A request that leaves Request.Thinking nil receives the agent's thinking
+	// policy, when the agent has one. A request that names its own
+	// ThinkingOptions is sent unchanged.
 	PlannerModelClient(id string) (PlannerModelClient, bool)
 
 	// RenderPrompt resolves and renders a registered prompt by ID.

@@ -392,14 +392,15 @@ type TextPartDetail struct {
 	Text string
 }
 
-// Provider reasoning configuration.
+// Caller's reasoning choice: one effort level and whether readable reasoning
+// summaries are wanted.
 type ThinkingOptions struct {
-	// Whether reasoning is enabled.
-	Enable bool
-	// Whether reasoning is interleaved with assistant content.
-	Interleaved bool
-	// Reasoning token budget.
-	BudgetTokens int64
+	// Requested reasoning effort. "default" keeps the provider's own effort and
+	// "none" asks for no reasoning.
+	Effort string
+	// Whether the provider should return readable reasoning text. Not valid with
+	// effort "none".
+	Summaries bool
 }
 
 // Provider reasoning block.
@@ -428,22 +429,31 @@ type TokenCount struct {
 	Exact bool
 }
 
-// Token usage counters and model attribution.
+// Token usage for a model invocation or stream delta. Input, cache read, cache
+// write, output, and unclassified token counts are disjoint.
 type TokenUsage struct {
 	// Resolved provider model identifier.
 	Model string
 	// Logical model family.
 	ModelClass string
-	// Prompt/input tokens consumed.
+	// Input tokens billed at the standard input price: neither read from a prompt
+	// cache nor written to one.
 	InputTokens int64
-	// Completion/output tokens generated.
+	// All generated tokens, including reasoning.
 	OutputTokens int64
-	// Total tokens consumed.
+	// Provider-reported total or adapter load estimate for this usage report. The
+	// validated model client computes the billed total from the available token
+	// counts.
 	TotalTokens int64
-	// Tokens read from prompt cache.
+	// Input tokens read from a prompt cache.
 	CacheReadTokens int64
-	// Tokens written to prompt cache.
+	// Input tokens written to a prompt cache.
 	CacheWriteTokens int64
+	// Part of output_tokens spent reasoning. Zero when the provider reports no
+	// split.
+	ReasoningTokens int64
+	// Measured tokens whose input, output, or cache category is unavailable.
+	UnclassifiedTokens int64
 }
 
 // Finalized tool call invocation.

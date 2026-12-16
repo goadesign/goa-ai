@@ -259,33 +259,26 @@ func (contract specJSONContract) schemaVariantsForAttribute(api *goaexpr.APIExpr
 	if err != nil {
 		return nil, nil, err
 	}
-	annotated, err := contract.projectAuthoredSchemaExamples(encoded, att, example)
-	if err != nil {
-		return nil, nil, err
-	}
-	plain, err := contract.projectAuthoredSchemaExamples(encoded, att, nil)
-	return annotated, plain, err
-}
-
-// projectAuthoredSchemaExamples removes examples synthesized while Goa builds
-// the OpenAPI schema, then restores examples explicitly authored in the Goa
-// contract. Generated placeholder values are not model guidance.
-func (contract specJSONContract) projectAuthoredSchemaExamples(schemaBytes []byte, att *goaexpr.AttributeExpr, rootExample any) ([]byte, error) {
 	var schema map[string]any
-	if err := json.Unmarshal(schemaBytes, &schema); err != nil {
-		return nil, fmt.Errorf("decode generated tool schema: %w", err)
+	if err := json.Unmarshal(encoded, &schema); err != nil {
+		return nil, nil, fmt.Errorf("decode generated tool schema: %w", err)
 	}
-	removeSchemaExamples(schema)
-	if rootExample != nil {
-		schema["example"] = rootExample
-	}
+	// Both variants share nested examples. Only the root annotation differs.
 	defs, _ := schema["$defs"].(map[string]any)
 	contract.restoreNestedSchemaExamples(att, schema, defs, make(map[string]struct{}), true)
-	projected, err := json.Marshal(schema)
+	plain, err := json.Marshal(schema)
 	if err != nil {
-		return nil, fmt.Errorf("encode generated tool schema: %w", err)
+		return nil, nil, fmt.Errorf("encode generated tool schema: %w", err)
 	}
-	return projected, nil
+	if example == nil {
+		return plain, plain, nil
+	}
+	schema["example"] = example
+	annotated, err := json.Marshal(schema)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode generated tool schema with root example: %w", err)
+	}
+	return annotated, plain, nil
 }
 
 // restoreNestedSchemaExamples projects explicitly authored examples onto the
@@ -348,6 +341,10 @@ func (contract specJSONContract) restoreSchemaChildExamples(att *goaexpr.Attribu
 				return
 			}
 			branch, _ := branches[i].(map[string]any)
+			if actual.Untagged {
+				contract.restoreNestedSchemaExamples(nat.Attribute, branch, defs, seen, false)
+				continue
+			}
 			if actual.Flatten {
 				contract.restoreSchemaChildExamples(nat.Attribute, branch, defs, seen)
 				continue
@@ -355,22 +352,6 @@ func (contract specJSONContract) restoreSchemaChildExamples(att *goaexpr.Attribu
 			properties, _ := branch["properties"].(map[string]any)
 			value, _ := properties[valueKey].(map[string]any)
 			contract.restoreNestedSchemaExamples(nat.Attribute, value, defs, seen, false)
-		}
-	}
-}
-
-// removeSchemaExamples removes every example value from a generated schema,
-// including named definitions and union branches.
-func removeSchemaExamples(node any) {
-	switch actual := node.(type) {
-	case map[string]any:
-		delete(actual, "example")
-		for _, child := range actual {
-			removeSchemaExamples(child)
-		}
-	case []any:
-		for _, child := range actual {
-			removeSchemaExamples(child)
 		}
 	}
 }

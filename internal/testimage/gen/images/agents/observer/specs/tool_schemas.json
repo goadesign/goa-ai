@@ -1,7 +1,9 @@
 {
+  "agent_id": "images.observer",
   "tools": [
     {
       "id": "pictures.view",
+      "name": "view",
       "service": "images",
       "toolset": "images.pictures",
       "title": "View",
@@ -32,6 +34,24 @@
           "properties": {
             "id": {
               "description": "Exact selected image identity.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        }
+      },
+      "text_only_payload": {
+        "name": "ViewPayload",
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "description": "Exact image selected for inspection.",
+              "minLength": 1,
               "type": "string"
             }
           },

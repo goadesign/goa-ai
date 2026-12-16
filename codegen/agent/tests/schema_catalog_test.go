@@ -50,7 +50,7 @@ type (
 		// InputBinding contains this consumer's ordinary and lookup views.
 		InputBinding *catalogBinding `json:"input_binding"`
 	}
-	// catalogBinding mirrors the available ordinary and lookup contracts.
+	// catalogBinding mirrors the available ordinary, lookup, and multi-lookup contracts.
 	catalogBinding struct {
 		// Payload is the input installed by ordinary binding.
 		Payload *catalogType `json:"payload"`
@@ -60,6 +60,10 @@ type (
 		LookupPayload *catalogType `json:"lookup_payload"`
 		// LookupTextOnlyPayload is the corresponding UI-free lookup input.
 		LookupTextOnlyPayload *catalogType `json:"lookup_text_only_payload"`
+		// MultiLookupPayload is the declared scalar-or-slice lookup input when available.
+		MultiLookupPayload *catalogType `json:"multi_lookup_payload"`
+		// MultiLookupTextOnlyPayload is the corresponding UI-free multi-lookup input.
+		MultiLookupTextOnlyPayload *catalogType `json:"multi_lookup_text_only_payload"`
 	}
 )
 
@@ -139,6 +143,8 @@ func TestSchemaCatalogPreservesNamesAndConsumerVariants(t *testing.T) {
 			if id == "reader.lookup" {
 				require.NotNil(t, tool.InputBinding.LookupPayload)
 				assert.Contains(t, string(tool.InputBinding.LookupPayload.Schema), `"minLength": 2`)
+				assert.Nil(t, tool.InputBinding.MultiLookupPayload)
+				assert.Nil(t, tool.InputBinding.MultiLookupTextOnlyPayload)
 				if tool.ID == "records.read_orders" {
 					require.NotNil(t, tool.InputBinding.LookupTextOnlyPayload)
 					assert.NotContains(t, string(tool.InputBinding.LookupTextOnlyPayload.Schema), `"render"`)
@@ -147,6 +153,8 @@ func TestSchemaCatalogPreservesNamesAndConsumerVariants(t *testing.T) {
 				assert.Equal(t, "reader.bound", id)
 				assert.Nil(t, tool.InputBinding.LookupPayload)
 				assert.Nil(t, tool.InputBinding.LookupTextOnlyPayload)
+				assert.Nil(t, tool.InputBinding.MultiLookupPayload)
+				assert.Nil(t, tool.InputBinding.MultiLookupTextOnlyPayload)
 			}
 		}
 	}

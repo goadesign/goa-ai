@@ -27,8 +27,14 @@
 //     ToolResultPart with no matching ToolUsePart in the transcript are all
 //     invariant violations and return precise errors instead of a
 //     best-effort coercion.
-//   - Gemini 3-class models attach thought signatures to functionCall parts
-//     (not just to thought parts); this adapter round-trips them through
-//     model.ToolCall.ThoughtSignature / model.ToolUsePart.ThoughtSignature
-//     using the same base64 convention as ThinkingPart.Signature.
+//   - Gemini 3-class models emit unsigned thought parts and place thought
+//     signatures on the following non-thought part: the first functionCall
+//     part in a tool-call turn, the answer text part in a unary text or
+//     structured-output turn, or a trailing empty-text signature-only part on
+//     the final streaming frame. Thought and tool-call signatures round-trip
+//     directly through model.ThinkingPart.Signature and
+//     model.ToolUsePart.ThoughtSignature; signatures on text or standalone
+//     empty-text parts retain exact wire-part ownership in provider-private
+//     Message.Meta (stripped by transcript.WithoutCompletedReasoning) with a
+//     SHA-256 parts digest so stale or mutated messages fail fast on replay.
 package vertex

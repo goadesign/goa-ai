@@ -579,6 +579,28 @@ func (e *eng) QueryRunCompletion(ctx context.Context, workflowID string) (engine
 	}, nil
 }
 
+// AttachWorkflow returns the handle for an already-accepted execution whose
+// recorded start digest matches expectedDigest without starting a new run.
+func (e *eng) AttachWorkflow(_ context.Context, workflowID string, expectedDigest [32]byte) (engine.WorkflowHandle, error) {
+	if workflowID == "" {
+		return nil, errors.New("workflow id is required")
+	}
+	e.mu.RLock()
+	h, ok := e.handles[workflowID]
+	recipe, recipeOK := e.recipes[workflowID]
+	e.mu.RUnlock()
+	if !ok {
+		return nil, engine.ErrWorkflowNotFound
+	}
+	if !recipeOK || recipe.digest == ([32]byte{}) {
+		return nil, errors.New("workflow accepted request digest is missing")
+	}
+	if recipe.digest != expectedDigest {
+		return nil, &engine.WorkflowStartConflictError{ID: workflowID}
+	}
+	return h, nil
+}
+
 // copyRetainedWorkflowOutput reconstructs the saved output so callers cannot
 // change the value returned to another workflow handle or completion query.
 func copyRetainedWorkflowOutput(result *api.RunOutput) (*api.RunOutput, error) {

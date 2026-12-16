@@ -108,6 +108,7 @@
 //   - [OnMissingFields] configures validation behavior
 //   - [History] configures conversation history management
 //   - [Cache] configures prompt caching hints
+//   - [Thinking] sets the reasoning effort for the agent's planner model calls
 //
 // Timing Functions (inside RunPolicy):
 //   - [Timing] groups timing configuration
@@ -122,6 +123,10 @@
 // Cache Functions (inside Cache):
 //   - [AfterSystem] places cache checkpoint after system messages
 //   - [AfterTools] places cache checkpoint after tool definitions
+//
+// Thinking Functions (inside Thinking):
+//   - [Effort] names the requested reasoning effort
+//   - [Summaries] asks for readable reasoning text
 //
 // MCP Functions:
 //   - [MCP] enables MCP protocol for a service

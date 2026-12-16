@@ -231,13 +231,10 @@ On success, `completion.Response.ModelResponse` contains the exact model
 response and its token usage. On failure, the response is nil, matching the
 `model.Client` contract.
 
-Typed completion helpers preserve `Request.Thinking`. When it is absent, the
-provider chooses its default reasoning behavior. To disable thinking, explicitly
-set `Thinking: &model.ThinkingOptions{Enable: false}` and configure any required
-provider-specific disabled-thinking setting. For example, OpenAI clients send
-`reasoning.effort:"none"` only when `Options.DisabledThinkingEffort` is `"none"`.
-Helpers previously supplied this explicit disabled choice when thinking was
-absent. Callers that relied on that behavior must now supply it themselves.
+Typed completion helpers use the caller's `Request.Thinking`. Leave it nil
+for provider defaults, or set `Effort: model.ThinkingEffortNone` in
+`model.ThinkingOptions` to request that a model turn reasoning off.
+See [thinking effort](#thinking-effort) for the request contract and model support.
 
 ### Forced typed tool output
 
@@ -539,7 +536,9 @@ next input. It requires exactly one outcome:
 - `UnadvertisedToolName` retains the existing exact unknown-name outcome,
   without its arguments or a copied catalog.
 - `ContextWindow` records a selected completed response's explicit context
-  stop when the agent has a registered history policy. It carries no tool
+  stop when the agent has a registered history policy, optionally carrying
+  `ContextWindowNewestTurnBytes` (the compactable newest-turn `ToolResultPart`
+  byte ceiling observed on that failed attempt). It carries no tool
   arguments or model-selected recovery control. The [context-window recovery
   contract](#context-window-recovery) requires compaction before another call.
   Without a history policy, the response remains an immediate typed output
@@ -579,7 +578,13 @@ workflow-version branch. Old recovery histories must run and replay with their
 matching old program. New histories must use the new program and must not be
 rolled back to an older decoder. Histories without this recovery value and
 ordinary accepted suspension checkpoints keep their existing contracts.
-No Goa or client generation is required.
+No Goa or client generation is required. Likewise,
+`api.ModelInvocationRecovery.ContextWindowNewestTurnBytes` and workflow-level
+`> 1 MB` parallel tool-batch compaction (`appendUserToolRecordResults`) alter
+Temporal plan-activity payloads and workflow replay history
+(`RunLogMessagesAppended` deltas and compacted-result `<system-reminder>`
+messages), so deployments using Temporal must roll workers on versioned task
+queues or drain in-flight runs before rolling back.
 
 Continuation-availability activity requests now carry the workflow's complete
 `run.Context` instead of separate run, session and text-only fields. This lets a
@@ -716,6 +721,205 @@ cap and does not broaden validation of other hook kinds.
 
 ---
 
+## Thinking effort
+
+Set `model.Request.Thinking` to choose how much the model reasons and whether
+it returns a readable summary. For example, this request asks for high effort
+and a summary.
+
+```go
+req.Thinking = &model.ThinkingOptions{
+    Effort:    model.ThinkingEffortHigh,
+    Summaries: true,
+}
+```
+
+A nil `Thinking` means the caller leaves the choice open. A non-nil
+`Thinking` requires an `Effort` value. Use `default` for the provider's
+own effort or `none` to request that the model turn reasoning off. The other
+values are `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`, in
+increasing order of effort. `Summaries: true` asks the provider for readable
+reasoning text and is invalid with `none`. The stream profile controls who
+receives thinking events.
+
+### Choosing a default for an agent
+
+For calls through `PlannerContext.PlannerModelClient`, the runtime fills in a
+nil `Request.Thinking` from the registered `RunPolicy.Thinking`. Set that
+policy in the [agent design](dsl.md#thinking-policy) or in the generated
+`<Agent>Config.Thinking` at registration. A non-nil config value replaces the
+whole design value, including the summary setting. The runtime validates and
+copies the resulting policy when it registers the agent. An explicit request
+value takes precedence over the whole policy. For example,
+`Effort: model.ThinkingEffortDefault` with `Summaries: false` overrides a
+high-effort policy and leaves the provider's reasoning behavior in effect.
+When both the request and the registered policy leave the choice open, the
+provider uses its default.
+
+The runtime applies the choice before measuring the destination request for
+history selection. Calls through `ModelClient`, typed completions, and calls
+that write history summaries use their own requests. An agent that runs as a
+tool of another agent uses its own registered policy, not its caller's. Provider token-counting
+requests omit the effort field. A counting endpoint can still receive
+provider-specific thinking mode or summary settings.
+
+Adapters translate the choice for the selected model. Known unsupported
+settings fail with `model.ErrThinkingUnsupported`. For other rejections, the
+adapter returns the provider's error. See the adapter details for
+[OpenAI Responses](#openai-adapter-matrix),
+[OpenAI Responses on Bedrock](#openai-responses-on-amazon-bedrock),
+[Claude](#thinking-and-tool-choice-on-claude), and
+[Gemini on Vertex](#thinking-on-gemini-3).
+
+When a traced model call carries a thinking choice, its span records
+`goa_ai.request.thinking.effort`, `goa_ai.request.thinking.summaries`, and
+`goa_ai.request.thinking.source`. The source is `request` for an explicit
+request value or `run_policy` when the runtime supplied the registered policy.
+
+### Upgrading thinking settings
+
+Move each old setting to the request that uses it, or to the agent's thinking
+policy for calls through `PlannerModelClient`.
+
+| Removed setting | How to migrate |
+| --- | --- |
+| `ThinkingOptions.Enable` | For `true`, select an effort the model supports. To leave the amount to the provider and request readable reasoning, use `default` with `Summaries: true`. For `false`, see the adapter list below this table. |
+| `ThinkingOptions.Interleaved` | Remove the flag. The provider manages reasoning during tool use. |
+| `ThinkingOptions.BudgetTokens` and the `ThinkingBudget` fields on `anthropic.Options`, `bedrock.AnthropicOptions`, `vertex.AnthropicOptions`, `vertex.Options`, and `runtime.VertexConfig` | Choose a supported effort. Effort values do not translate to a fixed token budget. |
+| `openai.Options.ThinkingEffort` and `runtime.OpenAIConfig.ThinkingEffort` | Use `ThinkingOptions.Effort` for the request or policy. Set `Summaries` if the caller needs the readable summary. |
+| `openai.Options.DisabledThinkingEffort` and `vertex.Options.DisabledThinkingLevel` | Use `none` to request off on a model that supports it. To request the least reasoning a model offers, choose its lowest supported effort. |
+| `transcript.ValidateBedrock` | Remove the call. Bedrock Converse handles thinking with the provider's adaptive mode and allows tool turns without a leading thinking block. |
+
+What `Enable: false` sent depended on the adapter, so its replacement does too:
+
+- Anthropic Messages and Bedrock Converse sent nothing. Leave `Thinking` nil.
+  `none` now sends an explicit off setting, which Claude models that always
+  reason reject.
+- OpenAI Responses sent `reasoning.effort: "none"` only when the client set
+  `DisabledThinkingEffort: "none"`. Use `none` for those clients and leave
+  `Thinking` nil for the others.
+- Vertex Gemini sent the client's `DisabledThinkingLevel` on Gemini 3 and a
+  zero budget on older models. Use that level as the effort, such as
+  `minimal` or `low`. The adapter refuses `none` for Gemini.
+
+The old enabled setting asked the provider for readable reasoning
+automatically. If your application displays or stores that text, set
+`Summaries: true` on the request or policy. Signed and encrypted reasoning
+returned by the provider can still be replayed with summaries disabled.
+`Summaries: false` means the adapter does not ask for readable reasoning. A
+model that returns it by default can still do so.
+
+The Anthropic Messages and Bedrock Converse adapters return
+`model.ErrThinkingUnsupported` before issuing a provider request when a
+recognized Claude model requires a manual budget and the caller asks it to
+reason. This includes Claude 3, Opus and Sonnet before 4.6, and Haiku before 5.
+Goa-AI no longer sends reasoning token budgets. Use an adaptive Claude model
+for explicit reasoning with effort or summaries. The `none` setting still
+requests the selected model's off behavior where supported.
+
+Upgrade model gateway clients and servers together. The gRPC
+`ThinkingOptions` message replaces `enable`, `interleaved`, and
+`budget_tokens` with required `effort` and `summaries` fields at new field
+numbers. Mixed versions reject requests carrying thinking options.
+
+## Token usage
+
+`model.TokenUsage` reports measured token counts for one model call. Adapters
+use the same fields for standard input, cache reads, cache writes, and output.
+Prices and any pricing breakdown within those categories depend on the provider.
+
+| Field | Meaning |
+| --- | --- |
+| `InputTokens` | Input billed at the model's standard input price. It excludes cached input. |
+| `CacheReadTokens` | Input the provider read from a prompt cache. |
+| `CacheWriteTokens` | Input the provider wrote to a prompt cache. |
+| `OutputTokens` | Everything the model generated, including reasoning that was not returned as text. |
+| `ReasoningTokens` | The part of `OutputTokens` spent reasoning. It is a breakdown and is never added to a total. |
+| `UnclassifiedTokens` | Measured tokens whose input, output, or cache category is unavailable. A search can preserve these tokens alongside classified counts from other requests. |
+| `TotalTokens` | The sum of the disjoint counts, including unclassified tokens. A provider that reports only a total can supply it directly. |
+
+The four billing categories and the unclassified count are disjoint. For example,
+a request whose 19,687-token system prompt is read from the
+cache, followed by a 31-token question and a 504-token answer of which 363
+tokens were reasoning, reports:
+
+```go
+model.TokenUsage{
+    InputTokens:     31,
+    CacheReadTokens: 19687,
+    OutputTokens:    504,
+    ReasoningTokens: 363,
+    TotalTokens:     20222,
+}
+```
+
+`ReasoningTokens` is zero when the provider reports no split. That does not
+mean the model did not reason: the reasoning is still counted in
+`OutputTokens`. Models that reason by default bill reasoning tokens even when
+`Summaries` is off and no reasoning text is returned.
+
+The model client sets `TotalTokens` consistently for responses, stream deltas,
+and usage retained on a failed call. When a provider supplies a total alone,
+the client preserves that count and leaves the breakdown empty.
+
+### How adapters map provider usage
+
+Providers report overlapping counts in different ways. Each adapter converts
+them:
+
+| Adapter | Input | Cache read and write | Reasoning |
+| --- | --- | --- | --- |
+| Anthropic Messages | `input_tokens`, which already excludes cached input | `cache_read_input_tokens`, `cache_creation_input_tokens` | `output_tokens_details.thinking_tokens` |
+| Bedrock Converse | `inputTokens`, which already excludes cached input | `cacheReadInputTokens`, `cacheWriteInputTokens` | The model's native output token details, which the adapter asks Bedrock to return |
+| OpenAI Responses | `input_tokens` minus `cached_tokens` and `cache_write_tokens` | `cached_tokens`, `cache_write_tokens` | `output_tokens_details.reasoning_tokens` |
+| Vertex Gemini | `promptTokenCount` minus `cachedContentTokenCount`, plus `toolUsePromptTokenCount` | `cachedContentTokenCount`; Gemini bills no cache write | `thoughtsTokenCount`, which the adapter also adds to output |
+
+Bedrock returns the native details for Claude on unary and streaming calls and
+for Amazon Ergo on unary calls. Ergo streams carry no reasoning split.
+
+### Where usage is reported
+
+- `model.Response.Usage` and `model.UsageChunk` carry usage for one call.
+  Stream deltas add up to the final response usage.
+- The runtime publishes one usage event per model call, with the model that
+  produced it, and reports the run's sum in `RunOutput.Usage`. A run that
+  continues a suspended run includes the usage of the run it continues. An
+  agent called as a tool reports usage on its own run, not on its caller's.
+- Model-call spans record usage with the OpenTelemetry GenAI attributes.
+  Those attributes define input differently: `gen_ai.usage.input_tokens`
+  counts all input, so the runtime records
+  `InputTokens + CacheReadTokens + CacheWriteTokens` there, beside
+  `gen_ai.usage.cache_read.input_tokens` and
+  `gen_ai.usage.cache_creation.input_tokens`.
+  `gen_ai.usage.reasoning.output_tokens` is recorded when a provider reports
+  the split.
+
+Per-request fees that are not tokens, such as a provider's web search or
+grounding charge, are not part of `TokenUsage`.
+
+### Upgrading usage consumers
+
+- **OpenAI Responses and Vertex Gemini.** `InputTokens` used to include cached
+  input. It now excludes it. For OpenAI Responses, add `CacheReadTokens` and
+  `CacheWriteTokens` to compare with the previous input count. Vertex Gemini
+  also counts tool-use prompt tokens in `InputTokens`.
+- **Anthropic Messages, including Claude on Vertex and
+  `bedrock.NewAnthropic`.** `TotalTokens` used to be input plus output only.
+  It now includes cache reads and cache writes.
+- **Spans.** `gen_ai.usage.input_tokens` on Claude spans now includes cached
+  input, as it already did for OpenAI and Gemini.
+- **Rate limiting.** Token-capacity reconciliation uses the provider's raw
+  load estimate. The model client computes billing totals after middleware.
+- **Stored records.** Usage in hook events, run results, and checkpoints keeps
+  its field names and adds `ReasoningTokens` and `UnclassifiedTokens` when
+  their values are nonzero. Records written before the upgrade keep their
+  saved values and provider-specific meanings. Continuation requires
+  `goa-ai.run-suspension.v15` so a run cannot add old counters to the new
+  billing counts. Resolve outstanding suspensions before upgrading and
+  deploy all workers together.
+- **Model gateway.** The usage message gains required `reasoning_tokens` and
+  `unclassified_tokens` fields. Upgrade gateway servers and clients together.
+
 ## OpenAI Adapter Matrix
 
 The `features/model/openai` adapter uses the official `openai-go/v3` Responses
@@ -737,7 +941,7 @@ uses the same tool-schema compiler; Bedrock transport restrictions are described
 | Structured output (`completion_delta` + final `completion`) | Supported via OpenAI `json_schema` response format, but not in combination with tools |
 | Strict schemas | Tool and structured-output schemas are sent with `strict:true`; supported optional non-nullable members become required and nullable on the wire, and the adapter removes those null members before original-schema validation. Unsupported presence and object-membership contracts listed below fail before transport. Root unions, unsupported composition and validation keywords, schema-valued `additionalProperties`, more than 5,000 properties, more than 1,000 enum values, more than 120,000 characters across property names, definition names, enum strings, and string constants, or nesting beyond 10 levels are also rejected before the provider call. An enum with more than 250 string values may contain at most 15,000 characters. Fine-tuned model IDs beginning with `ft:` additionally reject unsupported string, numeric, array, and `patternProperties` constraints |
 | Cache options / cache checkpoints | Rejected explicitly |
-| Thinking | Enabled thinking uses `ThinkingEffort`; optional `DisabledThinkingEffort` maps explicit disabled thinking to `none`. Absent thinking leaves provider defaults unchanged. Enabled budgeted or interleaved requests and explicit enabled-thinking temperature fail fast; a configured default temperature is omitted when thinking is enabled |
+| Thinking | Absent `Request.Thinking` and `ThinkingEffortDefault` without `Summaries` omit `reasoning` so the provider applies its own default. Explicit efforts (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) map to `reasoning.effort`; `Summaries: true` adds `reasoning.summary:"auto"`. Unsupported model settings return the provider's error unchanged. Explicit request temperature fails fast when reasoning is requested (`minimal`–`max` or `Summaries: true`), and a configured default temperature is omitted then |
 
 The strict compiler preserves two states for optional non-nullable fields:
 absence and a value. For example, an optional string accepts `{}` or
@@ -868,24 +1072,14 @@ after a failure.
 
 These constructors share full ordered transcript encoding, text and tool-call
 streaming, provider-issued tool IDs, reversible tool names, encrypted reasoning
-replay and the existing logical model classes. Enabling thinking uses the
-configured `low`, `medium` or `high` effort, requests a reasoning summary,
-and rejects budgeted or interleaved thinking. Every stateless request explicitly
-includes `reasoning.encrypted_content`, even with absent or disabled thinking;
-returned encrypted content is preserved for replay without selecting an effort.
-The model ID remains caller-owned; for example, use
-`global.openai.gpt-5.6-terra` where that Bedrock inference profile is available.
-
-`Options.DisabledThinkingEffort` optionally maps an explicit
-`Thinking: &model.ThinkingOptions{Enable: false}` to `reasoning.effort:"none"`.
-The only accepted values are empty (omit the effort, preserving existing
-behavior) and `"none"`. Absent `Request.Thinking` always leaves the provider
-default unchanged; enabled thinking still uses `ThinkingEffort`. Configure
-`"none"` only when the models routed through that client support it, including
-explicit `Request.Model` overrides. The adapter does not guess capabilities
-from model names or retry with a different effort: unsupported settings return
-the provider's error. Disabled thinking retains ordinary temperature and output
-limit handling and does not request a reasoning summary.
+replay and the existing logical model classes. They use the
+[Responses reasoning fields](#openai-adapter-matrix) for the request's effort and
+summary choice. Every stateless request includes `reasoning.encrypted_content`
+so returned encrypted content is available for replay at any effort. Choose the
+model ID for your deployment. For example, use
+`global.openai.gpt-5.6-terra` or `us.amazon.ergo-1.0` where those Bedrock
+inference profiles are available. See [Amazon Ergo](#amazon-ergo-10-on-bedrock-responses)
+for its supported efforts.
 
 Bedrock requests explicitly set `store:false`, `background:false`, disabled
 input truncation, and explicit prompt caching without checkpoints. They do not
@@ -939,7 +1133,42 @@ be resolved separately before switching its production model.
 The provider contract follows the [official Go SDK Bedrock
 configuration](https://github.com/openai/openai-go/blob/v3.56.0/bedrock/bedrock.go),
 the [AWS Terra model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-terra.html),
+the [AWS Amazon Ergo 1.0 model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html),
 and [AWS explicit prompt caching](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html).
+
+#### Amazon Ergo 1.0 on Bedrock Responses
+
+Amazon Ergo 1.0 runs through `openai.NewBedrock*` without model-specific
+branches in the adapter. Configure clients routing to Ergo for the provider's
+documented model contract:
+
+- **Inference profile IDs**: invoke Ergo with an inference profile such as
+  `us.amazon.ergo-1.0` or `global.amazon.ergo-1.0`. Bedrock rejects direct
+  on-demand invocation of the bare foundation model ID (`amazon.ergo-1.0`).
+- **Always-on reasoning and effort**: Ergo always performs reasoning and returns
+  encrypted reasoning content that the adapter preserves for replay.
+  `Request.Thinking` forwards `low`, `medium`, `high`, `xhigh`, and `max` as
+  `reasoning.effort`, and `Summaries: true` sends `reasoning.summary:"auto"`
+  (live-verified replay-safe across unary and streaming multi-turn tool calls
+  alongside `encrypted_content`). Bedrock rejects `ThinkingEffortNone`
+  (`reasoning.effort:"none"`) with HTTP 400 (`unsupported_value`), which the
+  adapter returns unchanged as a provider error.
+- **Temperature**: Ergo accepts `temperature` only with the value `1` and
+  rejects other values with HTTP 400 (`invalid_value`). Leave
+  `Options.Temperature` and `Request.Temperature` unset.
+- **Output limit and `OutputLimited`**: reasoning shares the `max_output_tokens`
+  budget. When a small output cap is exhausted during reasoning before visible
+  text is emitted, Bedrock returns `status:"incomplete"` with
+  `incomplete_details.reason:"max_output_tokens"` and a reasoning-only output
+  item. The adapter reports `StopReason:"max_output_tokens"`,
+  `OutputLimited:true`, and no visible text for ordinary calls, and
+  `OutputValidationOutputLimited` for unary `StructuredOutput`. AWS recommends
+  configuring an output limit of at least `8,192` tokens for Ergo.
+- **Local `CountTokens` estimate**: Ergo uses the adapter's local byte-based
+  estimator (`Exact=false`). Because multi-turn requests serialize opaque
+  replayed `encrypted_content` into the request payload, `CountTokens` counts
+  those envelope bytes and can overestimate actual provider input tokens, while
+  still providing no guaranteed upper bound.
 
 ### Upgrading injected OpenAI clients
 
@@ -1000,27 +1229,38 @@ unchanged.
 
 ### Thinking and tool choice on Claude
 
-Adaptive thinking and forced tool choice are separate model capabilities.
-Models with older manual thinking accept tools selected with `auto` or `none`,
-but reject forced choices (`any` or one named tool) while thinking is enabled.
-Mythos Preview also rejects forced tool choice. On Bedrock, Fable 5.1 rejects
-`any` and `tool` with or without an explicit thinking configuration, as documented
-in the [AWS tool-use contract](https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-anthropic-claude-messages-tool-use.html).
-Both Bedrock adapters return `model.RequestValidationError` before inference or
-delegated counting for that combination. This local rejection carries no remote
-status, request ID, or usage and does not change the authored tool choice.
-Other Fable versions, direct Anthropic, and Vertex retain their existing checks.
-The Anthropic and Bedrock adapters resolve the model and the
-effective tool choice, including a private structured-output tool when needed,
-before sending the request. Unsupported combinations fail locally.
+Use `Request.Thinking` to choose how much Claude reasons and whether it
+returns a readable summary. On models that support adaptive thinking, an
+effort from `low` through `max` or a summary request enables adaptive mode.
+Choose `default` to use the provider's effort, or `none` to request the
+model's off setting. Converse sends explicit effort in Bedrock's output
+configuration. Token counting sends the thinking mode only. Claude models
+that require a manual budget return `model.ErrThinkingUnsupported` for
+requests to reason. Explicit thinking controls for bare `amazon.nova-…`
+model IDs also return this error.
+
+Claude has no `minimal` effort, so both adapters return
+`model.ErrThinkingUnsupported` for it. `none` sends
+`thinking: {"type": "disabled"}`. Claude Sonnet 5.5 is the exception: its off
+setting is `{"type": "between_tools"}`, which stops extended thinking but still
+returns the short updates the model writes between tool calls as thinking
+blocks. Models that always reason, such as Claude Opus 5.5 and Fable 5.2,
+reject `disabled`, and the adapter returns that provider error unchanged.
+
+Forced tool choice is a separate capability. Mythos Preview rejects it. On
+Bedrock, Fable 5.1 rejects `any` and `tool` for every thinking setting. Both
+Bedrock adapters return `model.RequestValidationError` before inference or
+delegated counting for those choices. The adapters check the resolved model
+and the effective tool choice, including a private structured-output tool
+when needed. See the [AWS tool-use contract](https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-anthropic-claude-messages-tool-use.html).
 
 The direct Anthropic Messages adapter uses native structured output on Claude
 Sonnet, Opus, and Haiku 4.5 or later. On Bedrock, Claude 4.6 uses one private
 forced tool with `strict: true`, so Converse and Runtime `CountTokens` receive
-the same provider-enforced schema. Claude 4.5 retains native `OutputConfig`
-because its manual thinking mode cannot use forced tools. Other Claude model
-and transport combinations return `model.ErrStructuredOutputUnsupported`
-before inference when Bedrock cannot enforce the requested schema.
+the same provider-enforced schema. Claude 4.5 uses Bedrock's native JSON Schema
+output format. When Bedrock cannot enforce the requested schema for the
+selected Claude model and transport, the adapter returns
+`model.ErrStructuredOutputUnsupported` before inference.
 `bedrock.NewAnthropic` likewise accepts only native structured output that its
 Bedrock Messages endpoint can enforce. Sonnet 5 and Opus 5 are rejected instead
 of being converted to ordinary non-strict tools. Counting applies to the same
@@ -1043,17 +1283,85 @@ arguments remain model-authored input. `ToolDefinition.NoArguments` is
 stronger: it means tool selection is the complete model decision, so the
 adapter discards any provider-authored argument text and always emits `{}`.
 
+### Amazon Ergo on Bedrock Converse
+
+Use your AWS Bedrock Runtime client with `bedrock.New` or
+`Runtime.NewBedrockModelClient`. Set the default, high, or small model to an
+inference profile such as `us.amazon.ergo-1.0` or `global.amazon.ergo-1.0`.
+The adapter recognizes Ergo from a system-defined profile ID or ARN. An
+application inference profile ARN identifies the application profile and
+leaves the backing model unknown to the adapter. The bare foundation model ID
+`amazon.ergo-1.0` cannot be invoked directly.
+Ergo accepts text input only. Converse supports system prompts, client-side
+tools, and JSON Schema output. See the [AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html).
+
+Ergo reasons on every request. Converse supports the provider's default
+effort and explicit `low`, `medium`, `high`, `xhigh`, and `max` effort.
+The adapter preserves opaque reasoning on both completion and streaming
+calls for replay alongside tool calls and results. Requests for `none`,
+`minimal`, or readable reasoning summaries return
+`model.ErrThinkingUnsupported`. ConverseStream emits unsigned summary
+text separately from the replayable reasoning, which the adapter cannot
+replay as a signed thinking block.
+
+Ergo spends part of the output allowance on reasoning. A low `MaxTokens` can
+produce a `max_tokens` stop with `OutputLimited` set and no answer text.
+AWS recommends allowing at least 8,192 output tokens. The adapter omits
+temperature from the request for Ergo. See the
+[AWS setup guide](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0-coding-tools.html).
+
+`CountTokens` estimates the request locally and reports `Exact=false`
+because Bedrock does not offer native counting for Ergo. History compression
+can use this estimate when `AllowEstimatedTokens` is enabled. It is an
+approximation of the input size and the provider reports actual usage after
+inference.
+
+The adapter forwards cache checkpoints and Bedrock decides which positions to
+accept. At launch, Bedrock accepts system and message checkpoints for Ergo and
+rejects tool-definition checkpoints with a provider validation error.
+
 ### Thinking on Gemini 3
 
-Gemini 3 uses thinking levels rather than numeric thinking-token budgets. When
-every Gemini 3 model configured on a client accepts the same least-reasoning
-level, set `Options.DisabledThinkingLevel` to that exact provider level. An
-explicit `Thinking.Enable=false` request then uses it; without that
-configuration the request is rejected. Numeric thinking budgets remain
-unsupported for Gemini 3. API-valid configured and per-request temperatures
-are forwarded to Vertex unchanged. A client-level numeric `ThinkingBudget`
-applies only to older Gemini models that accept token budgets; Gemini 3 does
-not inherit it.
+The Vertex Gemini adapter translates `Request.Thinking` directly to
+`ThinkingConfig` using `ThinkingLevel` and `IncludeThoughts` across Gemini
+models:
+
+- Absent `Request.Thinking` and `ThinkingEffortDefault` with
+  `Summaries: false` omit `ThinkingConfig` so Vertex applies the model's
+  default behavior.
+- `ThinkingEffortDefault` with `Summaries: true` sends `IncludeThoughts: true`
+  with no `ThinkingLevel`.
+- `ThinkingEffortMinimal`, `ThinkingEffortLow`, `ThinkingEffortMedium`, and
+  `ThinkingEffortHigh` send the matching `genai.ThinkingLevel` (`MINIMAL`,
+  `LOW`, `MEDIUM`, `HIGH`), paired with `IncludeThoughts: true` when
+  `Summaries` is set. Token counting (`CountTokens`) omits `ThinkingLevel` and
+  preserves only `IncludeThoughts`.
+- `ThinkingEffortNone`, `ThinkingEffortXHigh`, and `ThinkingEffortMax` fail
+  locally with `model.ErrThinkingUnsupported` before calling Vertex: the pinned
+  `genai` SDK has no `ThinkingLevel` value for `xhigh`, `max`, or off, and live
+  probes showed `ThinkingBudget: 0` still generates thoughts on
+  `gemini-3.7-flash` and `gemini-3.8-flash` and returns HTTP 400 on
+  `gemini-4-argon`.
+- Per-model level support is left to Vertex so unsupported values return the
+  provider's HTTP 400 `INVALID_ARGUMENT` unchanged. Live probes on Vertex AI
+  `location=global` (`google.golang.org/genai v1.77.0`) observed:
+  - `LOW`, `MEDIUM`, `HIGH`, and default-level `IncludeThoughts: true` accepted
+    by `gemini-3-flash-preview`, `gemini-3.1-pro-preview`,
+    `gemini-3.1-pro-preview-customtools`, `gemini-3.1-flash-lite`,
+    `gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemini-3.7-flash`,
+    `gemini-3.8-flash`, and `gemini-4-argon`.
+  - `MINIMAL` accepted by `gemini-3-flash-preview`, `gemini-3.1-flash-lite`,
+    `gemini-3.5-flash`, and `gemini-3.5-flash-lite`, and rejected with HTTP 400
+    `INVALID_ARGUMENT` by `gemini-3.1-pro-preview`,
+    `gemini-3.1-pro-preview-customtools`, `gemini-3.7-flash`,
+    `gemini-3.8-flash`, and `gemini-4-argon`.
+  - `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-2.5-flash-lite` (across
+    `global`, `us-central1`, `us-west1`, `us-east4`), `gemini-3-pro-preview`,
+    `gemini-3.6-flash`, `gemini-3.1-flash-lite-preview`, and non-preview
+    `gemini-3-{pro,flash}` / `gemini-3.1-{pro,flash}` returned HTTP 404
+    `NOT_FOUND` and were not verified live.
+- API-valid configured and per-request temperatures are forwarded to Vertex
+  unchanged.
 
 ---
 
@@ -1744,7 +2052,7 @@ directly:
   `codegen.CapsData.MaxRecoveryTurns`.
 
 These names and their serialized field names are intentionally breaking.
-Suspensions written by this runtime use `goa-ai.run-suspension.v14`. Earlier
+Suspensions written by this runtime use `goa-ai.run-suspension.v15`. Earlier
 versions cannot resume on this runtime. Current checkpoints reference an exact
 saved history position; see [Runtime Store](#runtime-store-storagestore) for
 preparation and checkpoint upgrade requirements. They retain the recovery contract: the advertised catalog is stored for every accepted recovery
@@ -2267,14 +2575,16 @@ func (p *MyPlanner) PlanResume(ctx context.Context, input *PlanResumeInput) (*Pl
 }
 ```
 
-This is the safest integration style because the planner-scoped client drains
-the validated model stream and returns only the planner summary.
+The planner-scoped client drains the validated model stream and returns the
+planner summary. It applies the agent's [thinking policy](#choosing-a-default-for-an-agent)
+when the request leaves the choice open.
 
 ### Option 2: ConsumeStream with an Opaque Client
 
 When you want direct control over the validated stream, fetch the opaque
-`model.Client`
-from `PlannerContext.ModelClient` and pair it with `planner.ConsumeStream`:
+`model.Client` from `PlannerContext.ModelClient` and pair it with
+`planner.ConsumeStream`. Set any reasoning choice for this call on
+`Request.Thinking`.
 
 ```go
 mc, ok := input.Agent.ModelClient("bedrock")
@@ -3950,11 +4260,12 @@ boundaries:
   and durable memory-event `result_json`,
 - `model.ToolResultPart.Content` carries semantic provider-facing content only:
   decoded JSON-compatible values on success or plain error text with `IsError=true`,
-- oversized successful transcript content projects to an explicit omission object:
-  `{"omitted":true,"reason":"size_limit","preview":"...","bounds":{...}}`.
+- oversized single successful transcript content (`> 64 KiB`) projects to an explicit omission object:
+  `{"omitted":true,"reason":"size_limit","preview":"...","bounds":{...}}`,
+- when a parallel batch of successful tool results (`<= 64 KiB` each) causes a single `RunLogMessagesAppended` transcript delta to exceed the 1,000,000-byte durable run-log record allowance, the runtime deterministically compacts the largest successful `model.ToolResultPart.Content` payloads in a cloned copy of the delta until the record fits. Each compacted result preserves its `ToolUseID`, `IsError`, and `Blocks`, keeps `bounds`, `preview`, top-level scalar summary/count/status fields, and leading collection items (with `retained_items` truncation counts) within its fair byte share, sets `{"compacted":true,"reason":"turn_input_budget","original_bytes":...}`, suppresses next-page `NextCursor` / `ContinueTool` reminders across every result compacted during convergence in favor of current-page compaction guidance, and excludes generated `continue_<hash>` continuation actions whose latest page was compacted so the model recovers omitted items only by re-querying.
 
-That omission object changes only the bounded content sent to the model. The
-runtime store, continuation checkpoint, child result, final result, and stream
+Both single-result omission and batch/turn compaction change only the bounded content sent to the model. The
+runtime store (`ToolResultReceivedEvent.ResultJSON`), continuation checkpoint, child result, final result, and stream
 event retain the complete successful JSON. Planner resume activities carry
 exact run-record identifiers and load the stored JSON instead of copying large
 results through workflow history.
@@ -3986,12 +4297,14 @@ helpers separately.
 `RegisteredInvocation` together with its exact `ResolvedToolset`. The invocation
 retains the root run identity, selected target and original arguments.
 The resolved toolset supplies the executable schema and provider route; the
-runtime checks that they match the selected target. Pass `WithTextOnly(true)`
-after the memo argument to use the generated text-only argument contract and
-prohibit UI output or host-input requests. This is the only supported run option;
-other run options fail before submission. Service calls retain the restriction in
-their saved request and provider metadata. Native calls preserve it through
-provider preparation, children and continuation.
+runtime checks that they match the selected target. After the memo argument, these
+methods accept `WithTextOnly` and `WithRootExecutionTarget`; other run options
+fail before submission. `WithTextOnly(true)` selects the generated text-only
+argument contract and prohibits UI output or host-input requests.
+`WithRootExecutionTarget` binds the root to one worker build, as described for
+[direct Agent operations](#direct-agent-operations). Service calls retain the
+text-only restriction in their saved request and provider metadata. Native calls
+preserve it through provider preparation, children and continuation.
 
 The host checks the caller's access before submitting work. The engine owns the
 request before a provider starts. Native Agent operations use their
@@ -4066,6 +4379,88 @@ continuation source. Other existing seed kinds retain an empty predecessor.
 Do not infer missing lifecycle identity from labels or timestamps. Service
 continuation seeds are a new format; they cannot be executed by older workers.
 
+### Validate a Registered Start Before Saving It
+
+A host that saves an obligation to start a registered operation can check the
+start first. Call `ValidateToolOperation` for a Session request or
+`ValidateOneShotToolOperation` for a request without a Session. Pass the Registry
+name, resolved toolset, invocation, labels, Memo, and run options that submission
+will use. Validation builds the request with the same constructor as
+`StartToolOperation` and encodes it with the engine's request encoder. It makes
+no provider call, engine start, or storage write.
+
+```go
+err := rt.ValidateToolOperation(sessionID, "catalog", resolved, invocation, labels, memo)
+var tooLarge *engine.PayloadSizeError
+if errors.As(err, &tooLarge) {
+    return fmt.Errorf("request exceeds the %d-byte limit: %w", tooLarge.Limit, err)
+}
+if err != nil {
+    return err
+}
+// Save the accepted request, then submit it with the same arguments.
+```
+
+Validation also rejects records that the workflow would fail to save after the
+engine accepted the start. Each limit is inclusive and applies to one record, and
+every size rejection wraps `*engine.PayloadSizeError`:
+
+| Record | Limit |
+| --- | --- |
+| Encoded workflow start: input, route, worker target, Memo, and engine metadata | 1,048,576 bytes |
+| Each run-started and tool-call-scheduled run-log record | 1,000,000 bytes |
+| Each storage command that saves one of those records | 1,048,576 bytes |
+| For a tool with a declared confirmation, the suspended output and the storage command that saves it | 1,048,576 bytes |
+
+### Service Start Records
+
+A registered service start saves the execution contract of its selected tool in
+`api.RunInput.ServiceContract`. The record holds the tool title, the argument
+schema that the request uses, the result schema, result bounds, confirmation,
+required labels, and server data schemas. A start that passes `WithTextOnly(true)`
+saves the generated text-only argument schema. The record omits descriptions,
+the toolset's other tools, and model-facing metadata, so a large catalog does
+not enlarge each start. The provider registration token, toolset, and tool name
+come from the invocation's service target.
+
+The service worker compiles the argument, result, and server data codecs from
+the saved record with the same functions it uses for complete declarations. It
+reads the record under the text-only policy saved in the same start request and
+rejects a text-only record that requires confirmation. A tool that declares a
+confirmation must also declare a result schema, because the runtime encodes a
+denial as that tool's result. Registration and toolset resolution reject a tool
+that declares a confirmation without a result schema.
+
+The tool-call scheduled record and the `ToolStart` stream event use the saved
+title as the display hint and carry no Registry binding. Service checkpoints do
+not repeat the arguments that the start request already holds. Runtime
+confirmation callbacks registered with `WithToolConfirmation` receive a
+`ToolCall` whose `Registry` is nil; read the Registry and tool names from
+`call.Subject`.
+
+Service workers also read start requests and checkpoints written by earlier
+versions, which carry the complete Registry binding. A run started that way keeps
+its original activity input, checkpoint, and scheduled record shapes, so earlier
+and upgraded workers can share a service queue while workers roll out. Older
+workers cannot read a service contract. Upgrade every worker that calls
+`RegisterToolWorkflow` before any submitter. To roll back, revert submitters
+first. Keep workers that read service contracts until every service run started
+with one has finished. A run that suspended for an answer has not finished,
+even though its first workflow has completed in the engine; its continuation
+still reads the saved contract.
+
+A host can retry or repair a service start that an earlier version accepted
+without any new option. When the engine reports a start conflict, the start
+methods rebuild the earlier request from the same arguments. If it matches, they
+return the accepted workflow without another start. The bundled Temporal and
+in-memory engines attach to it whether it is open or finished. An engine without
+`AttachWorkflow` returns the result of a finished workflow and the original
+conflict for an open one; use `Ensure*ToolOperationCompletion` once it finishes.
+The completion methods likewise accept an engine
+result whose start digest matches the earlier request. The runtime keeps this
+recognition and the earlier binding reader until every service run and suspended
+checkpoint that an earlier version wrote has finished.
+
 ## Direct Agent Operations
 
 Call an exported operation without first publishing it as a tool. The caller
@@ -4110,6 +4505,17 @@ Omitting options preserves unrestricted caller behavior and existing saved
 requests. Update submitters and the selected operation workers before enabling
 this option; older workers reject the new caller policy. No schema regeneration
 or stored-data migration is required.
+
+To check a direct start before saving it, call `ValidateOperation` or
+`ValidateOneShotOperation` with the arguments of the matching start method,
+without the context. Validation builds the same engine request and applies the
+workflow start, run-started record, and storage command limits listed for
+[registered starts](#validate-a-registered-start-before-saving-it). It sizes the
+run-started record with the caller's labels and the `runtime.text_only` label
+that `WithTextOnly(true)` adds. Provider preparation runs later and can add
+provider-owned labels before the record is saved, so validation cannot account
+for them. A size rejection wraps `*engine.PayloadSizeError`. Validation makes no
+provider call, engine start, or storage write.
 
 The final required argument is the existing engine memo map; pass `nil` when
 there is no memo. Its values belong to the accepted launch request and are part
@@ -5029,7 +5435,7 @@ For runtime storage and workflow adapters:
 - Stop setting `policy.CapsState.ExpiresAt`. The workflow owns its budget and
   hard deadlines directly.
 - Treat saved suspensions from versions before
-  `goa-ai.run-suspension.v14` as incompatible. They cannot be resumed by this
+  `goa-ai.run-suspension.v15` as incompatible. They cannot be resumed by this
   runtime.
 
 Install the Goa revision required by this module before regenerating:
@@ -5051,7 +5457,7 @@ For a release that changes generated or persisted runtime shapes:
    new work.
 
 Completed run history keeps the same meaning. Suspensions restored for
-continuation must use the current `goa-ai.run-suspension.v14` contract. Historical
+continuation must use the current `goa-ai.run-suspension.v15` contract. Historical
 reporting does not restore private checkpoint state; see
 [Runtime Store](#runtime-store-storagestore). A host may still need to convert
 its physical records or collections so the new store can read them. That
@@ -5067,17 +5473,12 @@ workflow still requires attachment by exact ID. Deploy every workflow starter
 together before admission resumes. A queryable execution without the reserved
 recipe memo is a conflict; the runtime never infers its original start request.
 
-`goa-ai.run-suspension.v14` is the only accepted suspension schema for
-continuation restoration. Version eleven and earlier are rejected without an
-omission fallback. Before coordinated
-worker upgrade, finish old-format saved work under its owning runtime; if any
-must remain unfinished, obtain a separate host-owned preservation decision.
-This change supplies no migration command and never deletes, cancels, or
-rewrites saved work. Every
-model-authored await item preserves
-its runtime `ToolCallID` separately from the provider `ModelToolCallID`: runtime
-records and continuation responses use the former, while provider transcript
-reconstruction uses the latter.
+`goa-ai.run-suspension.v15` is the only accepted agent suspension schema for
+continuation. Complete or close outstanding suspensions before upgrading
+workers. Historical reads retain the saved records. Each model-authored await
+item stores the runtime tool call ID separately from the provider's ID. Run
+records and continuation responses use the runtime ID. Provider transcript
+reconstruction uses the provider ID.
 
 Ending a session stops future work but retains its run metadata for inspection.
 When the owning application permanently deletes the session's application data, it
@@ -5461,7 +5862,7 @@ type Sink interface {
 | `planner_thought` | `PlannerThoughtPayload` (live planner notes and provider thinking for a trusted host to translate) |
 | `await_clarification` | `AwaitClarificationPayload` |
 | `await_external_tools` | `AwaitExternalToolsPayload` |
-| `usage` | `UsagePayload` (input_tokens, output_tokens) |
+| `usage` | `UsagePayload` (one model call's [token usage](#token-usage) with its model) |
 | `workflow` | `WorkflowPayload` (phase, status, error_kind, retryable, error, debug_error) |
 | `child_run_linked` | `ChildRunLinkedPayload` (child run link) |
 
@@ -5584,15 +5985,25 @@ The existing history policy recognizes the request-byte marker only where it
 already handles image capacity: the initial count can trigger compression,
 adding optional older turns can stop, and a summary can be counted with fewer
 older complete turns within its declared source coverage. All system messages,
-the complete newest turn and fixed request settings stay present. Failure to
-admit that required request ends the operation.
+the complete newest turn structure (`ToolUseID`, `IsError`, `Blocks`, error tool
+results, and non-tool parts), and fixed request settings stay present. When the
+newest turn alone (or the summary plus newest turn) exceeds
+`model.ErrRequestByteCapacity` and carries compactable successful
+`ToolResultPart` payloads, `Compress` progressively compacts those
+`ToolResultPart.Content` values in a cloned turn copy before failing. Failure to
+admit that required request when no compactable tool results exist—or when
+minimal `{compacted:true}` stubs still exceed the allowance—ends the operation.
 
-The summary-generation request must retain all selected original evidence,
-including native images. Its byte-capacity failure ends work without omitting
-evidence, splitting the request or generating another summary. Failure to fit
-the summary plus newest turn also ends work. Final completion and stream calls
-are independently admitted by the adapter: an earlier successful token count
-does not authorize them. There is no new counting trigger or automatic retry.
+The summary-generation request retains all selected original evidence, including
+native images, without dropping messages, omitting media, or splitting the
+request. Quoted successful `ToolResultPart.Content` payloads in the summary
+prompt are bounded to `256 KiB` (`4 * transcript.MaxToolResultContentBytes`) and
+step down locally if summary generation hits `model.ErrRequestByteCapacity` or
+the summary model's context window limit. Byte-capacity failures caused by
+non-compactable evidence (such as native images or plain text), or remaining at
+minimal compaction stubs, end work without generating another summary. Final
+completion and stream calls are independently admitted by the adapter: an
+earlier successful token count does not authorize them.
 
 This marker uses the existing saved request-validation error format and requires
 no data conversion or generated API change. Its identity is used locally during
@@ -6361,7 +6772,11 @@ counts; history policies neither repair malformed messages nor relax validation.
 
 Counting complete exchanges may summarize later than counting message fragments,
 and the newest indivisible exchange may be larger. Configured thresholds and
-token ceilings are unchanged: an oversized newest exchange still fails explicitly.
+token ceilings are unchanged: when an oversized newest exchange contains
+compactable successful `ToolResultPart.Content` payloads, `Compress` compacts
+them in a request-scoped copy; an oversized newest exchange without compactable
+tool results (or still exceeding the ceiling at minimal compaction stubs) fails
+explicitly.
 This correction changes no public API, generated code, stored transcript, or
 workflow command. Applications adopt it through their framework dependency;
 there is no data migration, and older binaries retain their previous behavior.
@@ -6385,11 +6800,16 @@ The next request uses the registered history policy with mandatory compaction.
 `Compress` summarizes all older turns while preserving every System message
 and the newest complete turn. It does this even when a local estimate was
 below the ordinary trigger. A reused summary must replace additional original
-messages, and the destination counter must report a strictly smaller input
+messages unless every older turn is already summarized (or only one turn
+exists), in which case `Compress` compacts newest-turn `ToolResultPart.Content`
+payloads strictly below `ContextWindowNewestTurnBytes` down to minimal stubs.
+In every case, the destination counter must report a strictly smaller input
 count before another inference can start. Estimates remain estimates and do
 not guarantee provider fit. Missing summary support, failed counting, a larger
 summary, or already-maximal compaction stops explicitly without another request.
-Custom policies must return a valid summary with those same progress properties.
+Custom policies must either return a valid summary replacing additional older
+messages or apply valid newest-turn `ToolResultPart.Content` compaction with
+those same strict progress properties.
 
 Each replacement consumes the existing `MaxRecoveryTurns` budget; it does not
 reset tool-call or time budgets, repeat accepted tools, or create another retry
@@ -6401,13 +6821,16 @@ reports uncached input, cache reads, and cache writes separately. Recovery
 retains those reported values without treating an estimate as billing data.
 
 There is no stored-transcript migration or model configuration change.
-`ModelInvocationRecovery.ContextWindow` is an additional runtime-owned activity
-variant, validated as mutually exclusive with other recovery variants. Keep
+`ModelInvocationRecovery.ContextWindow` (along with
+`ContextWindowNewestTurnBytes`) and workflow-level `> 1 MB` parallel tool-batch
+compaction affect Temporal plan-activity payloads and workflow replay history. Keep
 existing workflow executions on their original code and deploy matching updated
-activity and workflow workers together, using the engine's workflow versioning
-contract. Old workers cannot interpret this new recovery variant. Rollback
-restores the earlier behavior for newly started executions; executions already
-using the new variant must retain their updated workers until completion.
+activity and workflow workers together on versioned task queues (or drain
+in-flight runs before rolling back), using the engine's workflow versioning
+contract. Old workers cannot interpret new recovery payload fields or replay
+changed batch-compaction deltas. Rollback restores the earlier behavior for
+newly started executions; executions already using the updated behavior must
+retain their updated workers until completion.
 
 ### Preparing conversation messages
 
@@ -6561,8 +6984,27 @@ trigger budget from the exact-retention budget:
   threshold fits, while a larger count triggers compression. The runtime checks
   the newest turn even when retention uses only `KeepMaxTurns`. After generating
   one summary, it counts the actual summary plus eligible complete turns and
-  removes oldest optional turns until the combination fits. Summary plus newest
-  still exceeding the threshold is an error.
+  removes oldest optional turns until the combination fits. If the newest turn
+  alone (or the generated summary plus the newest turn) still exceeds
+  `CompressAtMaxInputTokens` or local request byte capacity (`model.ErrRequestByteCapacity`)
+  and the newest turn contains compactable successful `ToolResultPart` payloads,
+  `Compress` progressively compacts those `ToolResultPart.Content` values in a
+  cloned copy of the newest turn (preserving `ToolUseID`, `IsError`, `Blocks`,
+  and reusable `HistorySummary` state) using at most five bounded `CountTokens`
+  probes per compaction pass (at most two passes when fitting both the newest
+  turn and the generated summary) before
+  failing, and request preparation removes any generated `continue_<hash>`
+  continuation action whose latest page was compacted from `Request.Tools` so a
+  stale next-page reminder fails loudly as an unadvertised tool instead of
+  skipping omitted current-page items. Quoted successful `ToolResultPart.Content` payloads in historical
+  summary requests are bounded to `256 KiB` and step down locally if summary
+  generation hits `model.ErrRequestByteCapacity` or reaches the summary model's
+  context window limit. During forced context-window recovery when no older
+  turns remain to summarize, each recovery turn steps strictly below the
+  previous failed attempt's newest-turn tool-result byte ceiling down to minimal
+  `{compacted:true}` stubs before stopping cleanly. Newest turns without
+  compactable tool results, or turns that still exceed the limit at minimal
+  stubs, return an explicit error.
 - Bedrock uses Runtime `CountTokens` when the resolved model supports it.
   Claude Opus 4.7, Opus 4.8, Opus 5, Sonnet 5, and Mythos 5 require
   `bedrock.Options.MantleTokenCounter` instead. `bedrock.New` and
@@ -6843,32 +7285,29 @@ err := rt.RegisterModel("bedrock", bedrockClient)
 
 // Create Bedrock client via runtime helper
 client, err := rt.NewBedrockModelClient(awsClient, runtime.BedrockConfig{
-    DefaultModel:   "us.anthropic.claude-3-5-sonnet-20240620-v1:0",
-    HighModel:      "us.anthropic.claude-3-opus-20240229-v1:0",
-    SmallModel:     "us.anthropic.claude-3-haiku-20240307-v1:0",
-    MaxTokens:      4096,
-    ThinkingBudget: 10000,
+    DefaultModel: "us.anthropic.claude-3-5-sonnet-20240620-v1:0",
+    HighModel:    "us.anthropic.claude-3-opus-20240229-v1:0",
+    SmallModel:   "us.anthropic.claude-3-haiku-20240307-v1:0",
+    MaxTokens:    4096,
 })
 
 // Create OpenAI client via runtime helper
 openAIClient, err := rt.NewOpenAIModelClient(runtime.OpenAIConfig{
-    APIKey:         os.Getenv("OPENAI_API_KEY"),
-    DefaultModel:   "gpt-5-mini",
-    HighModel:      "gpt-5",
-    SmallModel:     "gpt-5-nano",
-    MaxTokens:      4096,
-    ThinkingEffort: "high",
+    APIKey:       os.Getenv("OPENAI_API_KEY"),
+    DefaultModel: "gpt-5-mini",
+    HighModel:    "gpt-5",
+    SmallModel:   "gpt-5-nano",
+    MaxTokens:    4096,
 })
 
 // Create a Gemini-on-Vertex client via runtime helper (Application Default Credentials)
 geminiClient, err := rt.NewVertexGeminiModelClient(ctx, runtime.VertexConfig{
-    ProjectID:      "my-gcp-project",
-    Location:       "us-central1",
-    DefaultModel:   "gemini-2.5-flash",
-    HighModel:      "gemini-3-pro-preview",
-    SmallModel:     "gemini-2.5-flash-lite",
-    MaxTokens:      4096,
-    ThinkingBudget: 10000,
+    ProjectID:    "my-gcp-project",
+    Location:     "global",
+    DefaultModel: "gemini-3.5-flash",
+    HighModel:    "gemini-3.1-pro-preview",
+    SmallModel:   "gemini-3.1-flash-lite",
+    MaxTokens:    4096,
 })
 
 // Create a Claude-on-Vertex client via runtime helper. This is pure
@@ -6886,13 +7325,6 @@ Runtime-owned model factories are transcript-stateless. Callers must pass the
 complete provider-ready transcript in `model.Request.Messages`, and the runtime
 persists canonical transcript deltas so they can be replayed from the durable
 runlog when needed.
-
-When `model.Request.Thinking.Enable` is true for a Bedrock adaptive Claude
-model, the Bedrock adapter requests summarized reasoning output explicitly so
-trusted hosts can receive text when their profile enables thinking. This
-includes Claude Sonnet 5, whose
-always-on adaptive thinking otherwise defaults to a signature-only block, as
-well as Claude Opus 4.7 and later adaptive revisions.
 
 Gemini 3-class models attach an opaque thought signature to `functionCall`
 parts (not just to thought parts). The `features/model/vertex` adapter
@@ -7417,8 +7849,12 @@ are occurring.
 
 The catalog attributes contain byte counts and bounded metadata, not raw
 schemas, arguments, or results. Storage failures are recorded on the operation's
-span; caller context cancellation is not marked as a storage fault. These spans
-use the application's OpenTelemetry sampling policy.
+span; caller context cancellation is not marked as a storage fault. A toolset
+that does not exist is the catalog's answer, not a fault: the span completes
+with `toolregistry.catalog.toolset_found` set to `false`, and the caller decides
+what absence means (for example, the first registration of a new toolset, or a
+`not_found` result for `GetToolset`). These spans use the application's
+OpenTelemetry sampling policy.
 
 Every registry replica emits `toolregistry.catalog.entry` for each active
 toolset returned by the shared catalog. Retired records remain stored but do
@@ -8521,10 +8957,11 @@ the agent runtime. Generated registry providers send the same host requests
 through registry wire protocol 15; the consumer returns the existing unfinished
 execution outcome. Only the completed branch runs tool-result transforms,
 bounds and server-only data conversion.
-The runtime saves the original tool arguments and opaque state in a version-14
-run suspension, then publishes `await_mcp_input` to the trusted host. The host
-resumes the exact saved suspension with `PendingInputResponse.MCP`, containing
-the tool call ID and a response for each requested input ID. The runtime validates
+The runtime saves the original tool arguments and opaque state in the current
+agent suspension format (`goa-ai.run-suspension.v15`), then publishes
+`await_mcp_input` to the trusted host. The host resumes the exact saved
+suspension with `PendingInputResponse.MCP`, containing the tool call ID and a
+response for each requested input ID. The runtime validates
 the answers and executes the next round of the same call. The model never authors
 transport IDs or server state. A state-only round has an empty request map; the
 host decides when to resume it with an empty response map. An empty request
@@ -8544,7 +8981,7 @@ repeat an external side effect.
 This is a breaking upgrade. Remove the DSL `ProtocolVersion` option and
 regenerate all packages. Deploy clients and servers using the same current
 protocol. Resolve incompatible suspended runs on their owning worker version
-before installing the new runtime. Only `goa-ai.run-suspension.v14` is accepted;
+before installing the new runtime. Only `goa-ai.run-suspension.v15` is accepted;
 earlier checkpoints have no legacy reader or conversion path. Rollback requires
 compatible binaries, generated contracts and stored data; current suspensions
 cannot be resumed by the previous runtime. See the

@@ -24,8 +24,8 @@ type (
 	}
 )
 
-// Clone gives a new owner independent saved definition bytes. A nil binding
-// identifies a static tool and remains nil.
+// Clone gives a new owner independent saved definition bytes. A nil receiver
+// returns nil.
 func (b *RegistryBinding) Clone() *RegistryBinding {
 	if b == nil {
 		return nil

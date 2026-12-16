@@ -10,6 +10,7 @@ import (
 	genregistry "goa.design/goa-ai/registry/gen/registry"
 	"goa.design/goa-ai/runtime/agent"
 	"goa.design/goa-ai/runtime/agent/api"
+	toolcontract "goa.design/goa-ai/runtime/toolregistry/contract"
 )
 
 // prepareClientContinuation checks the saved identity and requested response
@@ -72,7 +73,7 @@ func operationCheckpointDeclaration(checkpoint *workflowCheckpoint) (*genregistr
 	if spec.Name != checkpoint.Context.Tool {
 		return nil, errors.New("direct suspension does not match its retained operation")
 	}
-	spec, err = exactOperationSpec(spec, &PolicyOverrides{TextOnly: checkpoint.Context.TextOnly})
+	spec, err = toolcontract.SelectExecution(spec, checkpoint.Context.TextOnly)
 	if err != nil {
 		return nil, err
 	}

@@ -170,34 +170,48 @@ func (r *Runtime) confirmationPlanForSpec(
 	if call.TextOnly {
 		return nil, false, errors.New("text-only tools cannot require confirmation")
 	}
+	plan, err := renderSpecConfirmation(spec, call.Payload)
+	if err != nil {
+		return nil, false, err
+	}
+	return plan, true, nil
+}
+
+// renderSpecConfirmation renders and validates a design-time confirmation
+// prompt and denied result against the tool's declared result codec.
+func renderSpecConfirmation(spec tools.ToolSpec, payload rawjson.Message) (*confirmationPlan, error) {
+	decodeResult := spec.Result.Codec.FromJSON
+	if decodeResult == nil {
+		return nil, fmt.Errorf("confirmation for %q requires a result schema", spec.Name)
+	}
 	c := spec.Confirmation
 	var payloadVal any
-	if err := rawjson.Unmarshal(call.Payload, &payloadVal); err != nil {
-		return nil, false, fmt.Errorf("decode payload for confirmation %q: %w", call.Name, err)
+	if err := rawjson.Unmarshal(payload, &payloadVal); err != nil {
+		return nil, fmt.Errorf("decode payload for confirmation %q: %w", spec.Name, err)
 	}
 
 	prompt, err := renderConfirmationTemplate("prompt", c.PromptTemplate, payloadVal)
 	if err != nil {
-		return nil, false, fmt.Errorf("render confirmation prompt for %q: %w", call.Name, err)
+		return nil, fmt.Errorf("render confirmation prompt for %q: %w", spec.Name, err)
 	}
 	deniedJSON, err := renderConfirmationTemplate("denied_result", c.DeniedResultTemplate, payloadVal)
 	if err != nil {
-		return nil, false, fmt.Errorf("render denied result for %q: %w", call.Name, err)
+		return nil, fmt.Errorf("render denied result for %q: %w", spec.Name, err)
 	}
 	deniedRaw := json.RawMessage(deniedJSON)
 	if !json.Valid(deniedRaw) {
-		return nil, false, fmt.Errorf("denied result template for %q did not render valid JSON", call.Name)
+		return nil, fmt.Errorf("denied result template for %q did not render valid JSON", spec.Name)
 	}
-	deniedResult, err := spec.Result.Codec.FromJSON(deniedRaw)
+	deniedResult, err := decodeResult(deniedRaw)
 	if err != nil {
-		return nil, false, fmt.Errorf("decode denied result for %q: %w", call.Name, err)
+		return nil, fmt.Errorf("decode denied result for %q: %w", spec.Name, err)
 	}
 
 	return &confirmationPlan{
 		Title:        c.Title,
 		Prompt:       prompt,
 		DeniedResult: deniedResult,
-	}, true, nil
+	}, nil
 }
 
 // renderConfirmationTemplate renders a confirmation template against a decoded

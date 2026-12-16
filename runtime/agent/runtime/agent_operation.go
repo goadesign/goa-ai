@@ -13,10 +13,11 @@ import (
 	"goa.design/goa-ai/runtime/agent"
 	"goa.design/goa-ai/runtime/agent/api"
 	"goa.design/goa-ai/runtime/agent/engine"
+	"goa.design/goa-ai/runtime/agent/engine/contract"
 	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/run"
 	"goa.design/goa-ai/runtime/agent/tools"
-	registrycontract "goa.design/goa-ai/runtime/toolregistry/contract"
+	toolcontract "goa.design/goa-ai/runtime/toolregistry/contract"
 )
 
 // StartOperation accepts one sessionful call to a declared Agent operation.
@@ -44,6 +45,49 @@ func (r *Runtime) StartOneShotOperation(
 	return r.startOperation(ctx, "", runID, operation, arguments, labels, memo, opts...)
 }
 
+// ValidateOperation checks the exact sessionful direct Agent operation start
+// request against contract rules and workflow/run-log byte limits. It performs
+// no storage, provider call, or engine submission.
+func (r *Runtime) ValidateOperation(
+	sessionID, runID string, operation *genregistry.ToolSchema,
+	arguments rawjson.Message, labels map[string]string, memo map[string]any, opts ...RunOption,
+) error {
+	if sessionID == "" {
+		return ErrMissingSessionID
+	}
+	return validateDirectOperationStart(sessionID, runID, operation, arguments, labels, memo, opts...)
+}
+
+// ValidateOneShotOperation checks the exact sessionless direct Agent operation
+// start request against contract rules and workflow/run-log byte limits. It
+// performs no storage, provider call, or engine submission.
+func (r *Runtime) ValidateOneShotOperation(
+	runID string, operation *genregistry.ToolSchema,
+	arguments rawjson.Message, labels map[string]string, memo map[string]any, opts ...RunOption,
+) error {
+	return validateDirectOperationStart("", runID, operation, arguments, labels, memo, opts...)
+}
+
+// validateDirectOperationStart checks the exact request and initial start
+// record limits that submission and completion repair enforce.
+func validateDirectOperationStart(
+	sessionID, runID string, operation *genregistry.ToolSchema,
+	arguments rawjson.Message, labels map[string]string, memo map[string]any, opts ...RunOption,
+) error {
+	request, err := prepareOperationRequest(sessionID, runID, operation, arguments, labels, memo, opts...)
+	if err != nil {
+		return err
+	}
+	if err := engine.ValidateWorkflowStartRequest(request); err != nil {
+		return err
+	}
+	normalized, err := contract.NormalizeRootRequest(request)
+	if err != nil {
+		return err
+	}
+	return validateRunStartRecordBounds(normalized.Request.Input, normalized.Digest)
+}
+
 // selectedRunTool returns the retained direct operation or delegated tool
 // contract. Both use this result to validate typed planner output.
 func selectedRunTool(context run.Context, executor agent.Ident, lookup toolSpecLookup) (*tools.ToolSpec, error) {
@@ -66,7 +110,7 @@ func selectedRunTool(context run.Context, executor agent.Ident, lookup toolSpecL
 // compileAgentOperation uses generated declaration validation and requires the
 // selected executor to own the operation. It does not grant application access.
 func compileAgentOperation(operation *genregistry.ToolSchema, executor agent.Ident) (tools.ToolSpec, error) {
-	spec, err := registrycontract.Compile(operation)
+	spec, err := toolcontract.Compile(operation)
 	if err != nil {
 		return tools.ToolSpec{}, err
 	}
@@ -134,7 +178,7 @@ func prepareOperationRequest(sessionID, runID string, operation *genregistry.Too
 	if err != nil {
 		return engine.WorkflowStartRequest{}, err
 	}
-	spec, err = exactOperationSpec(spec, policy)
+	spec, err = toolcontract.SelectExecution(spec, policy != nil && policy.TextOnly)
 	if err != nil {
 		return engine.WorkflowStartRequest{}, err
 	}
@@ -171,7 +215,7 @@ func validateDirectOperationInput(input *api.RunInput) error {
 	if input.Operation == nil {
 		return errors.New("direct Agent operation is required")
 	}
-	if input.Continuation != nil || input.ToolRegistry != nil || input.ParentRunID != "" || input.ParentAgentID != "" || input.ParentToolCallID != "" {
+	if input.Continuation != nil || input.ToolRegistry != nil || len(input.ServiceContract) != 0 || input.ParentRunID != "" || input.ParentAgentID != "" || input.ParentToolCallID != "" {
 		return errors.New("direct Agent operation cannot include continuation, publication or parent identity")
 	}
 	executor, isAgent := input.Subject.Executor.AsAgent()
@@ -185,7 +229,7 @@ func validateDirectOperationInput(input *api.RunInput) error {
 	if spec.Name != input.Tool {
 		return errors.New("direct operation name differs from the selected contract")
 	}
-	spec, err = exactOperationSpec(spec, input.Policy)
+	spec, err = toolcontract.SelectExecution(spec, input.Policy != nil && input.Policy.TextOnly)
 	if err != nil {
 		return err
 	}

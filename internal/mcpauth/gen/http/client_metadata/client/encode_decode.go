@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 
 	goahttp "goa.design/goa/v3/http"
 )
@@ -22,6 +23,9 @@ import (
 // to call the "client_metadata" service "read" endpoint
 func (c *Client) BuildReadRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ReadClientMetadataPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("GET", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("client_metadata", "read", u.String(), err)
@@ -86,6 +90,9 @@ func DecodeReadResponse(decoder func(*http.Response) goahttp.Decoder, restoreBod
 // path set to call the "client_metadata" service "signed_read" endpoint
 func (c *Client) BuildSignedReadRequest(ctx context.Context, v any) (*http.Request, error) {
 	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: SignedReadClientMetadataPath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
 	req, err := http.NewRequest("GET", u.String(), nil)
 	if err != nil {
 		return nil, goahttp.ErrInvalidURL("client_metadata", "signed_read", u.String(), err)
