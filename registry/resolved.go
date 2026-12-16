@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"time"
 
 	genregistry "goa.design/goa-ai/registry/gen/registry"
 	"goa.design/goa-ai/runtime/toolregistry"
@@ -73,5 +74,5 @@ func (s *Service) callResolvedTool(ctx context.Context, prepared preparedToolCal
 	if !errors.Is(err, errCallAdmissionNotFound) {
 		return nil, callDecisionError(err)
 	}
-	return s.routeUnpublishedToolCall(ctx, prepared, s.newExecutionDeadline(ctx))
+	return s.routeUnpublishedToolCall(ctx, prepared, time.Now().Add(s.executionTimeout))
 }

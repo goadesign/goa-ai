@@ -500,7 +500,7 @@ func (s *Service) CallTool(ctx context.Context, p *genregistry.CallToolPayload) 
 		return nil, callDecisionError(err)
 	}
 
-	return s.routeUnpublishedToolCall(ctx, prepared, s.newExecutionDeadline(ctx))
+	return s.routeUnpublishedToolCall(ctx, prepared, time.Now().Add(s.executionTimeout))
 }
 
 // RetryTool republishes only the exact original admission after a provider
@@ -756,6 +756,20 @@ func (s *Service) routeUnpublishedToolCall(
 			}
 			return s.rejectPreparedToolCall(ctx, prepared, err)
 		}
+		// A new admission saves the time left until this deadline. The caller's
+		// request deadline caps it: a provider still running after the caller
+		// stopped waiting produces a result nobody reads, and providers plan
+		// partial work against the deadline they receive. The cap applies only
+		// here, after a healthy provider is found, because the caller's deadline
+		// ends this transport attempt, not the call: a caller that stops waiting
+		// for a provider can retry the same call. An existing admission keeps
+		// the deadline it was saved with.
+		if callerDeadline, ok := ctx.Deadline(); ok {
+			executionTimeout = min(executionTimeout, time.Until(callerDeadline))
+			if executionTimeout < time.Millisecond {
+				return nil, genregistry.MakeServiceUnavailable(context.DeadlineExceeded)
+			}
+		}
 		admission, _, err := s.callAdmissions.Ensure(
 			ctx, prepared.toolset, prepared.toolUseID, registration.RegistrationToken,
 			prepared.admissionDigest, executionTimeout, s.resultStreamTTL,
@@ -931,22 +945,6 @@ func (s *Service) publishAdmittedCall(
 		return fmt.Errorf("initialize result stream %q: %w", resultStreamID, err)
 	}
 	return nil
-}
-
-// newExecutionDeadline selects the absolute deadline saved with a new call.
-// The registry's execution timeout is the longest a provider may run, but it
-// never extends past the caller's own request deadline: the executor sends the
-// call with the deadline of the work that waits for the result, and a provider
-// that keeps running after that caller has stopped waiting produces a result
-// nobody reads. Providers receive this deadline with the call, so they can
-// stop or return partial work in time. An admitted call keeps the deadline it
-// was saved with when the caller retries or replays it.
-func (s *Service) newExecutionDeadline(ctx context.Context) time.Time {
-	deadline := time.Now().Add(s.executionTimeout)
-	if callerDeadline, ok := ctx.Deadline(); ok && callerDeadline.Before(deadline) {
-		return callerDeadline
-	}
-	return deadline
 }
 
 // waitForHealthyProvider holds an unpublished call while its active toolset has
