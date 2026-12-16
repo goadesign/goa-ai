@@ -3,6 +3,10 @@ package reminder
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"goa.design/goa-ai/internal/modelmetadata"
 	"goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/rawjson"
 )
@@ -131,5 +135,52 @@ func TestInjectMessages(t *testing.T) {
 	}
 	if out[4].Role != model.ConversationRoleSystem {
 		t.Fatalf("expected fifth message to be injected system, got %q", out[4].Role)
+	}
+}
+
+// A recovery reminder marks the one grouped per-turn System message without
+// changing its position or the message count, including when the request ends
+// on assistant text a rejected response already published.
+func TestInjectMessagesMarksRecoveryMessage(t *testing.T) {
+	history := []*model.Message{
+		{Role: model.ConversationRoleUser, Parts: []model.Part{model.TextPart{Text: "question"}}},
+		{Role: model.ConversationRoleAssistant, Parts: []model.Part{
+			model.ToolUsePart{ID: "tu1", Name: "tool", Input: rawjson.Message(`{}`)},
+		}},
+		{Role: model.ConversationRoleUser, Parts: []model.Part{
+			model.ToolResultPart{ToolUseID: "tu1", Content: map[string]any{"ok": true}},
+		}},
+		{Role: model.ConversationRoleAssistant, Parts: []model.Part{model.TextPart{Text: "published note"}}},
+	}
+	userTurn := Reminder{ID: "guidance", Text: "guidance", Attachment: Attachment{Kind: AttachmentUserTurn}}
+	recovery := Reminder{ID: "recovery", Text: "replace it", Attachment: Attachment{Kind: AttachmentRecovery}}
+	cases := []struct {
+		name      string
+		reminders []Reminder
+		marked    bool
+		text      string
+	}{
+		{name: "user turn only", reminders: []Reminder{userTurn}, text: "<system-reminder>guidance</system-reminder>"},
+		{name: "recovery only", reminders: []Reminder{recovery}, marked: true, text: "<system-reminder>replace it</system-reminder>"},
+		{
+			name:      "recovery grouped with user turn",
+			reminders: []Reminder{recovery, userTurn},
+			marked:    true,
+			text:      "<system-reminder>replace it</system-reminder>\n\n<system-reminder>guidance</system-reminder>",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := InjectMessages(history, tc.reminders)
+			require.NoError(t, err)
+			require.Len(t, out, len(history)+1)
+			injected := out[3]
+			assert.Equal(t, model.ConversationRoleSystem, injected.Role)
+			assert.Equal(t, []model.Part{model.TextPart{Text: tc.text}}, injected.Parts)
+			requested, err := modelmetadata.Flag(injected.Meta, modelmetadata.RecoveryResume)
+			require.NoError(t, err)
+			assert.Equal(t, tc.marked, requested)
+			assert.Equal(t, model.ConversationRoleAssistant, out[4].Role)
+		})
 	}
 }

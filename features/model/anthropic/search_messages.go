@@ -17,7 +17,9 @@ import (
 
 // translateSearchResponse separates native discovery from semantic blocks,
 // translates the latter through the ordinary response decoder, and retains only
-// this invocation's discovery and newly injected availability changes.
+// this invocation's discovery, newly injected availability changes, and whether
+// the request added the recovery continuation. encodeMessages replays each
+// retained message input before this response, where the request placed it.
 func translateSearchResponse(msg *sdk.Message, enc *encodedRequest) (*model.Response, error) {
 	if msg == nil {
 		return translateResponse(msg, enc.provToCanon)
@@ -73,6 +75,9 @@ func translateSearchResponse(msg *sdk.Message, enc *encodedRequest) (*model.Resp
 		return nil, err
 	}
 	if !hasSearch && len(enc.search.changes) == 0 {
+		if enc.continued && len(response.Content) > 0 {
+			response.Content[0].Meta = map[string]any{recoveryContinuationKey: true}
+		}
 		return response, nil
 	}
 	if len(response.Content) == 0 || semanticIndex == 0 {
@@ -113,6 +118,9 @@ func translateSearchResponse(msg *sdk.Message, enc *encodedRequest) (*model.Resp
 	}
 	if len(enc.search.changes) > 0 {
 		meta[searchChangesKey] = slices.Clone(enc.search.changes)
+	}
+	if enc.continued {
+		meta[recoveryContinuationKey] = true
 	}
 	response.Content[0].Meta = meta
 	return response, nil

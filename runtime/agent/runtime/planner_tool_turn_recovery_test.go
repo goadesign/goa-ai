@@ -20,6 +20,7 @@ import (
 	"goa.design/goa-ai/runtime/agent/planner"
 	"goa.design/goa-ai/runtime/agent/policy"
 	"goa.design/goa-ai/runtime/agent/rawjson"
+	"goa.design/goa-ai/runtime/agent/reminder"
 	"goa.design/goa-ai/runtime/agent/tools"
 )
 
@@ -66,6 +67,7 @@ func TestRunLoopRecoversRejectedStreamedToolCallTurn(t *testing.T) {
 				require.Len(t, input.Reminders, 1)
 				assert.Contains(t, input.Reminders[0].Text, batchRuleCorrection)
 				assert.Contains(t, input.Reminders[0].Text, "Produce replacement planning output")
+				assert.Equal(t, reminder.AttachmentRecovery, input.Reminders[0].Attachment.Kind)
 				summary, err := streamPreResponseModel(ctx, input)
 				require.NoError(t, err)
 				require.Len(t, summary.ToolCalls, 1)

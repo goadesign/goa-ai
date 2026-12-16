@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"goa.design/goa-ai/features/model/toolname"
+	"goa.design/goa-ai/internal/modelmetadata"
 	"goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/rawjson"
 )
@@ -245,4 +246,135 @@ func TestEncodeMessagesThinkingVariants(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+// A recovery request that would end on replayed assistant text gains one fixed
+// user turn. Without the marker, or when the request already ends in user
+// input, the encoded conversation is unchanged.
+// TestRecoveryContinuationReplay owns the recovery continuation contract. A
+// marked recovery request that would end on assistant text gains one fixed user
+// turn; the accepted response records it; later requests replay that turn so
+// the messages before the accepted response match the retry exactly.
+func TestRecoveryContinuationReplay(t *testing.T) {
+	raw, err := NewProvider(&stubMessagesClient{}, Options{DefaultModel: "claude-opus-5"})
+	require.NoError(t, err)
+	provider := raw.(*provider)
+	lookup := &model.ToolDefinition{
+		Name: "lookup", Description: "Look up a record.",
+		Input: mustAnthropicToolInput(t, rawjson.Message(`{"type":"object","additionalProperties":false}`)),
+	}
+	question := &model.Message{Role: model.ConversationRoleUser, Parts: []model.Part{model.TextPart{Text: "question"}}}
+	call := &model.Message{Role: model.ConversationRoleAssistant, Parts: []model.Part{
+		model.ToolUsePart{ID: "tu1", Name: "lookup", Input: rawjson.Message(`{}`)},
+	}}
+	result := &model.Message{Role: model.ConversationRoleUser, Parts: []model.Part{
+		model.ToolResultPart{ToolUseID: "tu1", Content: "found"},
+	}}
+	published := &model.Message{Role: model.ConversationRoleAssistant, Parts: []model.Part{model.TextPart{Text: "published note"}}}
+	instruction := func(meta map[string]any) *model.Message {
+		return &model.Message{
+			Role:  model.ConversationRoleSystem,
+			Parts: []model.Part{model.TextPart{Text: "<system-reminder>correction</system-reminder>"}},
+			Meta:  meta,
+		}
+	}
+	marked := map[string]any{modelmetadata.RecoveryResume: true}
+	encode := func(messages ...*model.Message) (*encodedRequest, error) {
+		return provider.encodeRequest(t.Context(), &model.Request{
+			MaxTokens: 128, Messages: messages, Tools: []*model.ToolDefinition{lookup},
+		})
+	}
+	user, assistant := sdk.MessageParamRoleUser, sdk.MessageParamRoleAssistant
+	tests := []struct {
+		name      string
+		messages  []*model.Message
+		roles     []sdk.MessageParamRole
+		continued bool
+		wantErr   string
+	}{
+		{
+			name:      "recovery after published text",
+			messages:  []*model.Message{question, call, result, instruction(marked), published},
+			roles:     []sdk.MessageParamRole{user, assistant, user, assistant, user},
+			continued: true,
+		},
+		{
+			name:     "recovery ending in tool result",
+			messages: []*model.Message{question, call, result, instruction(marked)},
+			roles:    []sdk.MessageParamRole{user, assistant, user},
+		},
+		{
+			name:     "assistant turn without recovery",
+			messages: []*model.Message{question, call, result, instruction(nil), published},
+			roles:    []sdk.MessageParamRole{user, assistant, user, assistant},
+		},
+		{
+			name:     "malformed marker",
+			messages: []*model.Message{question, instruction(map[string]any{modelmetadata.RecoveryResume: "yes"}), published},
+			wantErr:  "anthropic: recovery_resume_v1 must be true",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			enc, err := encode(test.messages...)
+			if test.wantErr != "" {
+				require.EqualError(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			roles := make([]sdk.MessageParamRole, len(enc.messages))
+			for i, message := range enc.messages {
+				roles[i] = message.Role
+			}
+			require.Equal(t, test.roles, roles)
+			require.Len(t, enc.system, 1)
+			require.Equal(t, "<system-reminder>correction</system-reminder>", enc.system[0].Text)
+			require.Equal(t, test.continued, enc.continued)
+			if test.continued {
+				last := enc.messages[len(enc.messages)-1]
+				require.Len(t, last.Content, 1)
+				require.NotNil(t, last.Content[0].OfText)
+				require.Equal(t, recoveryContinuation, last.Content[0].OfText.Text)
+			}
+		})
+	}
+
+	// Reject, retry, accept thinking with a tool call, then send its result.
+	retry, err := encode(question, call, result, instruction(marked), published)
+	require.NoError(t, err)
+	acceptedTurn := &sdk.Message{
+		StopReason: sdk.StopReasonToolUse,
+		Content: []sdk.ContentBlockUnion{
+			{Type: "thinking", Signature: "sig"},
+			{Type: "tool_use", ID: "tu2", Name: "lookup", Input: json.RawMessage(`{}`)},
+		},
+	}
+	accepted, err := translateSearchResponse(acceptedTurn, retry)
+	require.NoError(t, err)
+	require.Len(t, accepted.Content, 1)
+	saved, err := json.Marshal(accepted.Content[0])
+	require.NoError(t, err)
+	var stored model.Message
+	require.NoError(t, json.Unmarshal(saved, &stored))
+	answered := &model.Message{Role: model.ConversationRoleUser, Parts: []model.Part{
+		model.ToolResultPart{ToolUseID: "tu2", Content: "found again"},
+	}}
+	next, err := encode(question, call, result, published, &stored, answered)
+	require.NoError(t, err)
+	require.False(t, next.continued)
+	require.Len(t, next.messages, len(retry.messages)+2)
+	want, err := json.Marshal(retry.messages)
+	require.NoError(t, err)
+	got, err := json.Marshal(next.messages[:len(retry.messages)])
+	require.NoError(t, err)
+	require.JSONEq(t, string(want), string(got))
+	require.NotNil(t, next.messages[len(retry.messages)].Content[0].OfThinking)
+
+	// Only a response to a continued request records the turn.
+	plain, err := translateSearchResponse(acceptedTurn, next)
+	require.NoError(t, err)
+	require.NotContains(t, plain.Content[0].Meta, recoveryContinuationKey)
+	stored.Meta[recoveryContinuationKey] = "yes"
+	_, err = encode(question, call, result, published, &stored, answered)
+	require.EqualError(t, err, "anthropic: "+recoveryContinuationKey+" must be true")
 }

@@ -18,6 +18,7 @@ import (
 	"goa.design/goa-ai/runtime/agent/planner"
 	"goa.design/goa-ai/runtime/agent/policy"
 	"goa.design/goa-ai/runtime/agent/rawjson"
+	"goa.design/goa-ai/runtime/agent/reminder"
 	"goa.design/goa-ai/runtime/agent/tools"
 )
 
@@ -109,6 +110,7 @@ func TestRunLoopRecoversMalformedStreamedToolCallBeforeExecution(t *testing.T) {
 			require.Len(t, summary.ToolCalls, 1)
 			require.Len(t, input.Reminders, 1)
 			assert.Equal(t, "model_invocation_recovery", input.Reminders[0].ID)
+			assert.Equal(t, reminder.AttachmentRecovery, input.Reminders[0].Attachment.Kind)
 			assert.Contains(
 				t,
 				input.Reminders[0].Text,

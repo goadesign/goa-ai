@@ -25,6 +25,7 @@ import (
 	"goa.design/goa-ai/features/model/internal/outputvalidation"
 	"goa.design/goa-ai/features/model/internal/tooluseid"
 	"goa.design/goa-ai/features/model/toolname"
+	"goa.design/goa-ai/internal/modelmetadata"
 	"goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/tools"
@@ -62,6 +63,9 @@ type (
 		noArgumentTools map[string]struct{}
 		opts            []option.RequestOption
 		search          *claudeSearch
+		// continued reports that encodeRequest appended recoveryContinuation;
+		// the response translation records it for replay.
+		continued bool
 	}
 
 	// Options configures optional Anthropic adapter behavior.
@@ -119,8 +123,20 @@ type (
 	}
 )
 
-// anthropicProviderName identifies this adapter in model.ProviderError values.
-const anthropicProviderName = "anthropic"
+const (
+	// anthropicProviderName identifies this adapter in model.ProviderError
+	// values.
+	anthropicProviderName = "anthropic"
+	// recoveryContinuation is the fixed client-input turn encodeRequest adds
+	// when a recovery request would otherwise end on replayed assistant text.
+	// The runtime's correction stays in the system prompt; this turn carries
+	// no request data.
+	recoveryContinuation = "Continue."
+	// recoveryContinuationKey records on the response to such a request that
+	// recoveryContinuation preceded it, so encodeMessages replays the same
+	// turn before that response in every later request of the conversation.
+	recoveryContinuationKey = "anthropic_recovery_continuation_v1"
+)
 
 var (
 	_ model.Provider     = (*provider)(nil)
@@ -419,6 +435,27 @@ func (c *provider) encodeRequest(ctx context.Context, req *model.Request) (*enco
 		return nil, err
 	}
 	enc.messages, enc.system = msgs, system
+	recovery := false
+	for _, message := range req.Messages {
+		if message == nil || message.Role != model.ConversationRoleSystem {
+			continue
+		}
+		requested, err := modelmetadata.Flag(message.Meta, modelmetadata.RecoveryResume)
+		if err != nil {
+			return nil, fmt.Errorf("anthropic: %w", err)
+		}
+		recovery = recovery || requested
+	}
+	// Claude reads a request whose last message is the assistant's as a
+	// prefill to continue, which Claude Opus 4.6, Sonnet 4.6, and later models
+	// reject. A recovery request can end on text the rejected response already
+	// published while its correction sits in the system prompt, so a fixed user
+	// turn asks for the replacement. It precedes request-level tool changes
+	// because a System message must follow user input.
+	if recovery && enc.messages[len(enc.messages)-1].Role == sdk.MessageParamRoleAssistant {
+		enc.messages = append(enc.messages, sdk.NewUserMessage(sdk.NewTextBlock(recoveryContinuation)))
+		enc.continued = true
+	}
 	if len(enc.search.changes) > 0 {
 		changeMessage, err := searchChangeMessage(enc.search.changes)
 		if err != nil {
@@ -630,6 +667,16 @@ func encodeMessages(msgs []*model.Message, nameMap map[string]string, cacheAfter
 		blocks, err := orderSearchBlocks(m, blocks)
 		if err != nil {
 			return nil, nil, err
+		}
+		continued, err := modelmetadata.Flag(m.Meta, recoveryContinuationKey)
+		if err != nil {
+			return nil, nil, fmt.Errorf("anthropic: %w", err)
+		}
+		if continued {
+			// Replay the user turn this response answered, before its own tool
+			// changes, so the messages before it match the request that
+			// produced it. The transient system prompt is not replayed.
+			conversation = append(conversation, sdk.NewUserMessage(sdk.NewTextBlock(recoveryContinuation)))
 		}
 		changes, err := searchRecordStrings(m.Meta, searchChangesKey)
 		if err != nil {

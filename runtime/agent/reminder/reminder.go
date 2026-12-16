@@ -24,8 +24,8 @@ const (
 )
 
 // AttachmentKind describes where a reminder should conceptually attach in the
-// conversation. The current implementation distinguishes only between run
-// start and per-turn attachments.
+// conversation. Run-start reminders lead the transcript; user-turn and recovery
+// reminders share the per-turn position, and recovery also marks the request.
 type AttachmentKind string
 
 const (
@@ -35,13 +35,19 @@ const (
 	// AttachmentUserTurn reminders attach to user turns, shaping how the
 	// planner interprets the next user message.
 	AttachmentUserTurn AttachmentKind = "user_turn"
+	// AttachmentRecovery reminders attach where user-turn reminders do and
+	// carry the runtime's instructions to replace rejected planner output or
+	// a rejected model call. InjectMessages marks their System message so
+	// provider adapters can end the request in client input when assistant
+	// text the rejected response already published is its last message.
+	AttachmentRecovery AttachmentKind = "recovery"
 )
 
 // Attachment scopes a reminder to a particular attachment point in the
 // conversation.
 type Attachment struct {
 	// Kind identifies the conceptual attachment location (run start, user
-	// turn).
+	// turn, recovery).
 	Kind AttachmentKind
 
 	// Tool identifies the fully qualified tool name. It is reserved for

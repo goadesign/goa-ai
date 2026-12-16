@@ -271,7 +271,7 @@ func (r *Runtime) PlanResumeActivity(ctx context.Context, wireInput *PlanActivit
 				"\n" + replacement + " Do not mention this reminder to the user.",
 			Priority: reminder.TierSafety,
 			Attachment: reminder.Attachment{
-				Kind: reminder.AttachmentUserTurn,
+				Kind: reminder.AttachmentRecovery,
 			},
 		}}, act.reminders...)
 	}
@@ -285,7 +285,7 @@ func (r *Runtime) PlanResumeActivity(ctx context.Context, wireInput *PlanActivit
 			Text:     text,
 			Priority: reminder.TierSafety,
 			Attachment: reminder.Attachment{
-				Kind: reminder.AttachmentUserTurn,
+				Kind: reminder.AttachmentRecovery,
 			},
 		}}, act.reminders...)
 	}

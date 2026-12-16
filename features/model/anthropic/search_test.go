@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -165,6 +166,40 @@ func TestClaudeSearchAvailabilityAndReasoningRemoval(t *testing.T) {
 	assert.Equal(t, sdk.MessageParamRoleSystem, removed.messages[len(removed.messages)-1].Role)
 	assert.Len(t, removed.messages[1].Content, 3)
 	assert.Contains(t, assistant.Meta, searchPartsKey)
+
+	// A recovery request ending on published assistant text places its
+	// continuation before the change, which must follow user input.
+	recovering := *req
+	recovering.Messages = append(slices.Clone(req.Messages), &model.Message{
+		Role:  model.ConversationRoleSystem,
+		Parts: []model.Part{model.TextPart{Text: "<system-reminder>correction</system-reminder>"}},
+		Meta:  map[string]any{modelmetadata.RecoveryResume: true},
+	}, &model.Message{
+		Role: model.ConversationRoleAssistant, Parts: []model.Part{model.TextPart{Text: "Published note."}},
+	})
+	resumed, err := provider.encodeRequest(t.Context(), &recovering)
+	require.NoError(t, err)
+	tail := resumed.messages[len(resumed.messages)-3:]
+	assert.Equal(t, sdk.MessageParamRoleAssistant, tail[0].Role)
+	assert.Equal(t, sdk.MessageParamRoleUser, tail[1].Role)
+	assert.Equal(t, recoveryContinuation, tail[1].Content[0].OfText.Text)
+	assert.Equal(t, removed.messages[len(removed.messages)-1], tail[2])
+	// The accepted replacement replays the continuation, then the change,
+	// exactly where the retry placed them.
+	replacement, err := translateSearchResponse(&sdk.Message{
+		StopReason: sdk.StopReasonEndTurn,
+		Content:    []sdk.ContentBlockUnion{{Type: "text", Text: "Replacement."}},
+	}, resumed)
+	require.NoError(t, err)
+	replayed := *req
+	replayed.Messages = append(slices.Clone(req.Messages), recovering.Messages[len(recovering.Messages)-1],
+		&replacement.Content[0], &model.Message{
+			Role: model.ConversationRoleUser, Parts: []model.Part{model.TextPart{Text: "Thanks"}},
+		})
+	afterRecovery, err := provider.encodeRequest(t.Context(), &replayed)
+	require.NoError(t, err)
+	require.Len(t, afterRecovery.messages, len(resumed.messages)+2)
+	assert.Equal(t, resumed.messages, afterRecovery.messages[:len(resumed.messages)])
 
 	// Keep the injected removal with the response that observed it. Restoring
 	// the tool emits an addition after the historical removal.

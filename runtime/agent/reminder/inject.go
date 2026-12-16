@@ -1,8 +1,10 @@
 package reminder
 
 import (
+	"slices"
 	"strings"
 
+	"goa.design/goa-ai/internal/modelmetadata"
 	"goa.design/goa-ai/runtime/agent/model"
 )
 
@@ -16,7 +18,10 @@ import (
 //     message when present).
 //   - All other reminders are grouped into a single system message inserted
 //     immediately before the last user message. When no user message exists,
-//     they are appended as a trailing system message.
+//     they are appended as a trailing system message. When the group contains
+//     an AttachmentRecovery reminder, that message carries
+//     modelmetadata.RecoveryResume so provider adapters can tell that the
+//     request asks the model to replace rejected output.
 //
 // Reminders are expected to be pre-ordered by priority (e.g., via Engine);
 // InjectMessages preserves the relative order it receives.
@@ -88,6 +93,9 @@ func injectBeforeLastUser(msgs []*model.Message, rems []Reminder) []*model.Messa
 	m := &model.Message{
 		Role:  model.ConversationRoleSystem,
 		Parts: []model.Part{model.TextPart{Text: text}},
+	}
+	if slices.ContainsFunc(rems, func(r Reminder) bool { return r.Attachment.Kind == AttachmentRecovery }) {
+		m.Meta = map[string]any{modelmetadata.RecoveryResume: true}
 	}
 	if lastUser == -1 {
 		// No user message: append as trailing system message.
