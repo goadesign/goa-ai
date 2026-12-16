@@ -500,7 +500,7 @@ func (s *Service) CallTool(ctx context.Context, p *genregistry.CallToolPayload) 
 		return nil, callDecisionError(err)
 	}
 
-	return s.routeUnpublishedToolCall(ctx, prepared, time.Now().Add(s.executionTimeout))
+	return s.routeUnpublishedToolCall(ctx, prepared, s.newExecutionDeadline(ctx))
 }
 
 // RetryTool republishes only the exact original admission after a provider
@@ -931,6 +931,22 @@ func (s *Service) publishAdmittedCall(
 		return fmt.Errorf("initialize result stream %q: %w", resultStreamID, err)
 	}
 	return nil
+}
+
+// newExecutionDeadline selects the absolute deadline saved with a new call.
+// The registry's execution timeout is the longest a provider may run, but it
+// never extends past the caller's own request deadline: the executor sends the
+// call with the deadline of the work that waits for the result, and a provider
+// that keeps running after that caller has stopped waiting produces a result
+// nobody reads. Providers receive this deadline with the call, so they can
+// stop or return partial work in time. An admitted call keeps the deadline it
+// was saved with when the caller retries or replays it.
+func (s *Service) newExecutionDeadline(ctx context.Context) time.Time {
+	deadline := time.Now().Add(s.executionTimeout)
+	if callerDeadline, ok := ctx.Deadline(); ok && callerDeadline.Before(deadline) {
+		return callerDeadline
+	}
+	return deadline
 }
 
 // waitForHealthyProvider holds an unpublished call while its active toolset has
