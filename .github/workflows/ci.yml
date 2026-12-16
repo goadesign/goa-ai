@@ -129,3 +129,32 @@ jobs:
       - name: Run integration tests
         run: |
           make itest
+
+  temporal-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version: '1.27.3'
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Start Flux (Temporal-compatible server)
+        uses: flux-systems-dev/flux@main
+
+      # Runs the real-server Temporal engine integration suites (child workflow
+      # request digests, start conflicts, closed continuations, MCP pending-task
+      # cancellation across worker replacement, and provider recovery). Suites
+      # exercising Worker Deployment Versioning remain opt-in separately.
+      - name: Run live Temporal engine integration tests
+        env:
+          GOA_AI_START_TEST_TEMPORAL_ADDRESS: "127.0.0.1:7233"
+        run: >-
+          go test -v -count=1 -race -tags integration
+          -run '^TestTemporalServer(ChildAcceptedRequest|StartConflictStopsRetries|ClosedRequestSelectsOriginalStart|ClosedContinuationSelectsOriginalStart|ProviderRecovery|SharedProviderRecoveryNative|DirectExecuteAgentChildRecoveryNative|SingleAttemptAndAcceptedCompletion|CancellationAfterWorkerReplacement|CancellationKeepsRequestAfterHistoryRollover)$'
+          ./runtime/agent/engine/temporal
