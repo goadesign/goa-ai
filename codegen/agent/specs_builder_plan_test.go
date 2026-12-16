@@ -1,9 +1,11 @@
 package codegen
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"goa.design/goa-ai/codegen/ir"
 	agentexpr "goa.design/goa-ai/expr/agent"
@@ -453,26 +455,34 @@ func TestToolExpressionsForReferenceUsesPassedMCPRoot(t *testing.T) {
 	require.Equal(t, "exact", tools[0].Name)
 }
 
-func TestSchemaVariantsUsesPassedAPI(t *testing.T) {
+func TestSchemaVariantsUsePassedAPIAndPreserveExampleField(t *testing.T) {
 	exact := goaexpr.NewAPIExpr("exact", nil)
 	previous := goaexpr.Root
 	goaexpr.Root = &goaexpr.RootExpr{}
 	t.Cleanup(func() { goaexpr.Root = previous })
 
-	attribute := &goaexpr.AttributeExpr{Type: &goaexpr.Object{
-		&goaexpr.NamedAttributeExpr{
-			Name:      "message",
-			Attribute: &goaexpr.AttributeExpr{Type: goaexpr.String},
+	attribute := &goaexpr.AttributeExpr{
+		Type: &goaexpr.Object{
+			{Name: "example", Attribute: &goaexpr.AttributeExpr{Type: goaexpr.String}},
 		},
-	}}
+		Validation: &goaexpr.ValidationExpr{Required: []string{"example"}},
+	}
 	identity := goaexpr.UserTypeExampleIdentity(&goaexpr.UserTypeExpr{
 		TypeName: "ExactToolPayload",
 		UID:      "test:exact-tool-payload",
 	})
-	withExample, withoutExample, err := specJSONModel.schemaVariantsForAttribute(exact, attribute, nil, identity)
+	example := map[string]any{"example": "sample"}
+	withExample, withoutExample, err := specJSONModel.schemaVariantsForAttribute(exact, attribute, example, identity)
 	require.NoError(t, err)
-	require.NotEmpty(t, withExample)
-	require.NotEmpty(t, withoutExample)
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal(withExample, &schema))
+	assert.Equal(t, example, schema["example"])
+	assert.Equal(t, map[string]any{"example": map[string]any{"type": "string"}}, schema["properties"])
+	assert.Equal(t, []any{"example"}, schema["required"])
+	delete(schema, "example")
+	plain, err := json.Marshal(schema)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(plain), string(withoutExample))
 }
 
 // toolSpecsTransformPlan returns an empty tool package plan used to compare
