@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 )
 
@@ -19,6 +21,7 @@ func TestCatalogSpanPreservesFailuresRacingCancellation(t *testing.T) {
 		canceled bool
 		err      error
 		status   codes.Code
+		missing  bool
 	}{
 		{name: "success", status: codes.Ok},
 		{name: "canceled success", canceled: true, status: codes.Ok},
@@ -28,6 +31,10 @@ func TestCatalogSpanPreservesFailuresRacingCancellation(t *testing.T) {
 		{name: "storage error", err: storageErr, status: codes.Error},
 		{name: "storage error during cancellation", canceled: true, err: storageErr, status: codes.Error},
 		{name: "joined storage and cancellation", canceled: true, err: fmt.Errorf("read: %w", errors.Join(storageErr, context.Canceled)), status: codes.Error},
+		{name: "missing toolset", err: errToolsetNotFound, status: codes.Ok, missing: true},
+		{name: "wrapped missing toolset", err: fmt.Errorf("load: %w", errToolsetNotFound), status: codes.Ok, missing: true},
+		{name: "missing toolset during cancellation", canceled: true, err: errToolsetNotFound, status: codes.Ok, missing: true},
+		{name: "joined storage and missing toolset", err: errors.Join(storageErr, errToolsetNotFound), status: codes.Error},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			recorder := newHealthSpanRecorder(t)
@@ -47,6 +54,7 @@ func TestCatalogSpanPreservesFailuresRacingCancellation(t *testing.T) {
 			} else {
 				assert.Empty(t, spans[0].Events())
 			}
+			assert.Equal(t, test.missing, slices.Contains(spans[0].Attributes(), attribute.Bool("toolregistry.catalog.toolset_found", false)))
 		})
 	}
 }
