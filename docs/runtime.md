@@ -7277,6 +7277,29 @@ input.Agent.RemoveReminder("pending_items")
 | `TierSafety` | Never suppressed (P0) |
 | `TierGuidance` | Soft nudges, first to suppress (P2) |
 
+**Attachments:** planners add `PlanResumeInput.Reminders` to their request with
+`reminder.InjectMessages`, which places each kind as follows.
+
+| Kind | Placement |
+|------|-----------|
+| `AttachmentRunStart` | One System message at the start of the transcript |
+| `AttachmentUserTurn` | One System message before the newest user request, or after its tool results |
+| `AttachmentRecovery` | The same System message as `AttachmentUserTurn`, marked as a recovery request |
+
+The runtime uses `AttachmentRecovery` for its instructions to replace rejected
+planner output or a rejected model call. When the rejected response already
+published text, the request ends with that assistant text. Claude Opus 4.6,
+Sonnet 4.6, and later models reject such a request as a prefill, and earlier
+models would extend the published text instead of replacing the response, so the
+Anthropic adapter adds a short user turn asking the model to continue. The
+adapter records that turn in the accepted response's provider metadata and sends
+it again before that response in every later request, so later requests carry
+the same messages before that response as the retry did. The turn is never
+stored as a transcript message. The recovery instructions themselves exist only
+in the retry, so its system prompt still differs from later requests; on models
+that bind thinking to the full request prefix, that difference remains a
+separate constraint.
+
 ---
 
 ## Model Clients
