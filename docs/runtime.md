@@ -7845,8 +7845,12 @@ are occurring.
 
 The catalog attributes contain byte counts and bounded metadata, not raw
 schemas, arguments, or results. Storage failures are recorded on the operation's
-span; caller context cancellation is not marked as a storage fault. These spans
-use the application's OpenTelemetry sampling policy.
+span; caller context cancellation is not marked as a storage fault. A toolset
+that does not exist is the catalog's answer, not a fault: the span completes
+with `toolregistry.catalog.toolset_found` set to `false`, and the caller decides
+what absence means (for example, the first registration of a new toolset, or a
+`not_found` result for `GetToolset`). These spans use the application's
+OpenTelemetry sampling policy.
 
 Every registry replica emits `toolregistry.catalog.entry` for each active
 toolset returned by the shared catalog. Retired records remain stored but do

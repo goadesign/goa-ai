@@ -443,35 +443,54 @@ func (s *redisCatalogStore) scopeIndex(scope string) string {
 	return fmt.Sprintf("%s%x", s.indexPrefix, sha256.Sum256([]byte(scope)))
 }
 
-// finishCatalogSpan reports storage failures without turning caller cancellation
-// into an infrastructure fault. It never records schemas, arguments, or results.
+// finishCatalogSpan reports storage failures without turning caller
+// cancellation or a missing toolset into an infrastructure fault. A missing
+// toolset is the catalog's answer, not a failed read: each caller maps it onto
+// its own result (not ready, not found, admission conflict, or a first
+// registration), so the span records it as toolregistry.catalog.toolset_found
+// = false. It never records schemas, arguments, or results.
 func finishCatalogSpan(ctx context.Context, span trace.Span, err *error) {
-	if *err != nil && (ctx.Err() == nil || !catalogCancellationOnly(*err)) {
+	switch {
+	case *err == nil:
+		span.SetStatus(codes.Ok, "completed")
+	case everyCatalogCause(*err, isMissingToolset):
+		span.SetAttributes(attribute.Bool("toolregistry.catalog.toolset_found", false))
+		span.SetStatus(codes.Ok, "completed")
+	case ctx.Err() == nil || !everyCatalogCause(*err, isCatalogCancellation):
 		span.RecordError(*err)
 		span.SetStatus(codes.Error, "catalog operation failed")
-	} else if *err == nil {
-		span.SetStatus(codes.Ok, "completed")
 	}
 	span.End()
 }
 
-// catalogCancellationOnly checks every actual cause so a storage failure joined
-// with cancellation still appears in the operation's trace.
-func catalogCancellationOnly(err error) bool {
+// everyCatalogCause reports whether every actual cause of err satisfies leaf,
+// so a storage failure joined with cancellation or absence still appears in
+// the operation's trace.
+func everyCatalogCause(err error, leaf func(error) bool) bool {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		children := joined.Unwrap()
 		if len(children) == 0 {
 			return false
 		}
 		for _, child := range children {
-			if !catalogCancellationOnly(child) {
+			if !everyCatalogCause(child, leaf) {
 				return false
 			}
 		}
 		return true
 	}
 	if cause := errors.Unwrap(err); cause != nil {
-		return catalogCancellationOnly(cause)
+		return everyCatalogCause(cause, leaf)
 	}
+	return leaf(err)
+}
+
+// isCatalogCancellation matches the caller's cancellation or deadline.
+func isCatalogCancellation(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// isMissingToolset matches the catalog's answer that no toolset has the name.
+func isMissingToolset(err error) bool {
+	return errors.Is(err, errToolsetNotFound)
 }
