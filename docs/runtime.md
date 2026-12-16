@@ -2391,9 +2391,10 @@ recovery limit. A decoder rejection is eligible only when it returns a non-nil
 `*tools.ValidationError`,
 the typed error generated decoders use for invalid model-authored fields.
 For a tool specification with field metadata, a schema rejection may identify
-several advertised field paths and their required, JSON type, enum, or
-array-length rules. Generated tool and completion specifications include this
-metadata; callers that construct a `ToolSpec` directly may include it too.
+several advertised field paths and their required, JSON type, enum, array-length,
+or maximum string-length rules. Generated tool and completion specifications
+include this metadata; callers that construct a `ToolSpec` directly may include
+it too.
 The runtime gathers independently required constraints, including `allOf`, but
 does not treat alternative `anyOf` branches, array `contains` candidates, or
 property-name checks as instructions to change every corresponding value.
@@ -2427,6 +2428,13 @@ Array-length guidance uses the validator's inclusive minimum or maximum for
 that one array, such as `Field "items" must contain at most 3 items.` Generated
 metadata must identify the field as an array. Guidance does not split, truncate,
 or rewrite submitted arguments; the original validation error remains available.
+
+Maximum string-length guidance uses the validator's character limit for that
+advertised string field, such as
+`Field "items.*.note.text" must contain at most 40 characters.` Characters are
+Unicode code points, as the validator counts them. Generated metadata must
+identify the field as a string. The guidance does not include the rejected
+string, a concrete array index, or a submitted map key.
 
 For each eligible rejection, the model client appends the tool's complete,
 validated input example after the existing field guidance, with an instruction
