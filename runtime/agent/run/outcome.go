@@ -24,7 +24,10 @@ type (
 		Operation string `json:"operation,omitempty"`
 		// Kind is the stable error category used by retry and UX logic.
 		Kind string `json:"kind,omitempty"`
-		// Code is the provider-specific error code when available.
+		// Code is a stable machine-readable error code when available: the
+		// provider's error code for a provider failure, or the registry code
+		// `outcome_unknown` when a selected registered call may or may not have
+		// taken effect.
 		Code string `json:"code,omitempty"`
 		// HTTPStatus is the upstream HTTP status code when available.
 		HTTPStatus int `json:"http_status,omitempty"`

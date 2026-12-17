@@ -599,7 +599,9 @@ when the registry or the call executor reports `outcome_unknown`, meaning the
 call's effect may have occurred. The field is omitted when false, so a new
 workflow still decodes every result an old activity worker wrote. An old
 workflow decodes strictly and rejects a result that sets the field, so a new
-activity worker must not complete work scheduled by an old workflow build.
+activity worker must not complete work scheduled by an old workflow build, and
+a history that recorded a set field must not replay on an older build after a
+rollback.
 
 Use the application's verified worker-build routing to keep existing pinned
 work on its old build and start new work on the new build. Applications using
@@ -4386,8 +4388,14 @@ completion. When the selected registered operation ends in `outcome_unknown`,
 the stored run failure says so rather than inviting a blind retry: its code is
 `outcome_unknown`, it is not retryable, its message asks the caller to check
 whether the request took effect before trying again, and its debug message
-points to the saved operation result, which keeps the full cause. Every other
-selected failure keeps the shared classification. A preparation stop before the initial Run saves the original
+points to the saved operation result, which keeps the full cause. Applications
+can override `hooks.PublicErrorOutcomeUnknown` like the other public error
+messages. Every other selected failure keeps the shared classification, and so
+does a completion that `EnsureRunCompletion` rebuilds from engine history
+after the workflow closed without its own terminal record: that history does
+not carry the outcome evidence.
+
+A preparation stop before the initial Run saves the original
 invocation and the owner's exact cancellation reason without calling a provider.
 For an already saved continuation, preparation may still publish its immutable
 request after a stop. The worker submits that request to the engine, and the

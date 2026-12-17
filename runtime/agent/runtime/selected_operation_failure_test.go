@@ -228,7 +228,8 @@ func TestToolOutputOutcomeEvidenceDecodesStrictly(t *testing.T) {
 // operation through the real registry transport, activity, workflow and
 // storage. Both producers of an exact unknown outcome, the registry's
 // settlement and the executor's own conservative result, reach the stored run
-// as a non-retryable failure; a known timeout keeps the shared classification.
+// as a non-retryable failure; other registry codes keep the shared
+// classification.
 func TestSelectedOutcomeUnknownTravelsFromRegistryToStoredRun(t *testing.T) {
 	for _, test := range []struct {
 		name      string
@@ -241,6 +242,7 @@ func TestSelectedOutcomeUnknownTravelsFromRegistryToStoredRun(t *testing.T) {
 		{name: "registry settlement", terminal: new(toolregistry.NewToolResultErrorMessage("", "result-use", toolregistry.ToolErrorCodeOutcomeUnknown, "tool execution outcome is unknown")), unknown: true, diagnostic: "tool execution outcome is unknown"},
 		{name: "executor result", admission: errors.New("connection reset by peer"), unknown: true, diagnostic: "connection reset by peer"},
 		{name: "known timeout", terminal: new(toolregistry.NewToolResultErrorMessage("", "result-use", "timeout", "tool execution timed out"))},
+		{name: "stale registration", terminal: new(toolregistry.NewToolResultErrorMessage("", "result-use", toolregistry.ToolErrorCodeStaleRegistration, "registration changed"))},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			resolved, invocation := textOnlyOperationFixture(false)

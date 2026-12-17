@@ -1187,10 +1187,11 @@ type (
 		Failure *planner.ToolFailure
 
 		// OutcomeUnknown accompanies Failure when the registry executor has exact
-		// evidence that an admitted call's effect may or may not have occurred:
-		// the registry settled the call as outcome_unknown, or the executor could
-		// not observe its terminal. It stays in the activity result; the workflow
-		// uses it to report a final failure that must not be retried. Activity
+		// evidence that a call's effect may or may not have occurred: a terminal
+		// with code outcome_unknown (normally the registry's settlement), or the
+		// executor could not establish whether the call was admitted or observe
+		// its terminal. A one-shot registered operation's workflow uses it to
+		// store a final failure that must not be retried. Activity
 		// results decode strictly, so a worker that predates this field rejects it
 		// when set: follow the documented worker-build routing rules.
 		OutcomeUnknown bool `json:",omitempty"` //nolint:tagliatelle // Temporal payloads retain Go field names.
