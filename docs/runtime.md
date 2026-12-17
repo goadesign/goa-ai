@@ -4827,8 +4827,10 @@ its accepted arguments, result JSON, server data, media, and rendered preview
 across generated result changes and tool removal. Checkpoint decoding and planner
 resume validate its stored identity and envelopes without reconstructing today's
 Go result type. Pending calls, confirmations, child runs, external results,
-unmaterialized successful results, and executable paging still require their
-current generated contracts. The saved required-tool inventory is checked for
+and unmaterialized successful results still require their current generated
+contracts. A completed page with a next cursor is history here too: the resumed
+turn builds its next page request with current contracts, or closes the query
+when they can no longer build it. The saved required-tool inventory is checked for
 integrity; it does not make completed ordinary tools executable dependencies.
 Preparation does not write runtime state
 or call the workflow engine. A rejected response therefore leaves the requested
@@ -5028,12 +5030,17 @@ arguments:
   decoding them through current codecs, including inside a checkpoint. The
   saved successful final page closes its exact source and registration when
   it has no next cursor. Its result must already be recorded or materialized;
-  an unfinished result cannot close an earlier accepted cursor. An unfinished
-  historical query
-  must still fit the current tools to supply a page action; otherwise it remains
-  transcript evidence only. Current-run paging outputs and explicitly selected
-  active outputs retain strict validation, including when they refer to a
-  call scheduled in an earlier run. Failed outputs supply no paging state.
+  an unfinished result cannot close an earlier accepted cursor. A completed
+  page with a next cursor is also history, including when a checkpoint retains
+  it for the resumed turn: restoring the checkpoint does not decode its input or
+  result through current codecs. Its query must still fit the current tools to
+  supply a page action; otherwise it remains transcript evidence only and the
+  answer still resumes. Paging outputs produced by the current run retain strict
+  validation, including when they continue a query an earlier run started. The
+  earlier run's saved inputs in that query stay history: when they no longer fit
+  the current tools, the query closes as it would on a later turn, even after
+  the current run finished a page accepted before the release.
+  Failed outputs supply no paging state.
 
 Completed history still validates stored JSON and server-data envelopes,
 media, failure shape and bounds metadata. Work with a current consumer also

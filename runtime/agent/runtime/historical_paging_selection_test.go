@@ -147,7 +147,7 @@ func TestHistoricalPagingSelectionKeepsIndependentAndCurrentWork(t *testing.T) {
 	}
 	input := &resolvedPlanActivityInput{PlanActivityInput: &PlanActivityInput{RunID: "current"}}
 	specs := map[tools.Ident]tools.ToolSpec{spec.Name: spec}
-	selected, err := rt.selectHistoricalContinuations(input, outputs, nil, specs)
+	selected, err := rt.selectHistoricalContinuations(input, outputs, specs)
 	require.NoError(t, err)
 	actions, err := rt.availableContinuationActions("svc.agent", selected, false)
 	require.NoError(t, err)
@@ -165,12 +165,14 @@ func TestHistoricalPagingSelectionKeepsIndependentAndCurrentWork(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			bad := sourceContinuationOutput(spec.Name, "bad", `{"old_query":"records"}`, "next")
 			bad.CallRunID, bad.ResultRunID = test.callRun, test.resultRun
-			var current []*planner.ToolOutput
-			if test.explicit {
-				current = []*planner.ToolOutput{bad}
-			}
-			selected, err := rt.selectHistoricalContinuations(input, []*planner.ToolOutput{bad}, current, specs)
+			selected, err := rt.selectHistoricalContinuations(input, []*planner.ToolOutput{bad}, specs)
 			require.NoError(t, err)
+			if test.explicit {
+				// A checkpoint retained this completed call from an earlier run.
+				// Its input no longer fits, so the query closes like other history.
+				assert.Empty(t, selected)
+				return
+			}
 			_, err = rt.availableContinuationActions("svc.agent", selected, false)
 			assert.ErrorContains(t, err, "history input")
 		})
@@ -181,10 +183,62 @@ func TestHistoricalPagingSelectionKeepsIndependentAndCurrentWork(t *testing.T) {
 		ContinuationRootToolCallID: "second", Payload: rawjson.Message(`{"query":"records","cursor":"wrong"}`),
 		Bounds: &agent.Bounds{Returned: 1},
 	}
-	selected, err = rt.selectHistoricalContinuations(input, []*planner.ToolOutput{second, page}, nil, specs)
+	selected, err = rt.selectHistoricalContinuations(input, []*planner.ToolOutput{second, page}, specs)
 	require.NoError(t, err)
 	_, err = rt.availableContinuationActions("svc.agent", selected, false)
 	assert.ErrorContains(t, err, "wrong cursor")
+}
+
+// A page accepted before a release can finish in the resumed run. The query's
+// first input, saved by the earlier run, is still history: when today's
+// contract no longer accepts it, the query closes as it would on a later turn.
+func TestHistoricalPagingSelectionClosesContinuedQueryWhoseHistoryChanged(t *testing.T) {
+	rt, spec := composedContinuationRuntime(t)
+	// Today's query branch requires a scope that pages do not retain.
+	spec.ExecutionPayloadSchema = rawjson.Message(`{"oneOf":[{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string"},"scope":{"type":"string"}},"required":["query","scope"]},{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string"},"cursor":{"type":"string"}},"required":["query","cursor"]}]}`)
+	var err error
+	spec.ExecutionPayloadCodec, err = schema.Codec(spec.ExecutionPayloadSchema)
+	require.NoError(t, err)
+	rt.toolSpecs = map[tools.Ident]tools.ToolSpec{spec.Name: spec}
+	rt.agentToolSpecs = map[agent.Ident][]tools.ToolSpec{"svc.agent": {spec}}
+	specs := map[tools.Ident]tools.ToolSpec{spec.Name: spec}
+	input := &resolvedPlanActivityInput{PlanActivityInput: &PlanActivityInput{RunID: "current"}}
+	for _, test := range []struct {
+		name, source string
+		open, want   bool
+	}{
+		{name: "changed query with open page", source: `{"query":"records"}`, open: true},
+		{name: "changed query with final page", source: `{"query":"records"}`},
+		{name: "fitting query with open page", source: `{"query":"records","scope":"all"}`, open: true, want: true},
+		{name: "fitting query with final page", source: `{"query":"records","scope":"all"}`, want: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := sourceContinuationOutput(spec.Name, "source", test.source, "shared")
+			source.CallRunID, source.ResultRunID = "old", "old"
+			page := &planner.ToolOutput{
+				Name: spec.Name, ToolCallID: "page", CallRunID: "old", ResultRunID: "current",
+				ContinuationRootToolCallID: "source", Payload: rawjson.Message(`{"query":"records","cursor":"shared"}`),
+				Bounds: &agent.Bounds{Returned: 1},
+			}
+			if test.open {
+				page.Bounds = &agent.Bounds{Returned: 1, Truncated: true, NextCursor: pointer("next")}
+			}
+			selected, err := rt.selectHistoricalContinuations(input, []*planner.ToolOutput{source, page}, specs)
+			require.NoError(t, err)
+			if !test.want {
+				assert.Empty(t, selected)
+			}
+			actions, err := rt.availableContinuationActions("svc.agent", selected, false)
+			require.NoError(t, err)
+			if !test.want || !test.open {
+				assert.Empty(t, actions)
+				return
+			}
+			require.Len(t, actions, 1)
+			assert.Equal(t, "source", actions[0].state.rootToolCallID)
+			assert.JSONEq(t, `{"query":"records","cursor":"next"}`, string(actions[0].executablePayload))
+		})
+	}
 }
 
 func TestHistoricalPagingSelectionCorrelatesRootsAndRejectsBrokenRelationships(t *testing.T) {
@@ -207,7 +261,7 @@ func TestHistoricalPagingSelectionCorrelatesRootsAndRejectsBrokenRelationships(t
 		Bounds: &agent.Bounds{Returned: 1},
 	}
 	input := &resolvedPlanActivityInput{PlanActivityInput: &PlanActivityInput{RunID: "new"}}
-	selected, err := rt.selectHistoricalContinuations(input, append(outputs, closed), nil, nil)
+	selected, err := rt.selectHistoricalContinuations(input, append(outputs, closed), nil)
 	require.NoError(t, err)
 	actions, err := rt.availableContinuationActions(definition.route.ID, selected, false)
 	require.NoError(t, err)
@@ -220,7 +274,7 @@ func TestHistoricalPagingSelectionCorrelatesRootsAndRejectsBrokenRelationships(t
 	t.Run("different registration", func(t *testing.T) {
 		other := *closed
 		other.Registry = outputs[1].Registry
-		selected, err := rt.selectHistoricalContinuations(input, append(outputs, &other), nil, nil)
+		selected, err := rt.selectHistoricalContinuations(input, append(outputs, &other), nil)
 		require.NoError(t, err)
 		require.Len(t, selected, 1)
 		assert.Equal(t, "second", selected[0].ToolCallID)
@@ -229,15 +283,15 @@ func TestHistoricalPagingSelectionCorrelatesRootsAndRejectsBrokenRelationships(t
 		other := *closed
 		other.Registry = closed.Registry.Clone()
 		other.Registry.Registry = "another-connection"
-		_, err := rt.selectHistoricalContinuations(input, append(outputs, &other), nil, nil)
+		_, err := rt.selectHistoricalContinuations(input, append(outputs, &other), nil)
 		assert.ErrorContains(t, err, "changes registry")
 	})
 	t.Run("missing source", func(t *testing.T) {
-		_, err := rt.selectHistoricalContinuations(input, []*planner.ToolOutput{closed}, nil, nil)
+		_, err := rt.selectHistoricalContinuations(input, []*planner.ToolOutput{closed}, nil)
 		assert.ErrorContains(t, err, "unknown source")
 	})
 	t.Run("duplicate call", func(t *testing.T) {
-		_, err := rt.selectHistoricalContinuations(input, []*planner.ToolOutput{outputs[0], outputs[0]}, nil, nil)
+		_, err := rt.selectHistoricalContinuations(input, []*planner.ToolOutput{outputs[0], outputs[0]}, nil)
 		assert.ErrorContains(t, err, "duplicate")
 	})
 }

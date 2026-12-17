@@ -145,6 +145,14 @@ func TestCheckpointInputsRejectInconsistentHistory(t *testing.T) {
 		{"record name", func(c *workflowCheckpoint) { c.Batch.Records[0].Call.Name = "svc.other" }, "inputs disagree"},
 		{"provider identity", func(c *workflowCheckpoint) { c.Batch.Records[0].Call.ModelToolCallID = "another-provider-call" }, "inputs disagree"},
 		{"paging identity", func(c *workflowCheckpoint) { c.Batch.Records[0].Call.ContinuationRootToolCallID = "another-query-call" }, "inputs disagree"},
+		{"unknown paging source", func(c *workflowCheckpoint) {
+			// Every saved copy agrees, but no saved call started this query.
+			c.Batch.Records[0].Call.ContinuationRootToolCallID = "missing-query-call"
+			for i := range c.Batch.Calls {
+				c.Batch.Calls[i].ContinuationRootToolCallID = "missing-query-call"
+			}
+			c.State.ToolOutputs[0].ContinuationRootToolCallID = "missing-query-call"
+		}, "unknown source"},
 		{"output arguments", func(c *workflowCheckpoint) { c.State.ToolOutputs[0].Payload = rawjson.Message(`{"query":"other"}`) }, "inputs disagree"},
 		{"result provenance", func(c *workflowCheckpoint) { c.Batch.Records[0].ResultRunID = "another-run" }, "inconsistent result provenance"},
 		{"unpublished prefix", func(c *workflowCheckpoint) { c.Batch.Records[0].ResultPublished = false }, "unfinished or inconsistent"},
@@ -166,11 +174,14 @@ func TestCheckpointInputsRejectInconsistentHistory(t *testing.T) {
 	}
 }
 
-func TestCheckpointInputsKeepPagingCurrentAndResultsHistorical(t *testing.T) {
+// TestCheckpointInputsKeepCompletedPagingAndResultsHistorical proves a
+// completed call stays history at restore even when today's contracts reject
+// its saved values. An open cursor does not make its input current: the page
+// selection decides later whether today's contracts can still build the page.
+func TestCheckpointInputsKeepCompletedPagingAndResultsHistorical(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		spec func(*tools.ToolSpec)
-		want string
 	}{
 		{
 			name: "paging",
@@ -178,14 +189,12 @@ func TestCheckpointInputsKeepPagingCurrentAndResultsHistorical(t *testing.T) {
 				spec.Bounds = &tools.BoundsSpec{Paging: &tools.PagingSpec{CursorField: "cursor"}}
 				spec.ExecutionPayloadCodec.FromJSON = func([]byte) (any, error) { return nil, errors.New("current paging input required") }
 			},
-			want: "current paging input required",
 		},
 		{
 			name: "result",
 			spec: func(spec *tools.ToolSpec) {
 				spec.Result.Codec.FromJSON = func([]byte) (any, error) { return nil, errors.New("current result required") }
 			},
-			want: "current result required",
 		},
 		{
 			name: "server data",
@@ -194,7 +203,6 @@ func TestCheckpointInputsKeepPagingCurrentAndResultsHistorical(t *testing.T) {
 					return nil, errors.New("current server data required")
 				}
 			},
-			want: "current server data required",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -204,20 +212,20 @@ func TestCheckpointInputsKeepPagingCurrentAndResultsHistorical(t *testing.T) {
 			seedTestToolSpecs(rt, spec)
 			checkpoint, err := decodeWorkflowCheckpointState(recordedInputSuspension(t, spec.Name))
 			require.NoError(t, err)
-			if test.name == "paging" {
+			switch test.name {
+			case "paging":
 				checkpoint.State.ToolOutputs[0].Bounds = &agent.Bounds{Truncated: true, NextCursor: new("next")}
 				checkpoint.State.ToolEvents[0].Bounds = checkpoint.State.ToolOutputs[0].Bounds
 				checkpoint.Batch.Records[0].Result.Bounds = checkpoint.State.ToolOutputs[0].Bounds
-				require.ErrorContains(t, validateCheckpointInputs(checkpoint, testRuntimeDefinition(rt, "svc.agent")), test.want)
-			} else {
-				if test.name == "server data" {
-					data := rawjson.Message(`[{"kind":"old.card","audience":"timeline","data":{}}]`)
-					checkpoint.State.ToolOutputs[0].ServerData = data
-					checkpoint.State.ToolEvents[0].ServerData = data
-					checkpoint.Batch.Records[0].Result.ServerData = data
-				}
-				require.NoError(t, validateCheckpointToolValues(checkpoint, testRuntimeDefinition(rt, "svc.agent")))
+			case "server data":
+				data := rawjson.Message(`[{"kind":"old.card","audience":"timeline","data":{}}]`)
+				checkpoint.State.ToolOutputs[0].ServerData = data
+				checkpoint.State.ToolEvents[0].ServerData = data
+				checkpoint.Batch.Records[0].Result.ServerData = data
 			}
+			definition := testRuntimeDefinition(rt, "svc.agent")
+			require.NoError(t, validateCheckpointInputs(checkpoint, definition))
+			require.NoError(t, validateCheckpointToolValues(checkpoint, definition))
 		})
 	}
 }

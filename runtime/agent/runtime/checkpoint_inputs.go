@@ -22,7 +22,9 @@ type checkpointInputUses struct {
 }
 
 // checkpointInputConsumers joins saved call copies and identifies the inputs
-// still read by execution, result materialization, or paging after restoration.
+// still read by execution or result materialization after restoration. A
+// completed page stays history even with an open cursor: the resumed turn's
+// page actions decide whether today's contracts can still build its next page.
 func checkpointInputConsumers(checkpoint *workflowCheckpoint) (*checkpointInputUses, error) {
 	uses := checkpointInputUses{byID: make(map[string]int), current: make(map[string]bool)}
 	events := make(map[string]*api.ToolEvent, len(checkpoint.State.ToolEvents))
@@ -106,8 +108,9 @@ func checkpointInputConsumers(checkpoint *workflowCheckpoint) (*checkpointInputU
 			}
 		}
 	}
-	// Accumulated outputs and already materialized batch records can close a
-	// query. An unfinished result cannot retire an earlier accepted cursor.
+	// Saved page relationships must stay well formed. Accumulated outputs and
+	// already materialized batch records can close a query; an unfinished
+	// result cannot retire an earlier accepted cursor.
 	pagingOutputs := append([]*planner.ToolOutput(nil), checkpoint.State.ToolOutputs...)
 	for i, record := range checkpoint.Batch.Records {
 		if i < checkpoint.Batch.Recorded || record.ResultRecord == nil || record.ChildSuspension != nil || record.MCPPending != nil {
@@ -123,18 +126,8 @@ func checkpointInputConsumers(checkpoint *workflowCheckpoint) (*checkpointInputU
 			Bounds:                     result.Bounds, Failure: result.Failure,
 		})
 	}
-	chains, _, err := historicalPagingChains(pagingOutputs)
-	if err != nil {
+	if _, _, err := historicalPagingChains(pagingOutputs); err != nil {
 		return nil, err
-	}
-	for _, chain := range chains {
-		head := chain[len(chain)-1]
-		if head.Bounds == nil || head.Bounds.NextCursor == nil {
-			continue
-		}
-		for _, output := range chain {
-			uses.current[output.ToolCallID] = true
-		}
 	}
 	// Recovery selects exact recorded failures. Its saved copy intentionally
 	// omits paging roots and run-log references; compare only retained facts.
@@ -155,7 +148,7 @@ func checkpointInputConsumers(checkpoint *workflowCheckpoint) (*checkpointInputU
 }
 
 // validateCheckpointInputs preserves completed inputs while checking every
-// call that still supplies execution, materialization, or paging arguments.
+// call that still supplies execution or materialization arguments.
 func validateCheckpointInputs(checkpoint *workflowCheckpoint, definition AgentDefinition) error {
 	uses, err := checkpointInputConsumers(checkpoint)
 	if err != nil {

@@ -147,6 +147,129 @@ func TestPausedPagingSelectsCurrentProviderAcrossReleases(t *testing.T) {
 	assert.Equal(t, map[string]int{"a": 1, "b": 1, "c": 1}, calls)
 }
 
+// A run paused after a registered page returned a next cursor resumes after a
+// release that changed this build's compiled declarations. The saved pages stay
+// history: a next page that today's declarations can still build runs on the
+// current provider, and one they cannot build closes the query.
+func TestPausedPagingAfterCompiledDeclarationChange(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		change   func(*genregistry.ResolvedToolset)
+		nextPage bool
+	}{
+		{name: "result declaration changed", nextPage: true, change: func(selected *genregistry.ResolvedToolset) {
+			for _, declaration := range selected.Toolset.Tools {
+				declaration.ResultSchema = []byte(`{"type":"object","properties":{"value":{"type":"integer"},"group":{"type":"string"},"returned":{"type":"integer"},"truncated":{"type":"boolean"}},"required":["value","returned","truncated"],"additionalProperties":false}`)
+				declaration.ConsumerContract.Result.SchemaWithoutRootExample = declaration.ResultSchema
+			}
+		}},
+		{name: "page input declaration changed", change: func(selected *genregistry.ResolvedToolset) {
+			page := selected.Toolset.Tools[1]
+			page.ExecutionPayloadSchema = []byte(`{"type":"object","properties":{"cursor":{"type":"string"},"tenant":{"type":"string"}},"required":["cursor","tenant"],"additionalProperties":false}`)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			store := newTestStore()
+			calls := make(map[string]int)
+			registration := func(version string) *genregistry.ResolvedToolset {
+				selected := pagingReleaseRegistration(version)
+				if version == "b" {
+					test.change(selected)
+				}
+				return selected
+			}
+			newRuntime := func(version string) *Runtime {
+				rt := New(store, WithEngine(engineinmem.New()))
+				selected := registration(version)
+				resolved, err := registrycontract.Resolve(selected)
+				require.NoError(t, err)
+				specs := []tools.ToolSpec{resolved.Specs["records.find"], resolved.Specs["records.continue"]}
+				sources := pagingReleaseSources{selected: selected, verify: func(_ context.Context, route, token string) (*genregistry.ResolvedToolset, error) {
+					if route == "private.records.a" && token == strings.Repeat("a", 64) {
+						return registration("a"), nil
+					}
+					return nil, errors.New("registration belongs to another resource")
+				}}
+				definition := NewAgentDefinition(AgentRoute{ID: "records.agent", WorkflowName: "records.workflow", DefaultTaskQueue: "test"}, specs, nil, nil, []tools.Ident{"records.find", "records.continue"}, nil, nil).
+					WithRegistryTools(sources).WithRegistryDeclarations(testDeclarations(selected.Toolset.Tools))
+				require.NoError(t, rt.RegisterRegistry(testRegistryName, &genregistry.Client{}, unusedRegistryPulse{}))
+				require.NoError(t, rt.RegisterToolset(ToolsetRegistration{Name: "records", Specs: specs, Execute: func(_ context.Context, call *ToolCall) (*ToolExecutionResult, error) {
+					calls[version]++
+					result := &planner.ToolResult{Name: call.Name, ToolCallID: call.ToolCallID, Result: map[string]any{"value": 1}, Bounds: &agent.Bounds{Returned: 1}}
+					if version == "b" {
+						// Only today's page request reaches the new build.
+						require.Equal(t, tools.Ident("records.continue"), call.Name)
+						require.JSONEq(t, `{"cursor":"cursor-a"}`, string(call.Payload))
+						return &ToolExecutionResult{ToolResult: result}, nil
+					}
+					result.Bounds.Truncated, result.Bounds.NextCursor = true, new("cursor-a")
+					return &ToolExecutionResult{ToolResult: result, Clarification: &ToolClarification{ID: "a", Question: "Which group?"}}, nil
+				}}))
+				var requested model.ToolCall
+				require.NoError(t, rt.RegisterModel("local", mustTestModelClient(stubModelClient{complete: func(context.Context, *model.Request) (*model.Response, error) {
+					return testModelResponse(nil, requested), nil
+				}})))
+				resumes := 0
+				require.NoError(t, rt.RegisterAgent(ctx, AgentRegistration{Definition: definition, WorkflowHandler: rt.ExecuteWorkflow,
+					PlanActivityName: "records.plan", ResumeActivityName: "records.resume", ExecuteToolActivity: "records.execute",
+					Planner: &stubPlanner{
+						start: func(context.Context, *planner.PlanInput) (*planner.PlanResult, error) {
+							return &planner.PlanResult{ToolCalls: []planner.ToolRequest{{Name: "records.find", Payload: rawjson.Message(`{"value":1}`)}}}, nil
+						},
+						resume: func(ctx context.Context, input *planner.PlanResumeInput) (*planner.PlanResult, error) {
+							resumes++
+							actions := historicalActions(input.Agent)
+							if !test.nextPage || resumes > 1 {
+								assert.Empty(t, actions)
+								return finalPlannerResult("All pages received."), nil
+							}
+							require.Len(t, actions, 1)
+							requested = model.ToolCall{ID: "page", Name: actions[0], Payload: rawjson.Message(`{}`)}
+							client, ok := input.Agent.PlannerModelClient("local")
+							require.True(t, ok)
+							response, err := client.Complete(ctx, &model.Request{Model: "local", Tools: input.Agent.AdvertisedToolDefinitions()})
+							if err != nil {
+								return nil, err
+							}
+							call, err := planner.ToolRequestFromModelCall(response.ToolCalls()[0])
+							return &planner.PlanResult{ToolCalls: []planner.ToolRequest{call}}, err
+						},
+					}}))
+				return rt
+			}
+			old := newRuntime("a")
+			_, err := createSessionForTest(ctx, store, "paging-release")
+			require.NoError(t, err)
+			first, err := old.MustClient("records.agent").Run(ctx, "paging-release", nil, WithRunID("a"), WithTurnID("a"))
+			require.NoError(t, err)
+			require.NotNil(t, first.Suspension)
+			before, err := json.Marshal(storedToolResults(t, old, "a"))
+			require.NoError(t, err)
+
+			current := newRuntime("b")
+			prepared, err := current.MustClient("records.agent").PrepareContinuation(ctx, "paging-release", "a", "b", "b",
+				&api.PendingInputResponse{Clarification: &api.ClarificationAnswer{ID: "a", Answer: "selected"}}, WorkflowOptions{})
+			require.NoError(t, err)
+			handle, err := current.MustClient("records.agent").StartPrepared(ctx, prepared)
+			require.NoError(t, err)
+			out, err := handle.Wait(ctx)
+			require.NoError(t, err)
+			require.Nil(t, out.Suspension)
+
+			after, err := json.Marshal(storedToolResults(t, old, "a"))
+			require.NoError(t, err)
+			assert.Equal(t, sha256.Sum256(before), sha256.Sum256(after))
+			want := map[string]int{"a": 1}
+			if test.nextPage {
+				want["b"] = 1
+			}
+			assert.Equal(t, want, calls)
+		})
+	}
+}
+
 func (s pagingReleaseSources) Resolve(_ context.Context, catalog *RegistryCatalog) error {
 	return catalog.BindStaticService(testRegistryName, s.selected.Toolset, s.selected, s.verify, "records.find", "records.continue")
 }
