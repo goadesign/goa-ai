@@ -3708,10 +3708,19 @@ independent oldest-first Pulse Readers; sequential and concurrent waiters each
 replay immutable history and create no consumer-group, acknowledgement, pending,
 or keepalive metadata. Registry retry decisions use call-record overload state
 and never snapshot Pulse history. The executor validates timestamp structure
-without applying its local clock, then waits through the returned execution
-deadline. Ambiguous admission, retry, or result-stream setup failures finish
-with `outcome_unknown` guidance and never authorize a replacement call. The
-minimum retention leaves a one-minute transport margin. Readers close but never destroy
+without applying its local clock. Overload retries and output-delta delivery
+stop at the returned execution deadline; once it has passed, a retained
+overload notice or delta is history and is skipped. Reading the result gets one
+`ResultStreamTransportBudget` past the later of the read start and the
+execution deadline, capped by retention and the caller's context, so an exact
+replay after the deadline returns the stored terminal without another call.
+Only the read budget uses local time; registry time still owns execution and
+settlement. A read that ends without a terminal, for example for an admitted
+call no provider claimed, finishes with `outcome_unknown`. Caller cancellation
+returns the caller's context error rather than a tool outcome. Ambiguous
+admission, retry, or result-stream setup failures finish with
+`outcome_unknown` guidance and never authorize a replacement call. The minimum
+retention leaves a one-minute transport margin. Readers close but never destroy
 the stream. Publication preserves rather than extends the absolute deadline, so
 the terminal call record cannot expire before its retained result and a reused
 tool-use ID cannot republish while either exists. Completed, abandoned,

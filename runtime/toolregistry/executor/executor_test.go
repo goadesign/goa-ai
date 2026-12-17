@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -853,20 +854,27 @@ func TestExecutorDerivesResultStreamIDFromToolUseID(t *testing.T) {
 	assert.Equal(t, tools.Ident("queue.update_items"), res.ToolResult.Name)
 }
 
-func TestExecutorWaitsOnlyThroughExecutionDeadline(t *testing.T) {
-	t.Parallel()
+// readBoundCase runs one admitted call against a stream that stays open, with
+// the given execution deadline, retention and retained events.
+func readBoundCase(
+	t *testing.T,
+	toolUseID string,
+	deadline, retention time.Time,
+	events []*streaming.Event,
+) (*agentsruntime.ToolExecutionResult, *fakeStream, time.Duration) {
+	t.Helper()
 
-	const toolUseID = "tooluse-deadline"
-	deadline := time.Now().Add(30 * time.Millisecond).UTC().Truncate(time.Millisecond)
-	stream := &fakeStream{t: t, requiredStart: "0", keepOpen: true}
+	stream := &fakeStream{t: t, requiredStart: "0", keepOpen: true, events: events}
 	exec := newExecutor(t,
 		fakeRegistryClient{
-			toolUseID:         toolUseID,
-			executionDeadline: deadline,
+			toolUseID:             toolUseID,
+			executionDeadline:     deadline,
+			resultStreamExpiresAt: retention,
 		},
 		fakePulseClient{
-			streamID: toolregistry.ResultStreamID(toolUseID),
-			stream:   stream,
+			streamID:  toolregistry.ResultStreamID(toolUseID),
+			stream:    stream,
+			expiresAt: retention,
 		},
 		"todos.todos",
 		fakeSpecs{spec: &tools.ToolSpec{
@@ -875,6 +883,84 @@ func TestExecutorWaitsOnlyThroughExecutionDeadline(t *testing.T) {
 			Payload: tools.TypeSpec{},
 		}},
 	)
+	started := time.Now()
+	result, err := exec.Execute(context.Background(), &agentsruntime.ToolCallMeta{
+		RunID:      "run",
+		SessionID:  "session",
+		ToolCallID: "call",
+	}, &agentsruntime.ToolCall{
+		Name:    "queue.update_items",
+		Payload: []byte(`{}`),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	return result, stream, time.Since(started)
+}
+
+// TestExecutorReadsStoredTerminalLongAfterExecutionDeadline replays an exact
+// call well beyond its deadline plus one transport budget. The read starts a
+// fresh budget from now and returns the terminal still inside retention.
+func TestExecutorReadsStoredTerminalLongAfterExecutionDeadline(t *testing.T) {
+	t.Parallel()
+
+	const toolUseID = "tooluse-long-after-deadline"
+	now := time.Now().UTC()
+	deadline := now.Add(-3 * toolregistry.ResultStreamTransportBudget).Truncate(time.Millisecond)
+	retention := now.Add(10 * time.Minute).Truncate(time.Millisecond)
+	result, stream, _ := readBoundCase(t, toolUseID, deadline, retention, []*streaming.Event{{
+		ID:        "1-0",
+		EventName: toolregistry.ResultEventKey,
+		Payload: mustJSON(t, toolregistry.ToolResultMessage{
+			RegistrationToken: testRegistrationTokenA,
+			ToolUseID:         toolUseID,
+			Result:            json.RawMessage(`{}`),
+		}),
+	}})
+
+	assert.Nil(t, result.ToolResult.Failure)
+	assert.WithinDuration(t, now.Add(toolregistry.ResultStreamTransportBudget), stream.lastReadDeadline(), 5*time.Second)
+}
+
+// TestExecutorStopsAtRetentionWithoutStoredTerminal waits for a terminal only
+// until the result stream expires, then reports the outcome as unknown.
+func TestExecutorStopsAtRetentionWithoutStoredTerminal(t *testing.T) {
+	t.Parallel()
+
+	const toolUseID = "tooluse-near-retention"
+	now := time.Now().UTC()
+	deadline := now.Add(20 * time.Millisecond).Truncate(time.Millisecond)
+	retention := now.Add(150 * time.Millisecond).Truncate(time.Millisecond)
+	result, stream, elapsed := readBoundCase(t, toolUseID, deadline, retention, nil)
+
+	require.NotNil(t, result.ToolResult.Failure)
+	assert.Equal(t, planner.RecoveryFinish, result.ToolResult.Failure.Recovery.Action)
+	assert.Contains(t, result.ToolResult.Failure.Error.Error(), toolregistry.ToolErrorCodeOutcomeUnknown)
+	assert.Equal(t, retention, stream.lastReadDeadline())
+	assert.Less(t, elapsed, 5*time.Second, "a missing terminal must end at retention, not after a full transport budget")
+}
+
+// TestExecutorReportsUnknownOutcomeAfterRetention admits a call whose result
+// retention has already passed by local time: the read ends at once and the
+// outcome is unknown.
+func TestExecutorReportsUnknownOutcomeAfterRetention(t *testing.T) {
+	t.Parallel()
+
+	const toolUseID = "tooluse-after-retention"
+	now := time.Now().UTC()
+	deadline := now.Add(-20 * time.Minute).Truncate(time.Millisecond)
+	retention := now.Add(-time.Minute).Truncate(time.Millisecond)
+	result, stream, elapsed := readBoundCase(t, toolUseID, deadline, retention, nil)
+
+	require.NotNil(t, result.ToolResult.Failure)
+	assert.Equal(t, planner.RecoveryFinish, result.ToolResult.Failure.Recovery.Action)
+	assert.Contains(t, result.ToolResult.Failure.Error.Error(), toolregistry.ToolErrorCodeOutcomeUnknown)
+	assert.Equal(t, retention, stream.lastReadDeadline())
+	assert.Less(t, elapsed, 5*time.Second)
+}
+
+// executeUpdateItems runs the fixed test call through exec.
+func executeUpdateItems(t *testing.T, exec *Executor) *agentsruntime.ToolExecutionResult {
+	t.Helper()
 
 	result, err := exec.Execute(context.Background(), &agentsruntime.ToolCallMeta{
 		RunID:      "run",
@@ -886,9 +972,308 @@ func TestExecutorWaitsOnlyThroughExecutionDeadline(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, result)
-	require.NotNil(t, result.ToolResult.Failure)
-	assert.Equal(t, planner.RecoveryFinish, result.ToolResult.Failure.Recovery.Action)
-	assert.Contains(t, result.ToolResult.Failure.Error.Error(), toolregistry.ToolErrorCodeOutcomeUnknown)
+	return result
+}
+
+// deadlineRetryClient holds a retry until its context ends, as a registry
+// retry RPC that runs into the execution deadline does.
+type deadlineRetryClient struct {
+	fakeRegistryClient
+	retries *atomic.Int64
+}
+
+func (c deadlineRetryClient) RetryTool(ctx context.Context, _ *genregistry.RetryToolPayload) (*genregistry.CallToolResult, error) {
+	c.retries.Add(1)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// TestExecutorReadsTerminalPastStaleOverloadNotice reads the same exact call
+// whose retained history holds an overload notice before its terminal. Once
+// execution has ended the notice is stale: the executor does not retry or give
+// up, and returns the stored terminal.
+func TestExecutorReadsTerminalPastStaleOverloadNotice(t *testing.T) {
+	t.Parallel()
+
+	const toolUseID = "tooluse-overload-then-terminal"
+	specs := fakeSpecs{spec: &tools.ToolSpec{
+		Name:    "queue.update_items",
+		Result:  tools.TypeSpec{},
+		Payload: tools.TypeSpec{},
+	}}
+	history := func(t *testing.T) *fakeStream {
+		return &fakeStream{
+			t:             t,
+			requiredStart: "0",
+			events: []*streaming.Event{
+				{
+					ID:        "1-0",
+					EventName: toolregistry.ResultEventKey,
+					Payload: mustJSON(t, toolregistry.NewToolResultRetryMessage(
+						testRegistrationTokenA,
+						toolUseID,
+						toolregistry.ToolRetryReasonProviderOverloaded,
+						toolregistry.ProviderOverloadRetryAfter,
+					)),
+				},
+				{
+					ID:        "2-0",
+					EventName: toolregistry.ResultEventKey,
+					Payload: mustJSON(t, toolregistry.NewToolResultMessage(
+						testRegistrationTokenA,
+						toolUseID,
+						json.RawMessage(`{}`),
+					)),
+				},
+			},
+		}
+	}
+
+	t.Run("replay after the execution deadline", func(t *testing.T) {
+		t.Parallel()
+
+		var calls atomic.Int64
+		exec := newExecutor(t,
+			fakeRegistryClient{
+				toolUseID:         toolUseID,
+				executionDeadline: time.Now().Add(-time.Second).UTC().Truncate(time.Millisecond),
+				calls:             &calls,
+			},
+			fakePulseClient{streamID: toolregistry.ResultStreamID(toolUseID), stream: history(t)},
+			"todos.todos",
+			specs,
+		)
+
+		result := executeUpdateItems(t, exec)
+		assert.Nil(t, result.ToolResult.Failure)
+		assert.Equal(t, int64(1), calls.Load(), "an ended execution must not be retried")
+	})
+
+	t.Run("retry reaching the execution deadline", func(t *testing.T) {
+		t.Parallel()
+
+		var retries atomic.Int64
+		exec := newExecutor(t,
+			deadlineRetryClient{
+				fakeRegistryClient: fakeRegistryClient{
+					toolUseID:         toolUseID,
+					executionDeadline: time.Now().Add(50 * time.Millisecond).UTC().Truncate(time.Millisecond),
+				},
+				retries: &retries,
+			},
+			fakePulseClient{streamID: toolregistry.ResultStreamID(toolUseID), stream: history(t)},
+			"todos.todos",
+			specs,
+		)
+
+		result := executeUpdateItems(t, exec)
+		assert.Nil(t, result.ToolResult.Failure)
+		assert.Equal(t, int64(1), retries.Load())
+	})
+}
+
+// TestExecutorDoesNotDeliverOutputDeltasAfterExecution replays a call after its
+// execution deadline: retained output deltas are history, so the stream sink
+// receives none, while the stored terminal is still returned.
+func TestExecutorDoesNotDeliverOutputDeltasAfterExecution(t *testing.T) {
+	t.Parallel()
+
+	const toolUseID = "tooluse-late-deltas"
+	stream := &fakeStream{
+		t:             t,
+		requiredStart: "0",
+		events: []*streaming.Event{
+			{
+				ID:        "1-0",
+				EventName: toolregistry.OutputDeltaEventKey,
+				Payload: mustJSON(t, toolregistry.NewToolOutputDeltaMessage(
+					testRegistrationTokenA,
+					toolUseID,
+					"stdout",
+					"partial\n",
+				)),
+			},
+			{
+				ID:        "2-0",
+				EventName: toolregistry.ResultEventKey,
+				Payload: mustJSON(t, toolregistry.NewToolResultMessage(
+					testRegistrationTokenA,
+					toolUseID,
+					json.RawMessage(`{}`),
+				)),
+			},
+		},
+	}
+	sink := &captureSink{}
+	exec := newExecutor(t,
+		fakeRegistryClient{
+			toolUseID:         toolUseID,
+			executionDeadline: time.Now().Add(-time.Second).UTC().Truncate(time.Millisecond),
+		},
+		fakePulseClient{streamID: toolregistry.ResultStreamID(toolUseID), stream: stream},
+		"todos.todos",
+		fakeSpecs{spec: &tools.ToolSpec{
+			Name:    "queue.update_items",
+			Result:  tools.TypeSpec{},
+			Payload: tools.TypeSpec{},
+		}},
+		WithStreamSink(sink, aistream.RuntimeHostProfile()),
+	)
+
+	result := executeUpdateItems(t, exec)
+	assert.Nil(t, result.ToolResult.Failure)
+	assert.Empty(t, sink.events)
+}
+
+// TestExecutorReplayAfterExecutionDeadlineReturnsStoredTerminal shows that an
+// exact replay admitted after its execution deadline returns the call's stored
+// terminal from the result stream, without another admission or retry.
+func TestExecutorReplayAfterExecutionDeadlineReturnsStoredTerminal(t *testing.T) {
+	t.Parallel()
+
+	const toolUseID = "tooluse-late-replay"
+	cases := []struct {
+		name     string
+		terminal toolregistry.ToolResultMessage
+		check    func(*testing.T, *agentsruntime.ToolExecutionResult)
+	}{
+		{
+			name: "provider result",
+			terminal: toolregistry.ToolResultMessage{
+				RegistrationToken: testRegistrationTokenA,
+				ToolUseID:         toolUseID,
+				Result:            json.RawMessage(`{}`),
+			},
+			check: func(t *testing.T, result *agentsruntime.ToolExecutionResult) {
+				assert.Nil(t, result.ToolResult.Failure)
+			},
+		},
+		{
+			name: "registry outcome unknown",
+			terminal: toolregistry.NewToolResultErrorMessage(
+				testRegistrationTokenA,
+				toolUseID,
+				toolregistry.ToolErrorCodeOutcomeUnknown,
+				"settled by the registry at the execution deadline",
+			),
+			check: func(t *testing.T, result *agentsruntime.ToolExecutionResult) {
+				require.NotNil(t, result.ToolResult.Failure)
+				message := result.ToolResult.Failure.Error.Error()
+				assert.Equal(t, planner.RecoveryFinish, result.ToolResult.Failure.Recovery.Action)
+				assert.Contains(t, message, "settled by the registry at the execution deadline")
+				assert.NotContains(t, message, "load current generation")
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var calls atomic.Int64
+			stream := &fakeStream{
+				t:             t,
+				requiredStart: "0",
+				events: []*streaming.Event{{
+					ID:        "1-0",
+					EventName: toolregistry.ResultEventKey,
+					Payload:   mustJSON(t, tc.terminal),
+				}},
+			}
+			exec := newExecutor(t,
+				fakeRegistryClient{
+					toolUseID:         toolUseID,
+					executionDeadline: time.Now().Add(-time.Second).UTC().Truncate(time.Millisecond),
+					calls:             &calls,
+				},
+				fakePulseClient{streamID: toolregistry.ResultStreamID(toolUseID), stream: stream},
+				"todos.todos",
+				fakeSpecs{spec: &tools.ToolSpec{
+					Name:    "queue.update_items",
+					Result:  tools.TypeSpec{},
+					Payload: tools.TypeSpec{},
+				}},
+			)
+
+			result, err := exec.Execute(context.Background(), &agentsruntime.ToolCallMeta{
+				RunID:      "run",
+				SessionID:  "session",
+				ToolCallID: "call",
+			}, &agentsruntime.ToolCall{
+				Name:    "queue.update_items",
+				Payload: []byte(`{}`),
+			})
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			tc.check(t, result)
+			assert.Equal(t, int64(1), calls.Load(), "a late replay must not admit or retry another call")
+		})
+	}
+}
+
+// cancelAfterAdmissionClient cancels the caller's context once the registry
+// has admitted the call, before the executor opens the result stream.
+type cancelAfterAdmissionClient struct {
+	fakeRegistryClient
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterAdmissionClient) CallTool(ctx context.Context, payload *genregistry.CallToolPayload) (*genregistry.CallToolResult, error) {
+	result, err := c.fakeRegistryClient.CallTool(ctx, payload)
+	c.cancel()
+	return result, err
+}
+
+// TestExecutorCallerCancellationReturnsContextError keeps cancellation with
+// the caller: once its context is canceled, the executor returns that context
+// error and never reports a tool outcome of its own.
+func TestExecutorCallerCancellationReturnsContextError(t *testing.T) {
+	t.Parallel()
+
+	const toolUseID = "tooluse-canceled"
+	spec := fakeSpecs{spec: &tools.ToolSpec{
+		Name:    "queue.update_items",
+		Result:  tools.TypeSpec{},
+		Payload: tools.TypeSpec{},
+	}}
+	call := &agentsruntime.ToolCall{Name: "queue.update_items", Payload: []byte(`{}`)}
+	meta := &agentsruntime.ToolCallMeta{RunID: "run", SessionID: "session", ToolCallID: "call"}
+
+	t.Run("after admission", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stream := &fakeStream{t: t, requiredStart: "0", keepOpen: true}
+		exec := newExecutor(t,
+			cancelAfterAdmissionClient{fakeRegistryClient: fakeRegistryClient{toolUseID: toolUseID}, cancel: cancel},
+			fakePulseClient{streamID: toolregistry.ResultStreamID(toolUseID), stream: stream},
+			"todos.todos",
+			spec,
+		)
+
+		result, err := exec.Execute(ctx, meta, call)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Nil(t, result)
+	})
+
+	t.Run("while waiting", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stream := &fakeStream{t: t, requiredStart: "0", keepOpen: true}
+		exec := newExecutor(t,
+			fakeRegistryClient{toolUseID: toolUseID},
+			fakePulseClient{streamID: toolregistry.ResultStreamID(toolUseID), stream: stream},
+			"todos.todos",
+			spec,
+		)
+		time.AfterFunc(20*time.Millisecond, cancel)
+
+		result, err := exec.Execute(ctx, meta, call)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Nil(t, result)
+	})
 }
 
 func TestExecutorEmitsRegistrySpan(t *testing.T) {
@@ -1537,16 +1922,18 @@ func TestValidateServerDataEnforcesGeneratedContract(t *testing.T) {
 }
 
 type fakeRegistryClient struct {
-	toolUseID          string
-	registrationToken  string
-	executionDeadline  time.Time
-	resultStreamTTL    time.Duration
-	err                error
-	callDeadline       *time.Time
-	calls              *atomic.Int64
-	retryExpectedToken *string
-	meta               *genregistry.ToolCallMeta
-	toolset            *string
+	toolUseID         string
+	registrationToken string
+	executionDeadline time.Time
+	resultStreamTTL   time.Duration
+	// resultStreamExpiresAt, when set, replaces the TTL-derived expiration.
+	resultStreamExpiresAt time.Time
+	err                   error
+	callDeadline          *time.Time
+	calls                 *atomic.Int64
+	retryExpectedToken    *string
+	meta                  *genregistry.ToolCallMeta
+	toolset               *string
 }
 
 func (c fakeRegistryClient) CallTool(ctx context.Context, payload *genregistry.CallToolPayload) (*genregistry.CallToolResult, error) {
@@ -1577,11 +1964,15 @@ func (c fakeRegistryClient) CallTool(ctx context.Context, payload *genregistry.C
 	if resultStreamTTL == 0 {
 		resultStreamTTL = toolregistry.DefaultResultStreamTTL
 	}
+	expiresAt := c.resultStreamExpiresAt
+	if expiresAt.IsZero() {
+		expiresAt = testResultStreamExpiration(resultStreamTTL)
+	}
 	return &genregistry.CallToolResult{
 		ToolUseID:             c.toolUseID,
 		RegistrationToken:     registrationToken,
 		ExecutionDeadline:     executionDeadline.Format(time.RFC3339Nano),
-		ResultStreamExpiresAt: testResultStreamExpiration(resultStreamTTL).Format(time.RFC3339Nano),
+		ResultStreamExpiresAt: expiresAt.Format(time.RFC3339Nano),
 	}, nil
 }
 
@@ -1635,6 +2026,8 @@ func (s fakeSpecs) Spec(name tools.Ident) (*tools.ToolSpec, bool) {
 type fakePulseClient struct {
 	streamID string
 	stream   pulse.Stream
+	// expiresAt, when set, is the stream deadline the executor must request.
+	expiresAt time.Time
 }
 
 func (c fakePulseClient) Stream(name string, opts ...streamopts.Stream) (pulse.Stream, error) {
@@ -1646,12 +2039,11 @@ func (c fakePulseClient) Stream(name string, opts ...streamopts.Stream) (pulse.S
 	assert.True(c.stream.(*fakeStream).t, parsed.MaxLenSet)
 	assert.Equal(c.stream.(*fakeStream).t, toolregistry.ResultStreamMaxLen, parsed.MaxLen)
 	assert.False(c.stream.(*fakeStream).t, parsed.Unbounded)
-	assert.WithinDuration(
-		c.stream.(*fakeStream).t,
-		testResultStreamExpiration(toolregistry.DefaultResultStreamTTL),
-		parsed.Deadline,
-		time.Second,
-	)
+	expected := c.expiresAt
+	if expected.IsZero() {
+		expected = testResultStreamExpiration(toolregistry.DefaultResultStreamTTL)
+	}
+	assert.WithinDuration(c.stream.(*fakeStream).t, expected, parsed.Deadline, time.Second)
 	return c.stream, nil
 }
 
@@ -1666,6 +2058,10 @@ type fakeStream struct {
 	acked         []*streaming.Event
 	destroyed     bool
 	keepOpen      bool
+	// readDeadline records the context deadline of the last reader; mu guards it
+	// because concurrent waiters open readers in parallel.
+	mu           sync.Mutex
+	readDeadline time.Time
 }
 
 func (s *fakeStream) Add(ctx context.Context, event string, payload []byte) (string, error) {
@@ -1696,10 +2092,25 @@ func (s *fakeStream) NewSink(ctx context.Context, name string, opts ...streamopt
 	return &fakeSink{events: s.events, acked: &s.acked}, nil
 }
 
+// NewReader fails on a done context, as a Pulse reader does when it loads the
+// stream's current generation.
 func (s *fakeStream) NewReader(ctx context.Context, opts ...streamopts.Reader) (pulse.Reader, error) {
 	o := streamopts.ParseReaderOptions(opts...)
 	assert.Equal(s.t, s.requiredStart, o.LastEventID)
+	s.mu.Lock()
+	s.readDeadline, _ = ctx.Deadline()
+	s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("pulse stream: load current generation: %w", err)
+	}
 	return &fakeReader{events: s.events, keepOpen: s.keepOpen}, nil
+}
+
+// lastReadDeadline returns the context deadline of the last reader.
+func (s *fakeStream) lastReadDeadline() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readDeadline
 }
 
 func (s *fakeStream) EnsureGroup(context.Context, string) error { return nil }

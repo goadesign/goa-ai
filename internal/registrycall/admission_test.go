@@ -1,5 +1,6 @@
-// These tests reject malformed registry timestamps and preserve the independent
-// execution and retention deadlines supplied by a valid generated response.
+// These tests reject malformed registry timestamps, preserve the independent
+// execution and retention deadlines supplied by a valid generated response, and
+// bound how long one result read waits.
 package registrycall
 
 import (
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	genregistry "goa.design/goa-ai/registry/gen/registry"
+	"goa.design/goa-ai/runtime/toolregistry"
 )
 
 func TestDecodeAdmissionRejectsMalformedRegistryResponses(t *testing.T) {
@@ -37,6 +39,30 @@ func TestDecodeAdmissionRejectsMalformedRegistryResponses(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, time.Date(2030, 1, 2, 3, 4, 4, 0, time.UTC), ref.ExecutionDeadline)
 			assert.Equal(t, time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC), ref.ResultStreamExpiresAt)
+		})
+	}
+}
+
+// TestResultReadDeadline proves the read bound: one transport budget past the
+// later of the read start and the execution deadline, capped by retention.
+func TestResultReadDeadline(t *testing.T) {
+	deadline := time.Date(2030, 1, 2, 3, 0, 0, 0, time.UTC)
+	budget := toolregistry.ResultStreamTransportBudget
+	for _, test := range []struct {
+		name      string
+		start     time.Time
+		retention time.Time
+		want      time.Time
+	}{
+		{"read before the deadline", deadline.Add(-time.Minute), deadline.Add(time.Hour), deadline.Add(budget)},
+		{"read just after the deadline", deadline.Add(time.Second), deadline.Add(time.Hour), deadline.Add(time.Second + budget)},
+		{"late replay beyond one budget", deadline.Add(10 * budget), deadline.Add(time.Hour), deadline.Add(11 * budget)},
+		{"capped near retention", deadline.Add(time.Minute), deadline.Add(time.Minute + time.Second), deadline.Add(time.Minute + time.Second)},
+		{"retention already passed", deadline.Add(time.Hour), deadline.Add(time.Minute), deadline.Add(time.Minute)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ref := toolregistry.ToolCallRef{ExecutionDeadline: deadline, ResultStreamExpiresAt: test.retention}
+			assert.Equal(t, test.want, resultReadDeadline(test.start, ref))
 		})
 	}
 }
