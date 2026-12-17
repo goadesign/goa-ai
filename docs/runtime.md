@@ -3714,10 +3714,13 @@ overload notice or delta is history and is skipped. Reading the result gets one
 `ResultStreamTransportBudget` past the later of the read start and the
 execution deadline, capped by retention and the caller's context, so an exact
 replay after the deadline returns the stored terminal without another call.
-Only the read budget uses local time; registry time still owns execution and
-settlement. A read that ends without a terminal, for example for an admitted
-call no provider claimed, finishes with `outcome_unknown`. Caller cancellation
-returns the caller's context error rather than a tool outcome. Ambiguous
+Local time decides only when this executor stops retrying, delivering deltas,
+and reading; registry time owns execution and settlement. A read that ends
+without a terminal, for example for an admitted call no provider claimed,
+finishes with `outcome_unknown`. After admission, caller cancellation returns
+the caller's context error rather than a tool outcome; cancellation while
+admission is still in flight keeps the conservative `outcome_unknown`, because
+that admission may have committed. Ambiguous
 admission, retry, or result-stream setup failures finish with
 `outcome_unknown` guidance and never authorize a replacement call. The minimum
 retention leaves a one-minute transport margin. Readers close but never destroy
@@ -3803,7 +3806,7 @@ match the current wire protocol; unknown records are rejected.
 On the consumer side (an agent calling registry-routed toolsets), the runtime needs a `ToolCallExecutor` that:
 
 - calls the registry gateway to publish the tool request and get `(tool_use_id, registration_token, execution_deadline, result_stream_expires_at)`, then
-- subscribes to the retained per-call result stream but waits only through the absolute execution deadline before decoding the result using the compiled tool specs/codecs.
+- subscribes to the retained per-call result stream and reads it for one `ResultStreamTransportBudget` past the later of the read start and the execution deadline, capped by retention, before decoding the result using the compiled tool specs/codecs.
 
 Goa-AI provides a reusable executor implementation in `runtime/toolregistry/executor` that implements `runtime.ToolCallExecutor`:
 

@@ -978,8 +978,8 @@ message CallToolResponse {
 	optional string tool_use_id = 1;
 	// Exact admission-generation token stamped on the routed call
 	optional string registration_token = 2;
-	// Absolute Redis-owned deadline that bounds provider execution and caller
-// waiting.
+	// Absolute Redis-owned deadline that bounds provider execution. A caller may
+// still read the settled result after it, until the result stream expires.
 	optional string execution_deadline = 3;
 	// Later absolute Redis-owned expiration shared by the call record and result
 // stream.
@@ -1010,8 +1010,8 @@ message CallResolvedToolResponse {
 	optional string tool_use_id = 1;
 	// Exact admission-generation token stamped on the routed call
 	optional string registration_token = 2;
-	// Absolute Redis-owned deadline that bounds provider execution and caller
-// waiting.
+	// Absolute Redis-owned deadline that bounds provider execution. A caller may
+// still read the settled result after it, until the result stream expires.
 	optional string execution_deadline = 3;
 	// Later absolute Redis-owned expiration shared by the call record and result
 // stream.
@@ -1042,8 +1042,8 @@ message RetryToolResponse {
 	optional string tool_use_id = 1;
 	// Exact admission-generation token stamped on the routed call
 	optional string registration_token = 2;
-	// Absolute Redis-owned deadline that bounds provider execution and caller
-// waiting.
+	// Absolute Redis-owned deadline that bounds provider execution. A caller may
+// still read the settled result after it, until the result stream expires.
 	optional string execution_deadline = 3;
 	// Later absolute Redis-owned expiration shared by the call record and result
 // stream.

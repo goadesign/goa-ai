@@ -16,7 +16,9 @@ import (
 const (
 	// MaxToolUseIDLength is the transport boundary shared by calls and results.
 	MaxToolUseIDLength = 256
-	// MaxToolCallWait bounds how long an executor waits for a provider result.
+	// MaxToolCallWait bounds a call's execution deadline. An executor reads its
+	// result for one ResultStreamTransportBudget past the later of the read start
+	// and that deadline.
 	MaxToolCallWait = 10 * time.Minute
 	// ResultStreamTransportBudget preserves the stream beyond the maximum wait
 	// for publication, acknowledgement, and transport scheduling.

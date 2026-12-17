@@ -553,7 +553,7 @@ var CallToolPayload = Type("CallToolPayload", func() {
 })
 
 var CallToolResult = Type("CallToolResult", func() {
-	Description("Routing contract for awaiting one registry-routed call through its execution deadline while retaining the canonical result until the later stream expiration.")
+	Description("Routing contract for one registry-routed call: the execution deadline bounds provider execution, and the canonical result stays readable until the later stream expiration, including by an exact replay after the deadline.")
 	Field(1, "tool_use_id", String, "Global transport identifier derived from required run_id and tool_call_id.", func() {
 		MinLength(1)
 		MaxLength(256)
@@ -563,7 +563,7 @@ var CallToolResult = Type("CallToolResult", func() {
 		Pattern(toolregistry.RegistrationTokenPattern)
 		Example("1111111111111111111111111111111111111111111111111111111111111111")
 	})
-	Field(3, "execution_deadline", String, "Absolute Redis-owned deadline that bounds provider execution and caller waiting.", func() {
+	Field(3, "execution_deadline", String, "Absolute Redis-owned deadline that bounds provider execution. A caller may still read the settled result after it, until the result stream expires.", func() {
 		Format(FormatDateTime)
 		Example("2025-01-15T10:10:00Z")
 	})

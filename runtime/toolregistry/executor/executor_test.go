@@ -1057,7 +1057,7 @@ func TestExecutorReadsTerminalPastStaleOverloadNotice(t *testing.T) {
 			deadlineRetryClient{
 				fakeRegistryClient: fakeRegistryClient{
 					toolUseID:         toolUseID,
-					executionDeadline: time.Now().Add(50 * time.Millisecond).UTC().Truncate(time.Millisecond),
+					executionDeadline: time.Now().Add(300 * time.Millisecond).UTC().Truncate(time.Millisecond),
 				},
 				retries: &retries,
 			},
@@ -1070,6 +1070,60 @@ func TestExecutorReadsTerminalPastStaleOverloadNotice(t *testing.T) {
 		assert.Nil(t, result.ToolResult.Failure)
 		assert.Equal(t, int64(1), retries.Load())
 	})
+}
+
+// failingRetryClient rejects every retry immediately.
+type failingRetryClient struct {
+	fakeRegistryClient
+	err error
+}
+
+func (c failingRetryClient) RetryTool(context.Context, *genregistry.RetryToolPayload) (*genregistry.CallToolResult, error) {
+	return nil, c.err
+}
+
+// TestExecutorRetryErrorBeforeDeadlineReportsUnknownOutcome keeps a retry that
+// fails for any reason other than the execution deadline terminal: while
+// execution is still live, the executor reports an unknown outcome at once
+// instead of reading on until the read deadline.
+func TestExecutorRetryErrorBeforeDeadlineReportsUnknownOutcome(t *testing.T) {
+	t.Parallel()
+
+	const toolUseID = "tooluse-retry-rejected"
+	stream := &fakeStream{
+		t:             t,
+		requiredStart: "0",
+		keepOpen:      true,
+		events: []*streaming.Event{{
+			ID:        "1-0",
+			EventName: toolregistry.ResultEventKey,
+			Payload: mustJSON(t, toolregistry.NewToolResultRetryMessage(
+				testRegistrationTokenA,
+				toolUseID,
+				toolregistry.ToolRetryReasonProviderOverloaded,
+				toolregistry.ProviderOverloadRetryAfter,
+			)),
+		}},
+	}
+	exec := newExecutor(t,
+		failingRetryClient{
+			fakeRegistryClient: fakeRegistryClient{toolUseID: toolUseID},
+			err:                goa.NewServiceError(errors.New("retry rejected"), "service_unavailable", false, false, true),
+		},
+		fakePulseClient{streamID: toolregistry.ResultStreamID(toolUseID), stream: stream},
+		"todos.todos",
+		fakeSpecs{spec: &tools.ToolSpec{
+			Name:    "queue.update_items",
+			Result:  tools.TypeSpec{},
+			Payload: tools.TypeSpec{},
+		}},
+	)
+
+	started := time.Now()
+	result := executeUpdateItems(t, exec)
+	require.NotNil(t, result.ToolResult.Failure)
+	assert.Contains(t, result.ToolResult.Failure.Error.Error(), toolregistry.ToolErrorCodeOutcomeUnknown)
+	assert.Less(t, time.Since(started), 5*time.Second, "a rejected live retry must not wait for the read deadline")
 }
 
 // TestExecutorDoesNotDeliverOutputDeltasAfterExecution replays a call after its
@@ -1276,6 +1330,38 @@ func TestExecutorCallerCancellationReturnsContextError(t *testing.T) {
 	})
 }
 
+// TestExecutorKeepsReaderErrorWithCallerCancellation keeps both facts when the
+// result reader fails for its own reason while the caller cancels: the caller
+// gets its context error, and the span keeps the reader's error as evidence.
+func TestExecutorKeepsReaderErrorWithCallerCancellation(t *testing.T) {
+	t.Parallel()
+
+	const toolUseID = "tooluse-reader-failed"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	readerErr := errors.New("pulse stream: connection refused")
+	tracer := &recordingTracer{}
+	stream := &fakeStream{t: t, requiredStart: "0", readerFailure: func() error {
+		cancel()
+		return readerErr
+	}}
+	exec := newExecutor(t,
+		fakeRegistryClient{toolUseID: toolUseID},
+		fakePulseClient{streamID: toolregistry.ResultStreamID(toolUseID), stream: stream},
+		"todos.todos",
+		fakeSpecs{spec: &tools.ToolSpec{Name: "queue.update_items", Result: tools.TypeSpec{}, Payload: tools.TypeSpec{}}},
+		WithTracer(tracer),
+	)
+
+	result, err := exec.Execute(ctx, &agentsruntime.ToolCallMeta{RunID: "run", SessionID: "session", ToolCallID: "call"},
+		&agentsruntime.ToolCall{Name: "queue.update_items", Payload: []byte(`{}`)})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, result)
+	require.Len(t, tracer.spans, 1)
+	assert.Contains(t, tracer.spans[0].errs, readerErr, "the reader's own error stays on the span")
+	assert.Contains(t, tracer.spans[0].errs, context.Canceled)
+}
+
 func TestExecutorEmitsRegistrySpan(t *testing.T) {
 	tracer := &recordingTracer{}
 	const (
@@ -1345,6 +1431,7 @@ type recordingTracer struct {
 type recordingSpan struct {
 	name  string
 	attrs []attribute.KeyValue
+	errs  []error
 }
 
 func (s *captureSink) Send(ctx context.Context, event aistream.Event) error {
@@ -2062,6 +2149,8 @@ type fakeStream struct {
 	// because concurrent waiters open readers in parallel.
 	mu           sync.Mutex
 	readDeadline time.Time
+	// readerFailure, when set, replaces reader creation with its error.
+	readerFailure func() error
 }
 
 func (s *fakeStream) Add(ctx context.Context, event string, payload []byte) (string, error) {
@@ -2100,6 +2189,9 @@ func (s *fakeStream) NewReader(ctx context.Context, opts ...streamopts.Reader) (
 	s.mu.Lock()
 	s.readDeadline, _ = ctx.Deadline()
 	s.mu.Unlock()
+	if s.readerFailure != nil {
+		return nil, s.readerFailure()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("pulse stream: load current generation: %w", err)
 	}
@@ -2231,7 +2323,9 @@ func (s *recordingSpan) SetAttributes(attrs ...attribute.KeyValue) {
 
 func (s *recordingSpan) SetStatus(codes.Code, string) {}
 
-func (s *recordingSpan) RecordError(error, ...trace.EventOption) {}
+func (s *recordingSpan) RecordError(err error, _ ...trace.EventOption) {
+	s.errs = append(s.errs, err)
+}
 
 func attrsByKey(attrs []attribute.KeyValue) map[attribute.Key]attribute.Value {
 	out := make(map[attribute.Key]attribute.Value, len(attrs))

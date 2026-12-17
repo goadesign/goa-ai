@@ -360,8 +360,8 @@ type CallToolResult struct {
 	ToolUseID string
 	// Exact admission-generation token stamped on the routed call
 	RegistrationToken string
-	// Absolute Redis-owned deadline that bounds provider execution and caller
-	// waiting.
+	// Absolute Redis-owned deadline that bounds provider execution. A caller may
+	// still read the settled result after it, until the result stream expires.
 	ExecutionDeadline string
 	// Later absolute Redis-owned expiration shared by the call record and result
 	// stream.
@@ -1752,8 +1752,8 @@ type jsonCallToolResultTransport struct {
 	ToolUseID *string `json:"tool_use_id"`
 	// Exact admission-generation token stamped on the routed call
 	RegistrationToken *string `json:"registration_token"`
-	// Absolute Redis-owned deadline that bounds provider execution and caller
-	// waiting.
+	// Absolute Redis-owned deadline that bounds provider execution. A caller may
+	// still read the settled result after it, until the result stream expires.
 	ExecutionDeadline *string `json:"execution_deadline"`
 	// Later absolute Redis-owned expiration shared by the call record and result
 	// stream.
@@ -19494,7 +19494,7 @@ func validateCallToolResultJSONValue(path string, value any, description string)
 		case "execution_deadline":
 			if err := validateAgentExportsDeclarationJSONValue2(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Absolute Redis-owned deadline that bounds provider execution and caller waiting.",
+				typed[key], "Absolute Redis-owned deadline that bounds provider execution. A caller may still read the settled result after it, until the result stream expires.",
 			); err != nil {
 				return err
 			}

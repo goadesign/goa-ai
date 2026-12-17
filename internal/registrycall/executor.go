@@ -297,7 +297,9 @@ func (e *Executor) Execute(ctx context.Context, meta *toolregistry.ToolCallMeta,
 	)
 	if err != nil {
 		if ctx.Err() != nil {
-			// The caller stopped waiting; its cancellation is not a tool outcome.
+			// The caller stopped waiting after admission; its cancellation is not
+			// a tool outcome. Keep the reader's own error as evidence too.
+			span.RecordError(err)
 			span.RecordError(ctx.Err())
 			span.SetStatus(codes.Error, "tool result wait canceled")
 			return nil, ctx.Err()
