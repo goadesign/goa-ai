@@ -689,7 +689,9 @@ func (s *callAdmissionStore) parseResult(
 }
 
 // validateOutcomeUnknownPayload verifies the exact retained terminal used when
-// an admitted provider may have performed an effect before losing its lease.
+// an admitted provider may have performed an effect without a confirmed result:
+// at the execution deadline or on lease loss or release. It checks the failure
+// contract, never the message text.
 func validateOutcomeUnknownPayload(payload []byte, registrationToken, toolUseID string) error {
 	message, err := decodePersistedToolResult(payload, registrationToken, toolUseID)
 	if err != nil {

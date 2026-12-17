@@ -15,6 +15,10 @@ var (
 	// PublicErrorInternal is emitted when a run fails for an unclassified reason.
 	PublicErrorInternal = "The request failed. Please retry."
 
+	// PublicErrorOutcomeUnknown is emitted when a run's selected tool call may
+	// or may not have taken effect, so retrying could repeat that effect.
+	PublicErrorOutcomeUnknown = "The request's result is unknown. Check whether it took effect before trying again."
+
 	// PublicErrorModelRequest is shown when local validation rejects a model
 	// request. Retrying the unchanged request cannot correct it.
 	PublicErrorModelRequest = "The AI request could not be prepared."

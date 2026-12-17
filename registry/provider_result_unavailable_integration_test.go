@@ -339,6 +339,7 @@ func requireUnavailableTerminal(
 	assert.Equal(t, call.RegistrationToken, result.RegistrationToken)
 	require.NotNil(t, result.Error)
 	assert.Equal(t, toolregistry.ToolErrorCodeOutcomeUnknown, result.Error.Code)
+	assert.Equal(t, outcomeUnknownMessage, result.Error.Failure.Error.Message, "the stored text holds for cause %s", cause)
 	assert.Empty(t, result.Result)
 	_, err = rdb.ZScore(ctx, store.settlementKey, key).Result()
 	require.ErrorIs(t, err, redis.Nil)

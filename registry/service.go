@@ -1260,14 +1260,15 @@ func (p preparedToolCall) message(admission callAdmission) toolregistry.ToolCall
 }
 
 // outcomeUnknownPayload builds the canonical terminal retained before the
-// provider can claim execution, so lease-loss settlement never needs model or
-// provider input.
+// provider can claim execution, so settlement never needs model or provider
+// input. Deadline, lease-loss and lease-release settlements all store it, and
+// the call record keeps the exact cause, so its message names none of them.
 func outcomeUnknownPayload(registrationToken, toolUseID string) []byte {
 	result := toolregistry.NewToolResultErrorMessage(
 		registrationToken,
 		toolUseID,
 		toolregistry.ToolErrorCodeOutcomeUnknown,
-		"tool execution outcome is unknown because the claimed provider lease was lost; the effect may have occurred",
+		outcomeUnknownMessage,
 	)
 	payload, err := json.Marshal(result)
 	if err != nil {
@@ -1275,6 +1276,11 @@ func outcomeUnknownPayload(registrationToken, toolUseID string) []byte {
 	}
 	return payload
 }
+
+// outcomeUnknownMessage explains a settled call whose provider never confirmed
+// a result. It holds for every settlement cause; payloads retained before this
+// wording keep their original text.
+const outcomeUnknownMessage = "tool execution outcome is unknown because the registry could not confirm a result before the call ended; the effect may have occurred"
 
 func derefString(s *string) string {
 	if s == nil {

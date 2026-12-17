@@ -119,5 +119,5 @@ func (r *Runtime) executeRegisteredRootActivity(ctx context.Context, input *api.
 	if err != nil {
 		return nil, err
 	}
-	return &api.ToolOutput{Payload: event.Result, ServerData: event.ServerData, Blocks: event.Blocks, Bounds: event.Bounds, Failure: event.Failure, Telemetry: event.Telemetry}, nil
+	return &api.ToolOutput{Payload: event.Result, ServerData: event.ServerData, Blocks: event.Blocks, Bounds: event.Bounds, Failure: event.Failure, Telemetry: event.Telemetry, OutcomeUnknown: output.OutcomeUnknown}, nil
 }

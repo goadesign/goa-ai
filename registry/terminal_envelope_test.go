@@ -112,14 +112,19 @@ func TestPersistedTerminalEnvelopeRetainsIdentityAndRetryRestrictions(t *testing
 func TestRetainedRegistryOutcomeUnknownEnvelope(t *testing.T) {
 	t.Parallel()
 
+	// body is a payload retained before the current wording, with the text it
+	// shipped with: validation checks the failure contract, never the message.
 	body := []byte(fmt.Sprintf(
-		`{"tool_use_id":"unknown-call","registration_token":%q,"error":{"code":"outcome_unknown","failure":{"kind":"internal","error":{"message":"provider outcome is unknown"},"recovery":{"action":"finish"}}}}`,
+		`{"tool_use_id":"unknown-call","registration_token":%q,"error":{"code":"outcome_unknown","failure":{"kind":"internal","error":{"message":"tool execution outcome is unknown because the claimed provider lease was lost; the effect may have occurred"},"recovery":{"action":"finish"}}}}`,
 		testActiveRegistrationToken,
 	))
-	require.NoError(t, validateOutcomeUnknownPayload(body, testActiveRegistrationToken, "unknown-call"))
-	for _, cause := range []string{"execution_deadline", "provider_lease_lost", "provider_lease_released"} {
-		require.NoError(t, validateTerminalPayload(true, body, redisTerminalDigest(body),
-			cause, testActiveRegistrationToken, "unknown-call"))
+	canonical := outcomeUnknownPayload(testActiveRegistrationToken, "unknown-call")
+	for _, payload := range [][]byte{body, canonical} {
+		require.NoError(t, validateOutcomeUnknownPayload(payload, testActiveRegistrationToken, "unknown-call"))
+		for _, cause := range []string{"execution_deadline", "provider_lease_lost", "provider_lease_released"} {
+			require.NoError(t, validateTerminalPayload(true, payload, redisTerminalDigest(payload),
+				cause, testActiveRegistrationToken, "unknown-call"))
+		}
 	}
 	message, err := toolregistry.DecodeToolResultMessage(body)
 	require.NoError(t, err)
