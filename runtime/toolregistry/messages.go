@@ -202,9 +202,11 @@ const (
 	// ToolErrorCodeStaleRegistration completes a queued call whose admission
 	// generation no longer matches the admitted provider.
 	ToolErrorCodeStaleRegistration = "stale_registration"
-	// ToolErrorCodeOutcomeUnknown completes a claimed call when the exact
-	// provider lease disappears before terminal publication. The provider may
-	// already have performed the side effect, so execution must not transfer.
+	// ToolErrorCodeOutcomeUnknown completes a claimed call when the registry
+	// cannot confirm a provider result: the execution deadline passed, or the
+	// exact provider lease was lost or released before terminal publication.
+	// The provider may already have performed the side effect, so execution
+	// must not transfer.
 	ToolErrorCodeOutcomeUnknown = "outcome_unknown"
 )
 

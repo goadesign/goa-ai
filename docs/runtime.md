@@ -4391,9 +4391,10 @@ whether the request took effect before trying again, and its debug message
 points to the saved operation result, which keeps the full cause. Applications
 can override `hooks.PublicErrorOutcomeUnknown` like the other public error
 messages. Every other selected failure keeps the shared classification, and so
-does a completion that `EnsureRunCompletion` rebuilds from engine history
-after the workflow closed without its own terminal record: that history does
-not carry the outcome evidence.
+does a completion that a repair (`EnsureRunCompletion` or an
+`Ensure*OperationCompletion` method) rebuilds after the workflow closed without
+its own terminal record: a repair reads only the engine's final error, and no
+saved operation result exists for a pointer to name.
 
 A preparation stop before the initial Run saves the original
 invocation and the owner's exact cancellation reason without calling a provider.

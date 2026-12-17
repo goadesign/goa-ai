@@ -37,7 +37,12 @@ import (
 func TestSelectedOperationFailurePreservesOriginalEventAndEngineError(t *testing.T) {
 	cause := toolerrors.NewWithCause("selected failure: é\n\"quoted\"", toolerrors.New("inner cause"))
 	selected := &selectedOperationError{cause: cause}
+	// unknown carries outcome evidence. Only the direct terminal command may act
+	// on it, so wrapped and joined copies keep the shared classification.
+	unknown := &selectedOperationError{cause: cause, outcomeUnknown: true}
 	previous := fmt.Errorf("registered tool failed: %w", cause)
+	// sibling is an independent failure carrier the shared lookup must reach.
+	sibling := terminalFailure{failure: &run.Failure{Message: "Sibling failure.", Kind: "sibling", Code: "sibling_code"}}
 	assert.Equal(t, previous.Error(), selected.Error())
 	assert.Same(t, cause, errors.Unwrap(selected))
 	assert.ErrorIs(t, selected, cause.Cause) //nolint:testifylint // Failure conversion compares constructed errors independently of this cause-chain assertion.
@@ -53,6 +58,10 @@ func TestSelectedOperationFailurePreservesOriginalEventAndEngineError(t *testing
 		{"wrapped", fmt.Errorf("outer context: %w", selected), fmt.Errorf("outer context: %w", previous), false},
 		{"joined", errors.Join(selected, errors.New("cleanup failed")), errors.Join(previous, errors.New("cleanup failed")), false},
 		{"independent", errors.New("independent failure"), errors.New("independent failure"), false},
+		{"wrapped unknown outcome", fmt.Errorf("outer context: %w", unknown), fmt.Errorf("outer context: %w", previous), false},
+		{"joined unknown outcome", errors.Join(unknown, errors.New("cleanup failed")), errors.Join(previous, errors.New("cleanup failed")), false},
+		{"joined with a sibling failure", errors.Join(selected, sibling), errors.Join(previous, sibling), false},
+		{"joined unknown outcome with a sibling failure", errors.Join(unknown, sibling), errors.Join(previous, sibling), false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			subject := genrunidentity.RunSubject{Executor: genrunidentity.NewRunExecutorServiceTool(&genrunidentity.ServiceToolSubject{Registry: "registry", Tool: "records.read"})}

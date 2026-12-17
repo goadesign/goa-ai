@@ -112,10 +112,10 @@ func TestPersistedTerminalEnvelopeRetainsIdentityAndRetryRestrictions(t *testing
 func TestRetainedRegistryOutcomeUnknownEnvelope(t *testing.T) {
 	t.Parallel()
 
-	// body stands for a payload retained before the current wording: validation
-	// checks the failure contract, never the message text.
+	// body is a payload retained before the current wording, with the text it
+	// shipped with: validation checks the failure contract, never the message.
 	body := []byte(fmt.Sprintf(
-		`{"tool_use_id":"unknown-call","registration_token":%q,"error":{"code":"outcome_unknown","failure":{"kind":"internal","error":{"message":"provider outcome is unknown"},"recovery":{"action":"finish"}}}}`,
+		`{"tool_use_id":"unknown-call","registration_token":%q,"error":{"code":"outcome_unknown","failure":{"kind":"internal","error":{"message":"tool execution outcome is unknown because the claimed provider lease was lost; the effect may have occurred"},"recovery":{"action":"finish"}}}}`,
 		testActiveRegistrationToken,
 	))
 	canonical := outcomeUnknownPayload(testActiveRegistrationToken, "unknown-call")
