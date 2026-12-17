@@ -18,7 +18,7 @@ const (
 	MaxToolUseIDLength = 256
 	// MaxToolCallWait bounds a call's execution deadline. An executor reads its
 	// result for one ResultStreamTransportBudget past the later of the read start
-	// and that deadline.
+	// and that deadline, never past the result stream's retention.
 	MaxToolCallWait = 10 * time.Minute
 	// ResultStreamTransportBudget preserves the stream beyond the maximum wait
 	// for publication, acknowledgement, and transport scheduling.

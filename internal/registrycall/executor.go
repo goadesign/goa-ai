@@ -369,6 +369,12 @@ func (e *Executor) Execute(ctx context.Context, meta *toolregistry.ToolCallMeta,
 			if !ok {
 				err := fmt.Errorf("tool result stream subscription closed")
 				span.RecordError(err)
+				if ctx.Err() != nil {
+					// The caller's cancellation wins over a coinciding reader end.
+					span.RecordError(ctx.Err())
+					span.SetStatus(codes.Error, "tool result wait canceled")
+					return nil, ctx.Err()
+				}
 				span.SetStatus(codes.Error, "tool result stream subscription closed")
 				return outcomeUnknownResult(err), nil
 			}

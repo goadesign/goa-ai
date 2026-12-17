@@ -1119,11 +1119,15 @@ func TestExecutorRetryErrorBeforeDeadlineReportsUnknownOutcome(t *testing.T) {
 		}},
 	)
 
-	started := time.Now()
-	result := executeUpdateItems(t, exec)
+	// The caller's deadline only bounds a regression: the rejected retry must
+	// end the wait long before it.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result, err := exec.Execute(ctx, &agentsruntime.ToolCallMeta{RunID: "run", SessionID: "session", ToolCallID: "call"},
+		&agentsruntime.ToolCall{Name: "queue.update_items", Payload: []byte(`{}`)})
+	require.NoError(t, err, "a rejected live retry must not wait for the read deadline")
 	require.NotNil(t, result.ToolResult.Failure)
 	assert.Contains(t, result.ToolResult.Failure.Error.Error(), toolregistry.ToolErrorCodeOutcomeUnknown)
-	assert.Less(t, time.Since(started), 5*time.Second, "a rejected live retry must not wait for the read deadline")
 }
 
 // TestExecutorDoesNotDeliverOutputDeltasAfterExecution replays a call after its
@@ -1341,7 +1345,7 @@ func TestExecutorKeepsReaderErrorWithCallerCancellation(t *testing.T) {
 	defer cancel()
 	readerErr := errors.New("pulse stream: connection refused")
 	tracer := &recordingTracer{}
-	stream := &fakeStream{t: t, requiredStart: "0", readerFailure: func() error {
+	stream := &fakeStream{t: t, requiredStart: "0", onNewReader: func() error {
 		cancel()
 		return readerErr
 	}}
@@ -1360,6 +1364,34 @@ func TestExecutorKeepsReaderErrorWithCallerCancellation(t *testing.T) {
 	require.Len(t, tracer.spans, 1)
 	assert.Contains(t, tracer.spans[0].errs, readerErr, "the reader's own error stays on the span")
 	assert.Contains(t, tracer.spans[0].errs, context.Canceled)
+}
+
+// TestExecutorCancellationWinsOverClosedSubscription cancels the caller as the
+// result subscription ends. Both are ready to the wait loop at once, so the
+// test repeats the call to cover either order: the caller always gets its
+// context error, never a tool outcome.
+func TestExecutorCancellationWinsOverClosedSubscription(t *testing.T) {
+	t.Parallel()
+
+	const toolUseID = "tooluse-closed-canceled"
+	for range 50 {
+		ctx, cancel := context.WithCancel(context.Background())
+		stream := &fakeStream{t: t, requiredStart: "0", onNewReader: func() error {
+			cancel()
+			return nil
+		}}
+		exec := newExecutor(t,
+			fakeRegistryClient{toolUseID: toolUseID},
+			fakePulseClient{streamID: toolregistry.ResultStreamID(toolUseID), stream: stream},
+			"todos.todos",
+			fakeSpecs{spec: &tools.ToolSpec{Name: "queue.update_items", Result: tools.TypeSpec{}, Payload: tools.TypeSpec{}}},
+		)
+		result, err := exec.Execute(ctx, &agentsruntime.ToolCallMeta{RunID: "run", SessionID: "session", ToolCallID: "call"},
+			&agentsruntime.ToolCall{Name: "queue.update_items", Payload: []byte(`{}`)})
+		cancel()
+		require.ErrorIs(t, err, context.Canceled)
+		require.Nil(t, result)
+	}
 }
 
 func TestExecutorEmitsRegistrySpan(t *testing.T) {
@@ -2149,8 +2181,9 @@ type fakeStream struct {
 	// because concurrent waiters open readers in parallel.
 	mu           sync.Mutex
 	readDeadline time.Time
-	// readerFailure, when set, replaces reader creation with its error.
-	readerFailure func() error
+	// onNewReader, when set, runs once the reader context is checked; a
+	// non-nil error fails reader creation for the reader's own reason.
+	onNewReader func() error
 }
 
 func (s *fakeStream) Add(ctx context.Context, event string, payload []byte) (string, error) {
@@ -2189,11 +2222,13 @@ func (s *fakeStream) NewReader(ctx context.Context, opts ...streamopts.Reader) (
 	s.mu.Lock()
 	s.readDeadline, _ = ctx.Deadline()
 	s.mu.Unlock()
-	if s.readerFailure != nil {
-		return nil, s.readerFailure()
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("pulse stream: load current generation: %w", err)
+	}
+	if s.onNewReader != nil {
+		if err := s.onNewReader(); err != nil {
+			return nil, err
+		}
 	}
 	return &fakeReader{events: s.events, keepOpen: s.keepOpen}, nil
 }

@@ -3714,8 +3714,9 @@ overload notice or delta is history and is skipped. Reading the result gets one
 `ResultStreamTransportBudget` past the later of the read start and the
 execution deadline, capped by retention and the caller's context, so an exact
 replay after the deadline returns the stored terminal without another call.
-Local time decides only when this executor stops retrying, delivering deltas,
-and reading; registry time owns execution and settlement. A read that ends
+Local time decides only when this executor gives up on admission, stops
+retrying and delivering deltas, and stops reading; registry time owns
+execution and settlement. A read that ends
 without a terminal, for example for an admitted call no provider claimed,
 finishes with `outcome_unknown`. After admission, caller cancellation returns
 the caller's context error rather than a tool outcome; cancellation while
