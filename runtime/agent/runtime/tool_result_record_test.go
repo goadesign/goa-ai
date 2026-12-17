@@ -12,11 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	genrunidentity "goa.design/goa-ai/registry/gen/runidentity"
-	"goa.design/goa-ai/runtime/agent"
 	"goa.design/goa-ai/runtime/agent/api"
 	"goa.design/goa-ai/runtime/agent/hooks"
 	"goa.design/goa-ai/runtime/agent/rawjson"
-	"goa.design/goa-ai/runtime/agent/tools"
 )
 
 func testMaterializedCheckpointIntegrity(t *testing.T, suspension *api.RunSuspension, definition AgentDefinition) {
@@ -78,36 +76,21 @@ func testMaterializedCheckpointIntegrity(t *testing.T, suspension *api.RunSuspen
 	checkpoint.Batch.Records[0].ResultPublished = false
 	require.NoError(t, validateCheckpointToolValues(checkpoint, definition))
 
-	for _, paging := range []bool{false, true} {
-		t.Run(map[bool]string{false: "materialization still required", true: "paging still required"}[paging], func(t *testing.T) {
-			copy, err := decodeWorkflowCheckpointState(suspension)
-			require.NoError(t, err)
-			specs := slices.Clone(definition.specs)
-			for i := range specs {
-				if specs[i].Name != copy.Batch.Records[0].Call.Name {
-					continue
-				}
-				specs[i].ExecutionPayloadCodec.FromJSON = func([]byte) (any, error) {
-					return nil, errors.New("current consumer needs original input")
-				}
-				if paging {
-					specs[i].Bounds = &tools.BoundsSpec{Paging: &tools.PagingSpec{CursorField: "cursor"}}
-					specs[i].Result.Codec.FromJSON = func([]byte) (any, error) {
-						return nil, errors.New("current paging result required")
-					}
-				}
-			}
-			if paging {
-				copy.Batch.Records[0].Result.Bounds = &agent.Bounds{Truncated: true, NextCursor: new("next")}
-			} else {
-				copy.Batch.Records[0].ResultPublished = false
-				copy.Batch.Records[0].ResultRecord = nil
-			}
-			strict := NewAgentDefinition(definition.route, specs, nil, nil, nil, nil, nil)
-			require.ErrorContains(t, validateCheckpointInputs(copy, strict), "current consumer needs original input")
-			if paging {
-				require.ErrorContains(t, validateCheckpointToolValues(copy, strict), "current paging result required")
-			}
-		})
+	// A successful result without its materialized event still needs today's
+	// input contract to render it.
+	copy, err := decodeWorkflowCheckpointState(suspension)
+	require.NoError(t, err)
+	specs := slices.Clone(definition.specs)
+	for i := range specs {
+		if specs[i].Name != copy.Batch.Records[0].Call.Name {
+			continue
+		}
+		specs[i].ExecutionPayloadCodec.FromJSON = func([]byte) (any, error) {
+			return nil, errors.New("current consumer needs original input")
+		}
 	}
+	copy.Batch.Records[0].ResultPublished = false
+	copy.Batch.Records[0].ResultRecord = nil
+	strict := NewAgentDefinition(definition.route, specs, nil, nil, nil, nil, nil)
+	require.ErrorContains(t, validateCheckpointInputs(copy, strict), "current consumer needs original input")
 }

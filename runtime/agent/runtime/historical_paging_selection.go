@@ -1,9 +1,9 @@
 package runtime
 
 // Saved calls describe work that already happened. Before constructing today's
-// page actions, this file removes finished historical chains and checks whether
-// unfinished historical calls still have executable input contracts. Current
-// work always reaches the normal strict continuation validation unchanged.
+// page actions, this file removes finished historical chains and keeps an open
+// earlier chain only while today's contracts can still build its next page.
+// Outputs produced by this run always reach strict continuation validation.
 
 import (
 	"errors"
@@ -14,15 +14,14 @@ import (
 )
 
 // selectHistoricalContinuations closes saved chains before checking current
-// contracts. Live calls still receive current validation, including a final page.
-func (r *Runtime) selectHistoricalContinuations(input *resolvedPlanActivityInput, outputs, current []*planner.ToolOutput, specs map[tools.Ident]tools.ToolSpec) ([]*planner.ToolOutput, error) {
+// contracts. Outputs of this run still receive current validation, including a
+// final page. Outputs a checkpoint retained from an earlier run completed there:
+// like any saved chain, they stay selectable only while their next page remains
+// executable, and a changed or removed declaration closes them.
+func (r *Runtime) selectHistoricalContinuations(input *resolvedPlanActivityInput, outputs []*planner.ToolOutput, specs map[tools.Ident]tools.ToolSpec) ([]*planner.ToolOutput, error) {
 	chains, keys, err := historicalPagingChains(outputs)
 	if err != nil {
 		return nil, err
-	}
-	currentKeys := make(map[continuationOutputKey]bool, len(current))
-	for _, output := range current {
-		currentKeys[continuationOutputKey{output.CallRunID, output.ResultRunID, output.ToolCallID}] = true
 	}
 	eligible := make(map[string]bool, len(chains))
 	for key, chain := range chains {
@@ -30,9 +29,7 @@ func (r *Runtime) selectHistoricalContinuations(input *resolvedPlanActivityInput
 		open := head.Bounds != nil && head.Bounds.NextCursor != nil
 		var currentChain bool
 		for _, output := range chain {
-			live := output.CallRunID == input.RunID || output.ResultRunID == input.RunID
-			retained := currentKeys[continuationOutputKey{output.CallRunID, output.ResultRunID, output.ToolCallID}]
-			if !live && (!open || !retained) {
+			if output.CallRunID != input.RunID && output.ResultRunID != input.RunID {
 				continue
 			}
 			currentChain = true

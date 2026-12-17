@@ -144,7 +144,7 @@ func (r *Runtime) continuationOutputsForHistory(ctx context.Context, input *reso
 			seen[key] = struct{}{}
 		}
 	}
-	outputs, err = r.selectHistoricalContinuations(input, outputs, current, specs)
+	outputs, err = r.selectHistoricalContinuations(input, outputs, specs)
 	if err != nil {
 		return nil, err
 	}

@@ -5028,12 +5028,14 @@ arguments:
   decoding them through current codecs, including inside a checkpoint. The
   saved successful final page closes its exact source and registration when
   it has no next cursor. Its result must already be recorded or materialized;
-  an unfinished result cannot close an earlier accepted cursor. An unfinished
-  historical query
-  must still fit the current tools to supply a page action; otherwise it remains
-  transcript evidence only. Current-run paging outputs and explicitly selected
-  active outputs retain strict validation, including when they refer to a
-  call scheduled in an earlier run. Failed outputs supply no paging state.
+  an unfinished result cannot close an earlier accepted cursor. A completed
+  page with a next cursor is also history, including when a checkpoint retains
+  it for the resumed turn: restoring the checkpoint does not decode its input or
+  result through current codecs. Its query must still fit the current tools to
+  supply a page action; otherwise it remains transcript evidence only and the
+  answer still resumes. Paging outputs produced by the current run retain strict
+  validation, including when they continue a query an earlier run started.
+  Failed outputs supply no paging state.
 
 Completed history still validates stored JSON and server-data envelopes,
 media, failure shape and bounds metadata. Work with a current consumer also
