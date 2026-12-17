@@ -320,7 +320,7 @@ func (r *Runtime) runRegisteredRoot(wf engine.WorkflowContext, input *api.RunInp
 			}
 			output := &api.RunOutput{Subject: input.Subject, RunID: input.RunID, FinalToolResult: event, ToolCount: 1, ToolTelemetry: result.Telemetry}
 			if result.Failure != nil {
-				return output, &selectedOperationError{cause: result.Failure.Error}
+				return output, &selectedOperationError{cause: result.Failure.Error, outcomeUnknown: result.OutcomeUnknown}
 			}
 			return output, nil
 		}

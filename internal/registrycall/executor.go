@@ -510,7 +510,12 @@ func (e *Executor) Execute(ctx context.Context, meta *toolregistry.ToolCallMeta,
 				return &api.ToolOutput{PendingExecution: msg.PendingExecution}, nil
 			}
 			if msg.Error != nil {
-				return &api.ToolOutput{Failure: toolFailureFromRegistryError(msg.Error)}, nil
+				return &api.ToolOutput{
+					Failure: toolFailureFromRegistryError(msg.Error),
+					// The registry's outcome_unknown terminal is exact evidence
+					// that the call's effect may have occurred.
+					OutcomeUnknown: msg.Error.Code == toolregistry.ToolErrorCodeOutcomeUnknown,
+				}, nil
 			}
 			serverData, err := toolregistry.EncodeServerData(msg.ServerData)
 			if err != nil {
@@ -578,6 +583,7 @@ func outcomeUnknownResult(err error) *api.ToolOutput {
 				Action: planner.RecoveryFinish,
 			},
 		},
+		OutcomeUnknown: true,
 	}
 }
 

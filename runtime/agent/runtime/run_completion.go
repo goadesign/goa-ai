@@ -552,9 +552,13 @@ func buildRunTerminalCommand(input *RunInput, turnID, status string, workflowErr
 	completed := hooks.NewRunCompletedEvent(input.RunID, input.Subject, input.SessionID, status, terminalRunPhaseForStatus(status), nil, workflowErr, nil)
 	// Only the direct service-workflow error owns this diagnostic. A wrapped or
 	// joined error retains its independent context in the completion request.
+	// A selected failure whose effect may have occurred keeps its complete
+	// failure on that same path: its diagnostic is a short pointer, and the full
+	// cause stays in the operation result saved with it.
 	//nolint:errorlint // The exact producer type selects this transport source.
-	selectedFailure, failureFromOperation := workflowErr.(*selectedOperationError)
-	if failureFromOperation {
+	selectedFailure, selected := workflowErr.(*selectedOperationError)
+	failureFromOperation := selected && !selectedFailure.outcomeUnknown
+	if selected {
 		if result == nil {
 			return nil, errors.New("selected operation error requires its operation result")
 		}
@@ -562,7 +566,9 @@ func buildRunTerminalCommand(input *RunInput, turnID, status string, workflowErr
 		if !ok || failure.Message != selectedFailure.cause.Message {
 			return nil, errors.New("selected operation error does not match its frozen result")
 		}
-		completed.Failure.DebugMessage = ""
+		if failureFromOperation {
+			completed.Failure.DebugMessage = ""
+		}
 	}
 	record, err := prepareHookRecordInputWithMetadata(completed, turnID, metadata)
 	if err != nil {
