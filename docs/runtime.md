@@ -4827,8 +4827,10 @@ its accepted arguments, result JSON, server data, media, and rendered preview
 across generated result changes and tool removal. Checkpoint decoding and planner
 resume validate its stored identity and envelopes without reconstructing today's
 Go result type. Pending calls, confirmations, child runs, external results,
-unmaterialized successful results, and executable paging still require their
-current generated contracts. The saved required-tool inventory is checked for
+and unmaterialized successful results still require their current generated
+contracts. A completed page with a next cursor is history here too: the resumed
+turn builds its next page request with current contracts, or closes the query
+when they can no longer build it. The saved required-tool inventory is checked for
 integrity; it does not make completed ordinary tools executable dependencies.
 Preparation does not write runtime state
 or call the workflow engine. A rejected response therefore leaves the requested
@@ -5034,7 +5036,10 @@ arguments:
   result through current codecs. Its query must still fit the current tools to
   supply a page action; otherwise it remains transcript evidence only and the
   answer still resumes. Paging outputs produced by the current run retain strict
-  validation, including when they continue a query an earlier run started.
+  validation, including when they continue a query an earlier run started. The
+  earlier run's saved inputs in that query stay history: when they no longer fit
+  the current tools, the query closes as it would on a later turn, even after
+  the current run finished a page accepted before the release.
   Failed outputs supply no paging state.
 
 Completed history still validates stored JSON and server-data envelopes,

@@ -145,6 +145,14 @@ func TestCheckpointInputsRejectInconsistentHistory(t *testing.T) {
 		{"record name", func(c *workflowCheckpoint) { c.Batch.Records[0].Call.Name = "svc.other" }, "inputs disagree"},
 		{"provider identity", func(c *workflowCheckpoint) { c.Batch.Records[0].Call.ModelToolCallID = "another-provider-call" }, "inputs disagree"},
 		{"paging identity", func(c *workflowCheckpoint) { c.Batch.Records[0].Call.ContinuationRootToolCallID = "another-query-call" }, "inputs disagree"},
+		{"unknown paging source", func(c *workflowCheckpoint) {
+			// Every saved copy agrees, but no saved call started this query.
+			c.Batch.Records[0].Call.ContinuationRootToolCallID = "missing-query-call"
+			for i := range c.Batch.Calls {
+				c.Batch.Calls[i].ContinuationRootToolCallID = "missing-query-call"
+			}
+			c.State.ToolOutputs[0].ContinuationRootToolCallID = "missing-query-call"
+		}, "unknown source"},
 		{"output arguments", func(c *workflowCheckpoint) { c.State.ToolOutputs[0].Payload = rawjson.Message(`{"query":"other"}`) }, "inputs disagree"},
 		{"result provenance", func(c *workflowCheckpoint) { c.Batch.Records[0].ResultRunID = "another-run" }, "inconsistent result provenance"},
 		{"unpublished prefix", func(c *workflowCheckpoint) { c.Batch.Records[0].ResultPublished = false }, "unfinished or inconsistent"},

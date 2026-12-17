@@ -189,6 +189,58 @@ func TestHistoricalPagingSelectionKeepsIndependentAndCurrentWork(t *testing.T) {
 	assert.ErrorContains(t, err, "wrong cursor")
 }
 
+// A page accepted before a release can finish in the resumed run. The query's
+// first input, saved by the earlier run, is still history: when today's
+// contract no longer accepts it, the query closes as it would on a later turn.
+func TestHistoricalPagingSelectionClosesContinuedQueryWhoseHistoryChanged(t *testing.T) {
+	rt, spec := composedContinuationRuntime(t)
+	// Today's query branch requires a scope that pages do not retain.
+	spec.ExecutionPayloadSchema = rawjson.Message(`{"oneOf":[{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string"},"scope":{"type":"string"}},"required":["query","scope"]},{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string"},"cursor":{"type":"string"}},"required":["query","cursor"]}]}`)
+	var err error
+	spec.ExecutionPayloadCodec, err = schema.Codec(spec.ExecutionPayloadSchema)
+	require.NoError(t, err)
+	rt.toolSpecs = map[tools.Ident]tools.ToolSpec{spec.Name: spec}
+	rt.agentToolSpecs = map[agent.Ident][]tools.ToolSpec{"svc.agent": {spec}}
+	specs := map[tools.Ident]tools.ToolSpec{spec.Name: spec}
+	input := &resolvedPlanActivityInput{PlanActivityInput: &PlanActivityInput{RunID: "current"}}
+	for _, test := range []struct {
+		name, source string
+		open, want   bool
+	}{
+		{name: "changed query with open page", source: `{"query":"records"}`, open: true},
+		{name: "changed query with final page", source: `{"query":"records"}`},
+		{name: "fitting query with open page", source: `{"query":"records","scope":"all"}`, open: true, want: true},
+		{name: "fitting query with final page", source: `{"query":"records","scope":"all"}`, want: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := sourceContinuationOutput(spec.Name, "source", test.source, "shared")
+			source.CallRunID, source.ResultRunID = "old", "old"
+			page := &planner.ToolOutput{
+				Name: spec.Name, ToolCallID: "page", CallRunID: "old", ResultRunID: "current",
+				ContinuationRootToolCallID: "source", Payload: rawjson.Message(`{"query":"records","cursor":"shared"}`),
+				Bounds: &agent.Bounds{Returned: 1},
+			}
+			if test.open {
+				page.Bounds = &agent.Bounds{Returned: 1, Truncated: true, NextCursor: pointer("next")}
+			}
+			selected, err := rt.selectHistoricalContinuations(input, []*planner.ToolOutput{source, page}, specs)
+			require.NoError(t, err)
+			if !test.want {
+				assert.Empty(t, selected)
+			}
+			actions, err := rt.availableContinuationActions("svc.agent", selected, false)
+			require.NoError(t, err)
+			if !test.want || !test.open {
+				assert.Empty(t, actions)
+				return
+			}
+			require.Len(t, actions, 1)
+			assert.Equal(t, "source", actions[0].state.rootToolCallID)
+			assert.JSONEq(t, `{"query":"records","cursor":"next"}`, string(actions[0].executablePayload))
+		})
+	}
+}
+
 func TestHistoricalPagingSelectionCorrelatesRootsAndRejectsBrokenRelationships(t *testing.T) {
 	rt := New(newTestStore())
 	definition := testRegistryAgentDefinition(testRegistrySources{})

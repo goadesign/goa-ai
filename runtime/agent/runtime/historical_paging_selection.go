@@ -15,9 +15,12 @@ import (
 
 // selectHistoricalContinuations closes saved chains before checking current
 // contracts. Outputs of this run still receive current validation, including a
-// final page. Outputs a checkpoint retained from an earlier run completed there:
-// like any saved chain, they stay selectable only while their next page remains
-// executable, and a changed or removed declaration closes them.
+// final page. Outputs from an earlier run, including those a checkpoint
+// retained, completed there: a chain stays selectable only while those saved
+// inputs still fit today's contracts and, for a chain this run has not
+// continued, while its next page remains executable. A changed or removed
+// declaration closes the chain exactly as on a later turn, even after this run
+// continued it with a page accepted before the change.
 func (r *Runtime) selectHistoricalContinuations(input *resolvedPlanActivityInput, outputs []*planner.ToolOutput, specs map[tools.Ident]tools.ToolSpec) ([]*planner.ToolOutput, error) {
 	chains, keys, err := historicalPagingChains(outputs)
 	if err != nil {
@@ -27,9 +30,10 @@ func (r *Runtime) selectHistoricalContinuations(input *resolvedPlanActivityInput
 	for key, chain := range chains {
 		head := chain[len(chain)-1]
 		open := head.Bounds != nil && head.Bounds.NextCursor != nil
-		var currentChain bool
+		var currentChain, earlier bool
 		for _, output := range chain {
 			if output.CallRunID != input.RunID && output.ResultRunID != input.RunID {
+				earlier = true
 				continue
 			}
 			currentChain = true
@@ -47,6 +51,12 @@ func (r *Runtime) selectHistoricalContinuations(input *resolvedPlanActivityInput
 		}
 		if currentChain {
 			eligible[key] = true
+			if earlier && head.Registry == nil {
+				_, _, eligible[key], err = historicalPagingContracts(chain, specs)
+				if err != nil {
+					return nil, err
+				}
+			}
 			continue
 		}
 		if !open {
@@ -76,32 +86,9 @@ func (r *Runtime) selectHistoricalContinuations(input *resolvedPlanActivityInput
 // build the actual next request. Changed arguments make an old action unavailable;
 // inconsistent saved relationships and broken codecs still return an error.
 func historicalPagingExecutable(outputs []*planner.ToolOutput, specs map[tools.Ident]tools.ToolSpec) (bool, error) {
-	source, exists := specs[outputs[0].Name]
-	if !exists || source.Bounds == nil || source.Bounds.Paging == nil {
-		return false, nil
-	}
-	continuation, exists := specs[source.Bounds.Paging.ContinueTool]
-	if !exists {
-		return false, nil
-	}
-	composed, err := isComposedContinuationSpec(continuation)
-	if err != nil {
+	source, continuation, fits, err := historicalPagingContracts(outputs, specs)
+	if err != nil || !fits {
 		return false, err
-	}
-	if !composed && !isDedicatedContinuationSpec(continuation) {
-		return false, nil
-	}
-	for _, output := range outputs {
-		if !isContinuationOutput(continuation, output.Name) {
-			return false, nil
-		}
-		spec := source
-		if output.Name == continuation.Name {
-			spec = continuation
-		}
-		if _, err := spec.ExecutionPayloadCodec.FromJSON(output.Payload); err != nil {
-			return false, nil //nolint:nilerr // An old input that no longer fits makes this historical action unavailable.
-		}
 	}
 	states, err := continuationStates(continuation, source, outputs)
 	if err != nil {
@@ -117,4 +104,39 @@ func historicalPagingExecutable(outputs []*planner.ToolOutput, specs map[tools.I
 		}
 	}
 	return len(states) != 0, nil
+}
+
+// historicalPagingContracts returns today's source and page contracts for a
+// saved chain. fits is false when either declaration is missing or no longer
+// pages, or when a saved input no longer decodes with today's contract; broken
+// declarations still return an error.
+func historicalPagingContracts(outputs []*planner.ToolOutput, specs map[tools.Ident]tools.ToolSpec) (source, continuation tools.ToolSpec, fits bool, err error) {
+	source, exists := specs[outputs[0].Name]
+	if !exists || source.Bounds == nil || source.Bounds.Paging == nil {
+		return source, continuation, false, nil
+	}
+	continuation, exists = specs[source.Bounds.Paging.ContinueTool]
+	if !exists {
+		return source, continuation, false, nil
+	}
+	composed, err := isComposedContinuationSpec(continuation)
+	if err != nil {
+		return source, continuation, false, err
+	}
+	if !composed && !isDedicatedContinuationSpec(continuation) {
+		return source, continuation, false, nil
+	}
+	for _, output := range outputs {
+		if !isContinuationOutput(continuation, output.Name) {
+			return source, continuation, false, nil
+		}
+		spec := source
+		if output.Name == continuation.Name {
+			spec = continuation
+		}
+		if _, err := spec.ExecutionPayloadCodec.FromJSON(output.Payload); err != nil {
+			return source, continuation, false, nil //nolint:nilerr // An old input that no longer fits closes its chain.
+		}
+	}
+	return source, continuation, true, nil
 }
