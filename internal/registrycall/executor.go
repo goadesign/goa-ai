@@ -256,8 +256,17 @@ func (e *Executor) Execute(ctx context.Context, meta *toolregistry.ToolCallMeta,
 			fmt.Errorf("call tool returned invalid reference: %w", err),
 		), nil
 	}
+	// executionCtx bounds what may still affect execution: overload retries and
+	// output deltas. readCtx bounds only reading the call's result. The registry
+	// settles a claimed call when its execution deadline expires and retains the
+	// terminal until the stream expires, so the read gets one transport budget
+	// past the later of now and the deadline: an exact replay after the deadline
+	// still returns the stored terminal. An admitted call that was never claimed
+	// may have no terminal, and the read then ends with an unknown outcome.
 	executionCtx, cancelExecution := context.WithDeadline(ctx, callRef.ExecutionDeadline)
 	defer cancelExecution()
+	readCtx, cancelRead := context.WithDeadline(ctx, resultReadDeadline(time.Now(), callRef))
+	defer cancelRead()
 	toolUseID := callRef.ToolUseID
 	resultStreamID := toolregistry.ResultStreamID(toolUseID)
 	span.AddEvent(
@@ -282,14 +291,22 @@ func (e *Executor) Execute(ctx context.Context, meta *toolregistry.ToolCallMeta,
 	// result very quickly after the registry returns from CallTool, so we must
 	// start at the oldest event to avoid missing an already-published result.
 	reader, err := stream.NewReader(
-		executionCtx,
+		readCtx,
 		options.WithReaderStartAtOldest(),
 		options.WithReaderBlockDuration(resultReaderBlockDuration),
 	)
 	if err != nil {
-		diag := buildReaderFailureDiagnostics(executionCtx, err)
+		if ctx.Err() != nil {
+			// The caller stopped waiting after admission; its cancellation is not
+			// a tool outcome. Keep the reader's own error as evidence too.
+			span.RecordError(err)
+			span.RecordError(ctx.Err())
+			span.SetStatus(codes.Error, "tool result wait canceled")
+			return nil, ctx.Err()
+		}
+		diag := buildReaderFailureDiagnostics(readCtx, err)
 		e.logger.Error(
-			executionCtx,
+			readCtx,
 			"toolregistry result stream reader create failed",
 			"component", "tool-registry-executor",
 			"toolset", toolsetID,
@@ -339,19 +356,25 @@ func (e *Executor) Execute(ctx context.Context, meta *toolregistry.ToolCallMeta,
 	events := reader.Subscribe()
 	for {
 		select {
-		case <-executionCtx.Done():
-			span.RecordError(executionCtx.Err())
+		case <-readCtx.Done():
+			span.RecordError(readCtx.Err())
 			span.SetStatus(codes.Error, "tool result wait canceled")
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			return outcomeUnknownResult(
-				fmt.Errorf("tool execution deadline elapsed: %w", executionCtx.Err()),
+				fmt.Errorf("no stored tool result before the result read deadline: %w", readCtx.Err()),
 			), nil
 		case ev, ok := <-events:
 			if !ok {
 				err := fmt.Errorf("tool result stream subscription closed")
 				span.RecordError(err)
+				if ctx.Err() != nil {
+					// The caller's cancellation wins over a coinciding reader end.
+					span.RecordError(ctx.Err())
+					span.SetStatus(codes.Error, "tool result wait canceled")
+					return nil, ctx.Err()
+				}
 				span.SetStatus(codes.Error, "tool result stream subscription closed")
 				return outcomeUnknownResult(err), nil
 			}
@@ -369,7 +392,9 @@ func (e *Executor) Execute(ctx context.Context, meta *toolregistry.ToolCallMeta,
 					continue
 				}
 
-				if e.streamSink != nil && e.streamToolOutputDelta {
+				// Deltas are live output of the running execution; once it has
+				// ended, retained deltas are history and are not delivered again.
+				if e.streamSink != nil && e.streamToolOutputDelta && executionCtx.Err() == nil {
 					p := aistream.ToolOutputDeltaPayload{
 						ToolCallID:       meta.ToolCallID,
 						ParentToolCallID: meta.ParentToolCallID,
@@ -422,6 +447,11 @@ func (e *Executor) Execute(ctx context.Context, meta *toolregistry.ToolCallMeta,
 				)
 			}
 			if msg.Retry != nil {
+				if executionCtx.Err() != nil {
+					// Execution has ended, so this overload notice is stale: the
+					// registry no longer republishes the call. Read on for its terminal.
+					continue
+				}
 				retried, err := e.client.RetryTool(executionCtx, &genregistry.RetryToolPayload{
 					ExpectedRegistrationToken: callRef.RegistrationToken,
 					Toolset:                   payload.Toolset,
@@ -432,6 +462,14 @@ func (e *Executor) Execute(ctx context.Context, meta *toolregistry.ToolCallMeta,
 				})
 				if err != nil {
 					span.RecordError(err)
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					if executionCtx.Err() != nil {
+						// The retry ran into the execution deadline; the call's
+						// terminal, if any, is still read within the read budget.
+						continue
+					}
 					return outcomeUnknownResult(err), nil
 				}
 				retryRef, err := decodeAdmission(retried)

@@ -4974,8 +4974,8 @@ type CallToolResponse struct {
 	ToolUseId *string `protobuf:"bytes,1,opt,name=tool_use_id,json=toolUseId,proto3,oneof" json:"tool_use_id,omitempty"`
 	// Exact admission-generation token stamped on the routed call
 	RegistrationToken *string `protobuf:"bytes,2,opt,name=registration_token,json=registrationToken,proto3,oneof" json:"registration_token,omitempty"`
-	// Absolute Redis-owned deadline that bounds provider execution and caller
-	// waiting.
+	// Absolute Redis-owned deadline that bounds provider execution. A caller may
+	// still read the settled result after it, until the result stream expires.
 	ExecutionDeadline *string `protobuf:"bytes,3,opt,name=execution_deadline,json=executionDeadline,proto3,oneof" json:"execution_deadline,omitempty"`
 	// Later absolute Redis-owned expiration shared by the call record and result
 	// stream.
@@ -5142,8 +5142,8 @@ type CallResolvedToolResponse struct {
 	ToolUseId *string `protobuf:"bytes,1,opt,name=tool_use_id,json=toolUseId,proto3,oneof" json:"tool_use_id,omitempty"`
 	// Exact admission-generation token stamped on the routed call
 	RegistrationToken *string `protobuf:"bytes,2,opt,name=registration_token,json=registrationToken,proto3,oneof" json:"registration_token,omitempty"`
-	// Absolute Redis-owned deadline that bounds provider execution and caller
-	// waiting.
+	// Absolute Redis-owned deadline that bounds provider execution. A caller may
+	// still read the settled result after it, until the result stream expires.
 	ExecutionDeadline *string `protobuf:"bytes,3,opt,name=execution_deadline,json=executionDeadline,proto3,oneof" json:"execution_deadline,omitempty"`
 	// Later absolute Redis-owned expiration shared by the call record and result
 	// stream.
@@ -5310,8 +5310,8 @@ type RetryToolResponse struct {
 	ToolUseId *string `protobuf:"bytes,1,opt,name=tool_use_id,json=toolUseId,proto3,oneof" json:"tool_use_id,omitempty"`
 	// Exact admission-generation token stamped on the routed call
 	RegistrationToken *string `protobuf:"bytes,2,opt,name=registration_token,json=registrationToken,proto3,oneof" json:"registration_token,omitempty"`
-	// Absolute Redis-owned deadline that bounds provider execution and caller
-	// waiting.
+	// Absolute Redis-owned deadline that bounds provider execution. A caller may
+	// still read the settled result after it, until the result stream expires.
 	ExecutionDeadline *string `protobuf:"bytes,3,opt,name=execution_deadline,json=executionDeadline,proto3,oneof" json:"execution_deadline,omitempty"`
 	// Later absolute Redis-owned expiration shared by the call record and result
 	// stream.

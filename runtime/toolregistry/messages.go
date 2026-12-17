@@ -71,7 +71,9 @@ type (
 		Type      ToolCallMessageType `json:"type"`
 		ToolUseID string              `json:"tool_use_id,omitempty"`
 		// ExecutionDeadlineUnixMilli is the Redis-selected absolute deadline
-		// that bounds provider dispatch and executor waiting.
+		// that bounds provider dispatch and execution. Executors may still read
+		// the call's settled result after it, for one transport budget, until
+		// the result stream expires.
 		ExecutionDeadlineUnixMilli int64 `json:"execution_deadline_unix_ms,omitempty"`
 		// ResultStreamExpiresAtUnixMilli is the registry-selected absolute
 		// expiration shared by the call record and every result-stream handle.

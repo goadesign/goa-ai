@@ -33,3 +33,22 @@ func decodeAdmission(result *genregistry.CallToolResult) (toolregistry.ToolCallR
 	}
 	return ref, nil
 }
+
+// resultReadDeadline bounds one read of an admitted call's result stream. The
+// registry settles a claimed call when its execution deadline expires and
+// retains the terminal until the stream expires, so a read gets one transport
+// budget past the later of its start and the execution deadline, and never
+// reads past retention. Local time sets this bound, like the executor's
+// admission timeout and the end of its retries and deltas; registry time owns
+// execution and settlement.
+func resultReadDeadline(start time.Time, ref toolregistry.ToolCallRef) time.Time {
+	from := ref.ExecutionDeadline
+	if start.After(from) {
+		from = start
+	}
+	deadline := from.Add(toolregistry.ResultStreamTransportBudget)
+	if deadline.After(ref.ResultStreamExpiresAt) {
+		return ref.ResultStreamExpiresAt
+	}
+	return deadline
+}
