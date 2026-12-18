@@ -12,9 +12,10 @@ import (
 // preserved. The input messages are never changed or aliased by the result.
 // Messages containing nothing but removed reasoning are omitted.
 //
-// The caller must establish that this history belongs to completed turns. Never
-// use this operation to resume an unfinished tool exchange, confirmation, or
-// suspended turn: those must replay their native continuation data unchanged.
+// The caller must establish that this history belongs to turns that ended: runs
+// that completed, or that timed out after every tool call received its result.
+// Never use this operation to resume an unfinished tool exchange, confirmation,
+// or suspended turn: those must replay their native continuation data unchanged.
 // This is an explicit context policy, not a repair for unsupported provider
 // input. It does not make other unsupported parts representable by a provider.
 func WithoutCompletedReasoning(messages []*model.Message) ([]*model.Message, error) {

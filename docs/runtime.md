@@ -4950,8 +4950,9 @@ submission.
 through the owning Store before returning. `PrepareNextTurn(ctx, sessionID,
 sourceRunID, systemMessages, freshMessages, options...)` publishes fresh
 system messages, a reference to the selected source run without its system
-messages, and fresh input. The source must have completed or failed by timeout. Its saved source must belong to the same agent and
-Session and have a valid, nonempty transcript independently of the fresh input.
+messages, and fresh input. The source run must have completed or failed by
+timeout, belong to the same agent and Session, and have a valid, nonempty
+transcript independently of the fresh input.
 `PrepareContinuation` reads the exact suspension and publishes a reference to
 its saved history without applying completed-turn transforms. Preparation needs
 the Store in caller processes; it neither registers workers nor starts work.
@@ -6309,7 +6310,9 @@ open or share the Session service's database.
 A per-operation decision selects at most one winner. Other attempts cannot
 replace it; changed original command/owner identities reject. Exact record
 retries preserve bytes and assigned positions. Source references stay within the
-same Session and name an exact completed or suspended position.
+same Session. A next-turn reference names the terminal record of a run that
+completed or failed by timeout, which `lifecycle.ValidateNextTurnSource` checks;
+a continuation names a suspended run's exact saved position.
 
 `FindRunPreparation` returns the accepted manifest or explicit absence.
 `SettleRunPreparation` shares publication's atomic decision: it returns the

@@ -388,8 +388,8 @@ func TestValidateNextTurnSource(t *testing.T) {
 			terminal: terminal(source.RunID, "canceled", run.PhaseCanceled, context.Canceled, &run.Cancellation{Reason: run.CancellationReasonEngineCanceled}),
 			want:     "want completed or a timeout failure",
 		},
-		{name: "suspended", status: session.RunStatusSuspended, want: "requires completed, failed, or canceled status"},
-		{name: "running", status: session.RunStatusRunning, want: "requires completed, failed, or canceled status"},
+		{name: "suspended", status: session.RunStatusSuspended, want: "want completed or a timeout failure"},
+		{name: "running", status: session.RunStatusRunning, want: "want completed or a timeout failure"},
 		{name: "missing terminal record", status: session.RunStatusFailed, want: "run record is required"},
 		{name: "terminal outcome differs from stored status", status: session.RunStatusCompleted, terminal: timedOut, want: "outcome does not match"},
 		{

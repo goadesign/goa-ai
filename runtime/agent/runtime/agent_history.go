@@ -42,8 +42,8 @@ func LiteralAgentHistory(messages []*model.Message) AgentHistory {
 // NextTurnAgentHistory selects one run in the destination Agent and Session that
 // completed or failed by timeout. Storage captures its terminal position. New
 // system messages replace old systems, and fresh non-system messages follow the
-// saved history. The runtime rejects a source whose saved transcript cannot be
-// continued, such as one that ends with an unanswered tool call.
+// saved history. The runtime rejects a source whose saved transcript leaves a
+// tool call without its result.
 func NextTurnAgentHistory(sourceRunID string, systemMessages, freshMessages []*model.Message) AgentHistory {
 	return AgentHistory{kind: agentHistoryNextTurn, sourceRunID: sourceRunID, systems: systemMessages, messages: freshMessages}
 }

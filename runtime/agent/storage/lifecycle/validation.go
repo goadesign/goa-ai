@@ -190,15 +190,15 @@ func ValidateRunTerminal(command storage.RunTerminal, meta session.RunMeta) erro
 // validates the complete transcript before it publishes the next turn, and the
 // caller chooses which eligible run to continue.
 func ValidateNextTurnSource(meta session.RunMeta, terminal *runlog.Event) error {
+	if meta.Status != session.RunStatusCompleted && meta.Status != session.RunStatusFailed {
+		return fmt.Errorf("history source %q has status %q, want completed or a timeout failure", meta.RunID, meta.Status)
+	}
 	completed, err := validateRunTerminal(storage.RunTerminal{RunID: meta.RunID, Status: meta.Status, Record: terminal}, meta)
 	if err != nil {
 		return fmt.Errorf("history source %q: %w", meta.RunID, err)
 	}
 	if meta.Status == session.RunStatusCompleted {
 		return nil
-	}
-	if meta.Status != session.RunStatusFailed {
-		return fmt.Errorf("history source %q has status %q, want completed or a timeout failure", meta.RunID, meta.Status)
 	}
 	if completed.Failure == nil || completed.Failure.Kind != hooks.ErrorKindTimeout {
 		return fmt.Errorf("history source %q terminal record does not report a timeout failure", meta.RunID)

@@ -23,8 +23,9 @@ type (
 	SeedKind string
 
 	// SeedDeclaration freezes the owner and source before the first record is
-	// appended. Literal seeds have no source. Next-turn seeds name a completed
-	// source and let the store capture its terminal position. Continuations name
+	// appended. Literal seeds have no source. Next-turn seeds name a source run
+	// that completed or failed by timeout, and let the store capture its terminal
+	// position. Continuations name
 	// the exact saved position in their suspended predecessor.
 	SeedDeclaration struct {
 		// Subject identifies the Agent or service tool for the destination run.
@@ -38,16 +39,16 @@ type (
 		CommandID string
 		// AttemptID identifies this candidate upload and survives worker replacement.
 		AttemptID string
-		// Kind selects literal, completed-turn, or continuation history.
+		// Kind selects literal, next-turn, or continuation history.
 		Kind SeedKind
 		// PredecessorRunID identifies the suspended execution continued by this
 		// preparation. It is separate from any model-history source.
 		PredecessorRunID string
-		// SourceRunID names the exact completed or suspended model-history source.
+		// SourceRunID names the exact next-turn or suspended model-history source.
 		SourceRunID string
 		// SourceEndID is required only for a continuation's saved history.
 		SourceEndID string
-		// ExcludeReasoning applies only to a completed-turn reference.
+		// ExcludeReasoning applies only to a next-turn reference.
 		ExcludeReasoning bool
 		// RenderedPrompts records the identities of prompts already in literals.
 		RenderedPrompts []prompt.RenderEvent
