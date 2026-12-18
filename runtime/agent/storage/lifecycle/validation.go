@@ -182,9 +182,10 @@ func ValidateRunTerminal(command storage.RunTerminal, meta session.RunMeta) erro
 // ValidateNextTurnSource checks that a stored run can supply the history of a
 // later ordinary turn in its session. Stores call it with the run's stored
 // state and terminal record before they capture the history prefix that ends
-// at that record. It applies the same checks as ValidateRunTerminal, then
-// requires a run that completed or whose terminal record reports a timeout
-// failure. Suspended, canceled, and other failed runs do not qualify.
+// at that record. It accepts only a run that completed or failed, applies the
+// same checks as ValidateRunTerminal to its terminal record, and accepts a
+// failure only when that record reports a timeout. Running, suspended,
+// canceled, and other failed runs do not qualify.
 //
 // Eligibility does not prove that the prefix can be continued. The runtime
 // validates the complete transcript before it publishes the next turn, and the

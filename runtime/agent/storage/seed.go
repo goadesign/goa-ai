@@ -25,8 +25,8 @@ type (
 	// SeedDeclaration freezes the owner and source before the first record is
 	// appended. Literal seeds have no source. Next-turn seeds name a source run
 	// that completed or failed by timeout, and let the store capture its terminal
-	// position. Continuations name
-	// the exact saved position in their suspended predecessor.
+	// position. Continuations name the exact saved position in their suspended
+	// predecessor.
 	SeedDeclaration struct {
 		// Subject identifies the Agent or service tool for the destination run.
 		Subject genrunidentity.RunSubject
