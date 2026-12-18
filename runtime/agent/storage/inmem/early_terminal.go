@@ -16,6 +16,8 @@ import (
 
 // RecordUnstartedExecutionTerminal validates the execution owner's command,
 // then stores its first outcome or returns the exact already stored decision.
+// A submission rejection has no engine execution, so it is stored only while no
+// preparation, seed or Run claimed the destination; otherwise it conflicts.
 func (s *Store) RecordUnstartedExecutionTerminal(ctx context.Context, command genrunterminal.UnstartedExecutionTerminal) (genrunterminal.UnstartedExecutionTerminalResult, error) {
 	if err := ctx.Err(); err != nil {
 		return genrunterminal.UnstartedExecutionTerminalResult{}, err
@@ -35,12 +37,16 @@ func (s *Store) RecordUnstartedExecutionTerminal(ctx context.Context, command ge
 	if selected.SessionID != nil {
 		sessionID = *selected.SessionID
 	}
+	_, rejection := selected.Time.AsSubmissionRejection()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.seedOwnerExistsLocked(sessionID); err != nil {
 		return genrunterminal.UnstartedExecutionTerminalResult{}, storage.NewContractError(err)
 	}
 	if meta, exists := s.runs[selected.RunID]; exists {
+		if rejection {
+			return genrunterminal.UnstartedExecutionTerminalResult{}, storage.NewContractError(session.ErrRunConflict)
+		}
 		if !reflect.DeepEqual(meta.Subject, *selected.Subject) || meta.SessionID != sessionID || !reflect.DeepEqual(meta.Origin, *selected.Origin) {
 			return genrunterminal.UnstartedExecutionTerminalResult{}, storage.NewContractError(session.ErrRunConflict)
 		}
@@ -65,6 +71,13 @@ func (s *Store) RecordUnstartedExecutionTerminal(ctx context.Context, command ge
 			return genrunterminal.UnstartedExecutionTerminalResult{Result: genrunterminal.NewUnstartedExecutionTerminalDecisionReplayed(winner)}, nil
 		}
 		return genrunterminal.UnstartedExecutionTerminalResult{Result: genrunterminal.NewUnstartedExecutionTerminalDecisionExisting(winner)}, nil
+	}
+	if rejection {
+		_, bound := s.preparationOperations[selected.RunID]
+		_, seeded := s.seeds[selected.RunID]
+		if bound || seeded {
+			return genrunterminal.UnstartedExecutionTerminalResult{}, storage.NewContractError(session.ErrRunConflict)
+		}
 	}
 	if preparation, exists := s.preparationOperations[selected.RunID]; exists {
 		if !reflect.DeepEqual(preparation.Operation.Subject, *selected.Subject) || preparation.Operation.SessionID != sessionID || !reflect.DeepEqual(preparation.Origin, *selected.Origin) {

@@ -48,6 +48,49 @@ func TestUnstartedTerminalFirstDecisionWinsWithoutRun(t *testing.T) {
 	assert.ErrorIs(t, err, session.ErrRunConflict)
 }
 
+// A submission rejection has no engine execution, so it wins only before any
+// execution claimed the destination. A claimed destination keeps its owner,
+// and a later claim cannot start after the rejection is stored.
+func TestSubmissionRejectionRequiresUnclaimedDestination(t *testing.T) {
+	for _, claim := range []string{"none", "bound", "published", "started"} {
+		t.Run(claim, func(t *testing.T) {
+			store, start := activeRunStore(t)
+			command := earlyTerminalCommand(start)
+			command.Time = genrunterminal.NewExecutionTerminalTimeSubmissionRejection("2026-01-02T03:04:05Z")
+			failure := &genrunterminal.ExecutionFailure{}
+			failure.CreateFromFailure(&run.Failure{Message: "rejected", Kind: "internal"})
+			command.Outcome = genrunterminal.NewUnstartedExecutionOutcomeFailed(failure)
+			begin := storage.RunPreparationBegin{Operation: storage.PreparationOperation{Subject: start.Subject, RunID: start.RunID, SessionID: start.SessionID, CommandID: start.RunID}, Origin: *command.Origin}
+			switch claim {
+			case "bound":
+				_, err := store.BeginRunPreparationOperation(t.Context(), begin)
+				require.NoError(t, err)
+			case "published":
+				start = publishStartHistory(t, store, start, "")
+			case "started":
+				start = publishStartHistory(t, store, start, "")
+				_, err := store.StartRootRun(t.Context(), rootStartCommand(t, start))
+				require.NoError(t, err)
+			}
+			result, err := store.RecordUnstartedExecutionTerminal(t.Context(), command)
+			if claim != "none" {
+				require.ErrorIs(t, err, session.ErrRunConflict)
+				assert.NotContains(t, store.unstartedTerminals, start.RunID)
+				return
+			}
+			require.NoError(t, err)
+			_, stored := result.Result.AsStored()
+			require.True(t, stored)
+			replay, err := store.RecordUnstartedExecutionTerminal(t.Context(), command)
+			require.NoError(t, err)
+			_, replayed := replay.Result.AsReplayed()
+			assert.True(t, replayed)
+			_, err = store.BeginRunPreparationOperation(t.Context(), begin)
+			assert.ErrorIs(t, err, session.ErrRunConflict)
+		})
+	}
+}
+
 func TestUnstartedTerminalOrdersWithStartAndPublication(t *testing.T) {
 	for _, startFirst := range []bool{false, true} {
 		t.Run(map[bool]string{false: "terminal first", true: "start first"}[startFirst], func(t *testing.T) {

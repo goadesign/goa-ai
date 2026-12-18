@@ -63,7 +63,9 @@ type (
 	Store interface {
 		// RecordUnstartedExecutionTerminal stores an accepted execution's failure
 		// before its first Run record. A concurrent start or earlier terminal
-		// outcome remains authoritative and is returned to the caller.
+		// outcome remains authoritative and is returned to the caller. A
+		// submission rejection is stored only while no preparation, seed or Run
+		// claimed the destination; a claimed destination returns ErrRunConflict.
 		// This does not resolve a predecessor's suspension: only an actual Run
 		// start transfers saved work to a continued run.
 		RecordUnstartedExecutionTerminal(context.Context, genrunterminal.UnstartedExecutionTerminal) (genrunterminal.UnstartedExecutionTerminalResult, error)

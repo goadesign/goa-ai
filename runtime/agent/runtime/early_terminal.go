@@ -88,6 +88,11 @@ func (r *Runtime) storeUnstartedTerminal(ctx context.Context, input *api.Unstart
 		return nil, err
 	}
 	if _, started := result.Result.AsStarted(); started {
+		// A refused request was never submitted, so it cannot own a started
+		// Run's outcome even when a host store reports one.
+		if _, rejection := command.Time.AsSubmissionRejection(); rejection {
+			return nil, fmt.Errorf("submission rejection for started run %q: %w", command.RunID, session.ErrRunConflict)
+		}
 		if err := r.completeStartedExecution(ctx, command); err != nil {
 			return nil, err
 		}

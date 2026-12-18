@@ -71,7 +71,11 @@ func (r *Runtime) StartOneShotToolOperation(ctx context.Context, registry string
 
 // EnsureToolOperationCompletion delivers the engine's outcome for the exact
 // sessionful input, including failure before the workflow recorded its start.
-// Pass the same text-only restriction and root target used at start.
+// When the input's retained contract requires a label the input lacks and the
+// engine holds no execution for its Run ID, it stores that refusal as the
+// execution's failure instead; the store returns ErrRunConflict once another
+// execution claimed the destination. Pass the same text-only restriction and
+// root target used at start.
 func (r *Runtime) EnsureToolOperationCompletion(ctx context.Context, sessionID, registry string, resolved *genregistry.ResolvedToolset, invocation *genregistry.RegisteredInvocation, labels map[string]string, memo map[string]any, opts ...RunOption) error {
 	if sessionID == "" {
 		return ErrMissingSessionID
@@ -81,7 +85,9 @@ func (r *Runtime) EnsureToolOperationCompletion(ctx context.Context, sessionID, 
 
 // EnsureOneShotToolOperationCompletion repairs the exact sessionless execution;
 // it never starts work or treats missing engine history as successful completion.
-// Pass the same text-only restriction and root target used at start.
+// Like EnsureToolOperationCompletion, it stores a missing-label refusal as the
+// execution's failure when the engine holds no execution for its Run ID. Pass
+// the same text-only restriction and root target used at start.
 func (r *Runtime) EnsureOneShotToolOperationCompletion(ctx context.Context, registry string, resolved *genregistry.ResolvedToolset, invocation *genregistry.RegisteredInvocation, labels map[string]string, memo map[string]any, opts ...RunOption) error {
 	return r.ensureRegisteredRootCompletion(ctx, "", registry, resolved, invocation, labels, memo, opts...)
 }
@@ -155,10 +161,14 @@ func (r *Runtime) startRegisteredRoot(ctx context.Context, sessionID, registry s
 
 // ensureRegisteredRootCompletion repairs completion for the compact request or,
 // on digest mismatch for a service root, for the exact pre-upgrade legacy
-// direct request.
+// direct request. A request refused for a missing required label is settled
+// as that execution's pre-start failure when the engine holds no execution.
 func (r *Runtime) ensureRegisteredRootCompletion(ctx context.Context, sessionID, registry string, resolved *genregistry.ResolvedToolset, invocation *genregistry.RegisteredInvocation, labels map[string]string, memo map[string]any, opts ...RunOption) error {
 	request, err := r.prepareRegisteredRootRequest(sessionID, registry, resolved, invocation, labels, memo, opts...)
-	if err != nil {
+	var rejected *submissionRejection
+	if errors.As(err, &rejected) {
+		request = rejected.request
+	} else if err != nil {
 		return err
 	}
 	var legacy func() (engine.WorkflowStartRequest, error)
@@ -166,6 +176,9 @@ func (r *Runtime) ensureRegisteredRootCompletion(ctx context.Context, sessionID,
 		legacy = func() (engine.WorkflowStartRequest, error) {
 			return r.prepareLegacyRegisteredServiceRequest(sessionID, registry, resolved, invocation, labels, memo, opts...)
 		}
+	}
+	if rejected != nil {
+		return r.settleSubmissionRejection(ctx, rejected, legacy)
 	}
 	return r.ensureOperationCompletionWithFallback(ctx, request, legacy)
 }
@@ -294,21 +307,25 @@ func (r *Runtime) prepareRegisteredRootRequest(sessionID, registry string, resol
 		ServiceContract:      serviceContract,
 		Labels:               cloneLabels(labels),
 	}
-	if _, err := validateRegisteredRootInput(input); err != nil {
-		return engine.WorkflowStartRequest{}, err
-	}
 	launch, err := encodeWorkflowLaunch(WorkflowOptions{Memo: memo})
 	if err != nil {
 		return engine.WorkflowStartRequest{}, err
 	}
-	return engine.WorkflowStartRequest{
+	request := engine.WorkflowStartRequest{
 		ID:                  root.RunID,
 		Workflow:            registeredRootWorkflow,
 		TaskQueue:           r.toolWorkflowQueue,
 		Input:               input,
 		Memo:                launch.memo,
 		RootExecutionTarget: settings.launch.rootExecutionTarget,
-	}, nil
+	}
+	if _, err := validateRegisteredRootInput(input); err != nil {
+		if errors.Is(err, ErrMissingLabels) {
+			return engine.WorkflowStartRequest{}, &submissionRejection{request: request, err: err}
+		}
+		return engine.WorkflowStartRequest{}, err
+	}
+	return request, nil
 }
 
 // prepareLegacyRegisteredServiceRequest reconstructs the pre-upgrade direct
@@ -442,7 +459,7 @@ func validateRegisteredRootInput(input *api.RunInput) (*registrycontract.Service
 	}
 	for _, label := range resolution.RequiredLabels {
 		if input.Labels[label] == "" {
-			return nil, fmt.Errorf("registered operation requires label %q", label)
+			return nil, fmt.Errorf("%w: registered operation requires label %q", ErrMissingLabels, label)
 		}
 	}
 	return resolution, nil

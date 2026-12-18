@@ -325,14 +325,14 @@ func validateUnstartedExecutionTerminalJSONValue(path string, value any, descrip
 		case "request_digest":
 			if err := validateUnstartedExecutionTerminalJSONValue8(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Digest supplied by the engine for its actual accepted request.",
+				typed[key], "Start-recipe digest of the exact request: supplied by the engine for the request it accepted, or computed by Runtime for the request it refused to submit.",
 			); err != nil {
 				return err
 			}
 		case "run_id":
 			if err := validateExecutionFailureJSONValue2(
 				generatedJSONChildPath(path, key, false),
-				typed[key], "Exact Run identifier accepted by the engine.",
+				typed[key], "Exact Run identifier of the accepted execution.",
 			); err != nil {
 				return err
 			}
@@ -723,6 +723,8 @@ func validateUnstartedExecutionTerminalJSONValue3(path string, value any, descri
 		return validateExecutionFailureJSONValue2(generatedJSONChildPath(path, "value", false), branch, "Frozen time when workflow code selected this outcome.")
 	case "engine_closure":
 		return validateExecutionFailureJSONValue2(generatedJSONChildPath(path, "value", false), branch, "Engine-observed close time used only for repair after external closure.")
+	case "submission_rejection":
+		return validateExecutionFailureJSONValue2(generatedJSONChildPath(path, "value", false), branch, "Time when Runtime refused to submit the exact request because its retained contract requires a label the caller did not supply. Storage accepts this outcome only before any execution claimed the destination.")
 	default:
 		return fmt.Errorf("%s: unknown union discriminator %q", field, discriminator)
 	}
@@ -1168,6 +1170,12 @@ func checkUnstartedExecutionTerminalUnstartedExecutionTerminalValue(in *Unstarte
 				return generatedJSONChildPath(generatedJSONChildPath("", "time", false), "value", false) + suffix, err
 			}
 		}
+		if branch1, ok := in.Time.AsSubmissionRejection(); ok {
+			_ = branch1
+			if suffix, err := checkUnstartedExecutionTerminalExecutionTerminalTimeSubmissionRejectionValue(branch1, active); err != nil {
+				return generatedJSONChildPath(generatedJSONChildPath("", "time", false), "value", false) + suffix, err
+			}
+		}
 		if branch1, ok := in.Outcome.AsFailed(); ok {
 			_ = branch1
 			if suffix, err := checkExecutionFailureExecutionFailureValue(branch1, active); err != nil {
@@ -1316,6 +1324,14 @@ func checkUnstartedExecutionTerminalExecutionTerminalTimeWorkflowDecisionValue(i
 
 // checkUnstartedExecutionTerminalExecutionTerminalTimeEngineClosureValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
 func checkUnstartedExecutionTerminalExecutionTerminalTimeEngineClosureValue(in ExecutionTerminalTimeBranchEngineClosure, active map[any]bool) (string, error) {
+	if !utf8.ValidString(string(in)) {
+		return "", fmt.Errorf("invalid UTF-8")
+	}
+	return "", nil
+}
+
+// checkUnstartedExecutionTerminalExecutionTerminalTimeSubmissionRejectionValue checks one generated value on the active path, returning the failing JSON path suffix only on error.
+func checkUnstartedExecutionTerminalExecutionTerminalTimeSubmissionRejectionValue(in ExecutionTerminalTimeBranchSubmissionRejection, active map[any]bool) (string, error) {
 	if !utf8.ValidString(string(in)) {
 		return "", fmt.Errorf("invalid UTF-8")
 	}

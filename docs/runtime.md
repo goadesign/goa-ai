@@ -7735,7 +7735,8 @@ their own retry behavior.
 Failures or accepted cancellation before Run creation are stored through
 `Store.RecordUnstartedExecutionTerminal`. The required generated command
 retains the original invocation, executor, Session, actual accepted digest,
-canonical outcome and an explicit workflow-decision or engine-closure time.
+canonical outcome and an explicit workflow-decision, engine-closure or
+submission-rejection time.
 The first terminal decision wins against later decisions and first Run start.
 It creates no Run, start time or transcript. Prepared inputs obtain their
 original invocation from the exact published seed; direct operations derive
@@ -7753,9 +7754,18 @@ the overall operation. The failed attempt's outcome remains unchanged.
 closed direct operation using the same declaration, arguments, labels and memo
 as its corresponding start method. They rebuild the expected request privately
 and compare its digest with engine evidence before writing. They never start
-or prepare work. Missing engine history remains an error. The host's durable
-recovery owner must retain the request and retry temporary delivery failures;
-ordinary reads do not acquire a repair side effect.
+or prepare work. Missing engine history remains an error, with one exception
+for `EnsureToolOperationCompletion` and `EnsureOneShotToolOperationCompletion`.
+When Runtime refuses the rebuilt request because its retained contract
+requires a label that the saved request lacks, and the engine holds no
+execution for its Run ID, the method stores that refusal as the execution's
+failure with a submission-rejection time and the refused request's digest. The
+matching start methods return an error that matches `ErrMissingLabels` for the
+same request. Stores accept the refusal only before any preparation, seed or
+Run claims the destination; otherwise they return `ErrRunConflict` and keep the
+existing owner. An execution the engine already holds keeps its own outcome.
+The host's durable recovery owner must retain the request and retry temporary
+delivery failures; ordinary reads do not acquire a repair side effect.
 
 The activity methods and `Await` no longer accept a separate
 `context.Context`; the `WorkflowContext` receiver owns cancellation for
