@@ -178,26 +178,51 @@ func TestInitialHistoryCommandByteBoundary(t *testing.T) {
 	}
 }
 
-func TestNextTurnValidatesCompletedSourceBeforeFreshInput(t *testing.T) {
+func TestNextTurnValidatesSourceBeforeFreshInput(t *testing.T) {
+	question := []*model.Message{{Role: model.ConversationRoleUser,
+		Parts: []model.Part{model.TextPart{Text: "new question"}}}}
+	unanswered := []*model.Message{{Role: model.ConversationRoleAssistant,
+		Parts: []model.Part{model.ToolUsePart{ID: "old-call", Name: "lookup", Input: rawjson.Message(`{}`)}}}}
+	answered := append(append([]*model.Message(nil), unanswered...), &model.Message{Role: model.ConversationRoleUser,
+		Parts: []model.Part{model.ToolResultPart{ToolUseID: "old-call", Content: "answer"}}})
 	for _, test := range []struct {
-		name  string
-		prior []*model.Message
-		fresh []*model.Message
-		want  string
+		name    string
+		prior   []*model.Message
+		fresh   []*model.Message
+		failure error
+		want    string
 	}{
 		{
-			name: "empty selected history",
-			fresh: []*model.Message{{Role: model.ConversationRoleUser,
-				Parts: []model.Part{model.TextPart{Text: "new question"}}}},
-			want: "no non-system messages",
+			name:  "empty selected history",
+			fresh: question,
+			want:  "no non-system messages",
 		},
 		{
-			name: "new result cannot repair incomplete saved tool exchange",
-			prior: []*model.Message{{Role: model.ConversationRoleAssistant,
-				Parts: []model.Part{model.ToolUsePart{ID: "old-call", Name: "lookup", Input: rawjson.Message(`{}`)}}}},
+			name:  "new result cannot repair incomplete saved tool exchange",
+			prior: unanswered,
 			fresh: []*model.Message{{Role: model.ConversationRoleUser,
 				Parts: []model.Part{model.ToolResultPart{ToolUseID: "old-call", Content: "answer"}}}},
 			want: "must be followed by user tool_result",
+		},
+		{
+			name:    "timed-out source continues after answered tool calls",
+			prior:   answered,
+			fresh:   question,
+			failure: context.DeadlineExceeded,
+		},
+		{
+			name:    "timed-out source cannot end with an unanswered tool call",
+			prior:   unanswered,
+			fresh:   question,
+			failure: context.DeadlineExceeded,
+			want:    "must be followed by user tool_result",
+		},
+		{
+			name:    "source that failed without a timeout",
+			prior:   answered,
+			fresh:   question,
+			failure: fmt.Errorf("tool crashed"),
+			want:    "does not report a timeout failure",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -207,8 +232,12 @@ func TestNextTurnValidatesCompletedSourceBeforeFreshInput(t *testing.T) {
 				AgentID: "agent", RunID: "source",
 				RunContext: run.Context{RunID: "source", SessionID: "session"},
 			}, test.prior)
+			status, phase := "success", run.PhaseCompleted
+			if test.failure != nil {
+				status, phase = "failed", run.PhaseFailed
+			}
 			record, err := prepareHookRecordInput(t.Context(), hooks.NewRunCompletedEvent(
-				"source", genrunidentity.RunSubject{Executor: genrunidentity.NewRunExecutorAgent(genrunidentity.RunExecutorBranchAgent("agent"))}, "session", "success", run.PhaseCompleted, nil, nil, nil,
+				"source", genrunidentity.RunSubject{Executor: genrunidentity.NewRunExecutorAgent(genrunidentity.RunExecutorBranchAgent("agent"))}, "session", status, phase, nil, test.failure, nil,
 			), "")
 			require.NoError(t, err)
 			_, err = rt.executeStorageCommand(t.Context(), &api.StorageActivityCommand{
@@ -218,6 +247,10 @@ func TestNextTurnValidatesCompletedSourceBeforeFreshInput(t *testing.T) {
 			require.NotEmpty(t, input.HistoryEndID)
 			client := rt.MustClientFor(testAgentDefinition("agent", "workflow", "queue", nil, nil))
 			_, err = client.PrepareNextTurn(t.Context(), "session", "source", nil, test.fresh, WithRunID("next"))
+			if test.want == "" {
+				require.NoError(t, err)
+				return
+			}
 			require.ErrorContains(t, err, test.want)
 			_, err = store.LoadRun(t.Context(), "next")
 			require.ErrorIs(t, err, session.ErrRunNotFound)

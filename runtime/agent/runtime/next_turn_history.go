@@ -1,4 +1,4 @@
-// Package runtime prepares new turns from a completed run's exact stored history.
+// Package runtime prepares new turns from a source run's exact stored history.
 // Both clients and provider activities replace old system messages, preserve the
 // committed source prefix and apply the same reasoning exclusion rules.
 package runtime
@@ -46,10 +46,10 @@ func stageNextTurnHistory(ctx context.Context, store storage.Store, declaration 
 		}
 	}
 	if len(priorWithoutSystem) == 0 {
-		return nil, errors.New("completed source history has no non-system messages")
+		return nil, errors.New("next-turn source history has no non-system messages")
 	}
 	if err := transcript.ValidatePlannerTranscript(priorWithoutSystem); err != nil {
-		return nil, fmt.Errorf("invalid completed source transcript: %w", err)
+		return nil, fmt.Errorf("invalid next-turn source transcript: %w", err)
 	}
 	if declaration.ExcludeReasoning {
 		priorWithoutSystem, err = transcript.WithoutCompletedReasoning(priorWithoutSystem)

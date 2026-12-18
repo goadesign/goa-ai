@@ -4645,20 +4645,25 @@ configuration := &runtime.AgentToolConfiguration{
 }
 ```
 
-For a later conversational turn, select an exact successfully completed run:
+For a later conversational turn, select an exact source run:
 
 ```go
 configuration.History = runtime.NextTurnAgentHistory(
-    completedRunID, systemMessages, freshMessages,
+    sourceRunID, systemMessages, freshMessages,
 ).WithoutPriorReasoning()
 ```
 
-The source must belong to the same Agent and session as the new run. The store
-captures its committed terminal position. The runtime replaces the source's
-system messages with `systemMessages`, retains its other messages by reference,
-and appends `freshMessages`, which cannot contain system messages. It validates
-the completed source before combining it with fresh input. One-shot runs cannot
-select a prior session's history.
+The source must belong to the same Agent and session as the new run, and it must
+have completed or failed by timeout: its terminal record reports failure kind
+`timeout`. Canceled, suspended, and other failed runs are rejected. The store
+captures the source's committed terminal position. The runtime replaces the
+source's system messages with `systemMessages`, retains its other messages by
+reference, and appends `freshMessages`, which cannot contain system messages. It
+validates the source transcript before combining it with fresh input, so a
+source that ends with an unanswered tool call is rejected. A failure kind says
+why the run ended, not that its transcript can be continued: the caller chooses
+which eligible run to continue. One-shot runs cannot select a prior session's
+history.
 
 `WithoutPriorReasoning` applies to supplied messages and inherited history.
 Exclusions remain effective through later turns, even when a later provider does
@@ -4806,7 +4811,7 @@ runtime.FinalizerFunc(func(ctx, input FinalizerInput) (ToolResult, error) {
 
 ## Saved Pagination
 
-Use `PrepareNextTurn` to continue unfinished queries from a selected completed
+Use `PrepareNextTurn` to continue unfinished queries from a selected source
 run. The runtime reads that run's exact saved history and restores original
 execution IDs, query arguments, cursors, and registry bindings. Provider call
 IDs stay unchanged in messages and may repeat in later responses. Two identical
@@ -4943,10 +4948,11 @@ submission.
 `Prepare(ctx, sessionID, messages, options...)` and
 `PrepareOneShot(ctx, messages, options...)` publish the exact supplied messages
 through the owning Store before returning. `PrepareNextTurn(ctx, sessionID,
-completedRunID, systemMessages, freshMessages, options...)` publishes fresh
-system messages, a reference to the selected completed run without its system
-messages, and fresh input. Its saved source must belong to the same agent and
-Session and have a valid, nonempty transcript independently of the fresh input.
+sourceRunID, systemMessages, freshMessages, options...)` publishes fresh
+system messages, a reference to the selected source run without its system
+messages, and fresh input. The source run must have completed or failed by
+timeout, belong to the same agent and Session, and have a valid, nonempty
+transcript independently of the fresh input.
 `PrepareContinuation` reads the exact suspension and publishes a reference to
 its saved history without applying completed-turn transforms. Preparation needs
 the Store in caller processes; it neither registers workers nor starts work.
@@ -6304,7 +6310,9 @@ open or share the Session service's database.
 A per-operation decision selects at most one winner. Other attempts cannot
 replace it; changed original command/owner identities reject. Exact record
 retries preserve bytes and assigned positions. Source references stay within the
-same Session and name an exact completed or suspended position.
+same Session. A next-turn reference names the terminal record of a run that
+completed or failed by timeout, which `lifecycle.ValidateNextTurnSource` checks;
+a continuation names a suspended run's exact saved position.
 
 `FindRunPreparation` returns the accepted manifest or explicit absence.
 `SettleRunPreparation` shares publication's atomic decision: it returns the
@@ -9575,7 +9583,7 @@ remove `SeedDeclaration.Origin`, continue binding the required invocation throug
 `RunPreparationBegin.Origin`, and populate `RunSeed.Origin` from the existing
 preparation whose subject, run, session, and command match the declaration.
 Validate source ownership and continuation identity against that binding. A new
-turn can use another completed run's history while retaining its own invocation;
+turn can use another run's history while retaining its own invocation;
 a continuation must retain its predecessor's original invocation. Do not derive
 it from the current parent, which can change after suspension.
 

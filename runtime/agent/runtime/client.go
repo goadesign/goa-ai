@@ -50,10 +50,11 @@ type (
 		// before StartPrepared so a new process can retry the exact same start.
 		Prepare(ctx context.Context, sessionID string, messages []*model.Message, opts ...RunOption) (*PreparedRun, error)
 
-		// PrepareNextTurn publishes fresh system messages, the selected completed
-		// run without its system messages, and fresh input. The runtime store
-		// captures that exact successful run's position and verifies ownership.
-		PrepareNextTurn(ctx context.Context, sessionID, completedRunID string, systemMessages, freshMessages []*model.Message, opts ...RunOption) (*PreparedRun, error)
+		// PrepareNextTurn publishes fresh system messages, the selected source run
+		// without its system messages, and fresh input. The source must have
+		// completed or failed by timeout. The runtime store captures its terminal
+		// position and verifies ownership.
+		PrepareNextTurn(ctx context.Context, sessionID, sourceRunID string, systemMessages, freshMessages []*model.Message, opts ...RunOption) (*PreparedRun, error)
 
 		// PrepareOneShot validates one initial sessionless run and returns its
 		// complete launch request without starting a workflow. Callers store the
@@ -400,7 +401,7 @@ func (start *runStart) preparationIdentity() (string, string) {
 	return start.preparationCommand, start.preparationAttempt
 }
 
-func (c *agentClient) PrepareNextTurn(ctx context.Context, sessionID, completedRunID string, systemMessages, freshMessages []*model.Message, opts ...RunOption) (*PreparedRun, error) {
+func (c *agentClient) PrepareNextTurn(ctx context.Context, sessionID, sourceRunID string, systemMessages, freshMessages []*model.Message, opts ...RunOption) (*PreparedRun, error) {
 	start, err := buildSessionRunStart(c.definition.route.ID, sessionID, nil, opts)
 	if err != nil {
 		return nil, err
@@ -413,7 +414,7 @@ func (c *agentClient) PrepareNextTurn(ctx context.Context, sessionID, completedR
 	declaration := storage.SeedDeclaration{
 		Subject: start.input.Subject, RunID: start.input.RunID, SessionID: sessionID,
 		CommandID: commandID, AttemptID: attemptID,
-		Kind: storage.SeedNextTurn, SourceRunID: completedRunID,
+		Kind: storage.SeedNextTurn, SourceRunID: sourceRunID,
 		ExcludeReasoning: start.withoutPriorReasoning, RenderedPrompts: start.renderedPrompts,
 	}
 	if _, err := bindHistoryOperation(ctx, c.r.Store, declaration, genregistry.ExecutionInvocation{Invocation: genregistry.NewExecutionInvocationKindRoot(&genregistry.RootInvocation{RunID: start.input.RunID})}); err != nil {

@@ -175,43 +175,34 @@ func ValidateRunSuspension(command storage.RunSuspension, meta session.RunMeta) 
 // ValidateRunTerminal checks that a final record carries the requested state,
 // the run's immutable labels, and the stored cancellation reason when present.
 func ValidateRunTerminal(command storage.RunTerminal, meta session.RunMeta) error {
-	if command.OperationResult != nil {
-		if _, err := genrunoutput.EncodeOperationResult(command.OperationResult); err != nil {
-			return fmt.Errorf("terminal operation result: %w", err)
-		}
+	_, err := validateRunTerminal(command, meta)
+	return err
+}
+
+// ValidateNextTurnSource checks that a stored run can supply the history of a
+// later ordinary turn in its session. Stores call it with the run's stored
+// state and terminal record before they capture the history prefix that ends
+// at that record. It accepts only a run that completed or failed, applies the
+// same checks as ValidateRunTerminal to its terminal record, and accepts a
+// failure only when that record reports a timeout. Running, suspended,
+// canceled, and other failed runs do not qualify.
+//
+// Eligibility does not prove that the prefix can be continued. The runtime
+// validates the complete transcript before it publishes the next turn, and the
+// caller chooses which eligible run to continue.
+func ValidateNextTurnSource(meta session.RunMeta, terminal *runlog.Event) error {
+	if meta.Status != session.RunStatusCompleted && meta.Status != session.RunStatusFailed {
+		return fmt.Errorf("history source %q has status %q, want completed or a timeout failure", meta.RunID, meta.Status)
 	}
-	if command.RunID == "" || !session.IsTerminalRunStatus(command.Status) || command.Status == session.RunStatusSuspended {
-		return errors.New("run terminal requires completed, failed, or canceled status")
-	}
-	if command.RunID != meta.RunID {
-		return errors.New("terminal command does not match stored run")
-	}
-	if meta.StartOutcome == session.RunStartStop && command.Status == session.RunStatusCompleted {
-		return errors.New("stopped start cannot complete successfully")
-	}
-	event, err := decodeHookRecord(command.Record, hooks.RunCompleted)
+	completed, err := validateRunTerminal(storage.RunTerminal{RunID: meta.RunID, Status: meta.Status, Record: terminal}, meta)
 	if err != nil {
-		return fmt.Errorf("terminal record: %w", err)
+		return fmt.Errorf("history source %q: %w", meta.RunID, err)
 	}
-	if err := validateEventOwner(event, meta.RunID, meta.Subject, meta.SessionID); err != nil {
-		return fmt.Errorf("terminal record: %w", err)
+	if meta.Status == session.RunStatusCompleted {
+		return nil
 	}
-	completed := event.(*hooks.RunCompletedEvent)
-	expectedStatus, expectedPhase := terminalState(completed.Status)
-	if expectedStatus == "" || expectedStatus != command.Status || completed.Phase != expectedPhase {
-		return errors.New("terminal record outcome does not match command")
-	}
-	if !maps.Equal(completed.Labels, meta.Labels) {
-		return errors.New("terminal record labels do not match run")
-	}
-	if command.Status == session.RunStatusCanceled {
-		expectedReason := meta.CancellationReason
-		if expectedReason == "" {
-			expectedReason = run.CancellationReasonEngineCanceled
-		}
-		if completed.Cancellation.Reason != expectedReason {
-			return errors.New("terminal record cancellation reason does not match run")
-		}
+	if completed.Failure == nil || completed.Failure.Kind != hooks.ErrorKindTimeout {
+		return fmt.Errorf("history source %q terminal record does not report a timeout failure", meta.RunID)
 	}
 	return nil
 }
@@ -397,6 +388,51 @@ func validateEventOwner(event hooks.Event, runID string, subject genrunidentity.
 		return storage.ErrRunRecordOwnerMismatch
 	}
 	return nil
+}
+
+// validateRunTerminal owns the terminal-record checks shared by terminal writes
+// and next-turn source reads, and returns the decoded completion so a caller can
+// apply its own outcome rule without decoding the record again.
+func validateRunTerminal(command storage.RunTerminal, meta session.RunMeta) (*hooks.RunCompletedEvent, error) {
+	if command.OperationResult != nil {
+		if _, err := genrunoutput.EncodeOperationResult(command.OperationResult); err != nil {
+			return nil, fmt.Errorf("terminal operation result: %w", err)
+		}
+	}
+	if command.RunID == "" || !session.IsTerminalRunStatus(command.Status) || command.Status == session.RunStatusSuspended {
+		return nil, errors.New("run terminal requires completed, failed, or canceled status")
+	}
+	if command.RunID != meta.RunID {
+		return nil, errors.New("terminal command does not match stored run")
+	}
+	if meta.StartOutcome == session.RunStartStop && command.Status == session.RunStatusCompleted {
+		return nil, errors.New("stopped start cannot complete successfully")
+	}
+	event, err := decodeHookRecord(command.Record, hooks.RunCompleted)
+	if err != nil {
+		return nil, fmt.Errorf("terminal record: %w", err)
+	}
+	if err := validateEventOwner(event, meta.RunID, meta.Subject, meta.SessionID); err != nil {
+		return nil, fmt.Errorf("terminal record: %w", err)
+	}
+	completed := event.(*hooks.RunCompletedEvent)
+	expectedStatus, expectedPhase := terminalState(completed.Status)
+	if expectedStatus == "" || expectedStatus != command.Status || completed.Phase != expectedPhase {
+		return nil, errors.New("terminal record outcome does not match command")
+	}
+	if !maps.Equal(completed.Labels, meta.Labels) {
+		return nil, errors.New("terminal record labels do not match run")
+	}
+	if command.Status == session.RunStatusCanceled {
+		expectedReason := meta.CancellationReason
+		if expectedReason == "" {
+			expectedReason = run.CancellationReasonEngineCanceled
+		}
+		if completed.Cancellation.Reason != expectedReason {
+			return nil, errors.New("terminal record cancellation reason does not match run")
+		}
+	}
+	return completed, nil
 }
 
 // terminalState maps a valid hook outcome onto its storage state and phase.

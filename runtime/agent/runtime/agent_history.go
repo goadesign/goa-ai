@@ -1,5 +1,5 @@
 // Package runtime lets provider resolvers select initial messages or an exact
-// completed run. Runtime code derives destination identity and storage captures
+// source run. Runtime code derives destination identity and storage captures
 // the source position; providers cannot supply preparation handles or positions.
 package runtime
 
@@ -39,11 +39,13 @@ func LiteralAgentHistory(messages []*model.Message) AgentHistory {
 	return AgentHistory{kind: agentHistoryLiteral, messages: messages}
 }
 
-// NextTurnAgentHistory selects one successfully completed run in the destination
-// Agent and Session. Storage captures its terminal position. New system messages
-// replace old systems, and fresh non-system messages follow the saved history.
-func NextTurnAgentHistory(completedRunID string, systemMessages, freshMessages []*model.Message) AgentHistory {
-	return AgentHistory{kind: agentHistoryNextTurn, sourceRunID: completedRunID, systems: systemMessages, messages: freshMessages}
+// NextTurnAgentHistory selects one run in the destination Agent and Session that
+// completed or failed by timeout. Storage captures its terminal position. New
+// system messages replace old systems, and fresh non-system messages follow the
+// saved history. The runtime rejects a source whose saved transcript leaves a
+// tool call without its result.
+func NextTurnAgentHistory(sourceRunID string, systemMessages, freshMessages []*model.Message) AgentHistory {
+	return AgentHistory{kind: agentHistoryNextTurn, sourceRunID: sourceRunID, systems: systemMessages, messages: freshMessages}
 }
 
 // WithoutPriorReasoning excludes completed private reasoning from supplied and
