@@ -281,7 +281,7 @@ if err != nil {
 
 The returned configuration contains required `History` plus planner metadata,
 execution labels, policy and optional rendered-prompt facts. Select `runtime.LiteralAgentHistory(messages)` or
-`runtime.NextTurnAgentHistory(completedRunID, systemMessages, freshMessages)`.
+`runtime.NextTurnAgentHistory(sourceRunID, systemMessages, freshMessages)`.
 The [provider history contract and upgrade](runtime.md#provider-owned-history)
 explain exact source ownership, reasoning exclusion and the replacement of the
 previous `Messages` field. Its labels extend or replace inherited parent labels.

@@ -125,7 +125,8 @@ type (
 const (
 	// SeedLiteral imports exactly the caller-supplied messages.
 	SeedLiteral SeedKind = "literal"
-	// SeedNextTurn inherits one exact successfully completed run.
+	// SeedNextTurn inherits one exact run that completed or failed by timeout,
+	// up to its terminal record.
 	SeedNextTurn SeedKind = "next_turn"
 	// SeedContinuation inherits the saved history of one suspended run.
 	SeedContinuation SeedKind = "continuation"
@@ -194,7 +195,7 @@ func ValidateSeedDeclaration(d SeedDeclaration) error {
 			return errors.New("referenced history requires a distinct source run")
 		}
 		if d.Kind == SeedNextTurn && d.SourceEndID != "" {
-			return errors.New("completed source position is assigned by the store")
+			return errors.New("next-turn source position is assigned by the store")
 		}
 		if d.Kind == SeedContinuation && (d.SourceEndID == "" || d.ExcludeReasoning) {
 			return errors.New("continuation requires its exact saved position and preserves reasoning")

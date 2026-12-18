@@ -64,11 +64,20 @@ func TestEncodeMessagesMapsToolUseIDsBijectively(t *testing.T) {
 				model.ToolResultPart{ToolUseID: "t1", Content: "second"},
 			},
 		},
+		{
+			Role:  model.ConversationRoleUser,
+			Parts: []model.Part{model.TextPart{Text: "next question"}},
+		},
 	}, nil, false)
 	require.NoError(t, err)
-	require.Len(t, messages, 2)
+	require.Len(t, messages, 3)
 	require.Len(t, messages[0].Content, 2)
 	require.Len(t, messages[1].Content, 2)
+	// A later user message stays after the tool results it follows, so the
+	// results still lead the user turn when the provider joins the two.
+	require.Equal(t, sdk.MessageParamRoleUser, messages[2].Role)
+	require.Len(t, messages[2].Content, 1)
+	require.Equal(t, "next question", messages[2].Content[0].OfText.Text)
 
 	require.Equal(t, "t2", messages[0].Content[0].OfToolUse.ID)
 	require.Equal(t, "t1", messages[0].Content[1].OfToolUse.ID)

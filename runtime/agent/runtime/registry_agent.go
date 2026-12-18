@@ -25,7 +25,7 @@ type (
 	AgentToolConfiguration struct {
 		// Metadata retains provider-owned fixed facts used by the planner.
 		Metadata map[string]any
-		// History explicitly selects literal messages or one completed source run.
+		// History explicitly selects literal messages or one source run.
 		History AgentHistory
 		// RenderedPrompts identifies the prompt versions used in new messages.
 		RenderedPrompts []prompt.RenderEvent

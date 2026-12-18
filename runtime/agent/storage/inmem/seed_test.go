@@ -13,7 +13,9 @@ import (
 
 	genregistry "goa.design/goa-ai/registry/gen/registry"
 
+	"goa.design/goa-ai/runtime/agent/hooks"
 	"goa.design/goa-ai/runtime/agent/model"
+	"goa.design/goa-ai/runtime/agent/run"
 	"goa.design/goa-ai/runtime/agent/session"
 	"goa.design/goa-ai/runtime/agent/storage"
 	"goa.design/goa-ai/runtime/agent/transcript"
@@ -145,6 +147,45 @@ func TestSeedRejectsUnusableSources(t *testing.T) {
 			_, err := store.BeginRunSeed(t.Context(), d)
 			require.Error(t, err)
 			require.NotContains(t, store.seeds, "next")
+		})
+	}
+}
+
+// TestSeedNextTurnFromFailedSourceRequiresTimeout stores real failed terminal
+// records: the store captures a timed-out source at its terminal record and
+// rejects a source that failed for another reason.
+func TestSeedNextTurnFromFailedSourceRequiresTimeout(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		failure error
+		want    string
+	}{
+		{name: "timeout", failure: context.DeadlineExceeded},
+		{name: "other failure", failure: fmt.Errorf("tool crashed"), want: "does not report a timeout failure"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store, source := activeRunStore(t)
+			source = startSeedTestRun(t, store, source)
+			record := hookRecord(t, "finished", source.StartedAt, hooks.NewRunCompletedEvent(
+				source.RunID, source.Subject, source.SessionID, "failed", run.PhaseFailed, source.Labels, test.failure, nil,
+			))
+			result, err := store.RecordRunTerminal(t.Context(), storage.RunTerminal{
+				RunID: source.RunID, Status: session.RunStatusFailed, Record: record,
+			})
+			require.NoError(t, err)
+			d := storage.SeedDeclaration{
+				Subject: source.Subject, RunID: "next", SessionID: source.SessionID, CommandID: "command", AttemptID: "attempt",
+				Kind: storage.SeedNextTurn, SourceRunID: source.RunID,
+			}
+			bindSeedTestOperation(t, store, d, rootExecutionOrigin("next"))
+			seed, err := store.BeginRunSeed(t.Context(), d)
+			if test.want != "" {
+				require.ErrorContains(t, err, test.want)
+				require.NotContains(t, store.seeds, "next")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, &storage.HistoryPrefix{RunID: source.RunID, EndID: result.ID, ExcludeSystem: true}, seed.Source)
 		})
 	}
 }

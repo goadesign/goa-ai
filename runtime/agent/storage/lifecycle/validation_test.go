@@ -3,6 +3,8 @@
 package lifecycle
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -10,6 +12,8 @@ import (
 
 	genrunidentity "goa.design/goa-ai/registry/gen/runidentity"
 	"goa.design/goa-ai/runtime/agent/hooks"
+	"goa.design/goa-ai/runtime/agent/model"
+	"goa.design/goa-ai/runtime/agent/run"
 	"goa.design/goa-ai/runtime/agent/runlog"
 	"goa.design/goa-ai/runtime/agent/session"
 	"goa.design/goa-ai/runtime/agent/storage"
@@ -339,6 +343,76 @@ func TestValidateRunStartPredecessor(t *testing.T) {
 	require.NoError(t, ValidateOneShotRunStart(storage.OneShotRunStart{RequestDigest: [32]byte{1},
 		Run: oneShot, Started: oneShotStarted,
 	}))
+}
+
+// TestValidateNextTurnSource covers every outcome a stored run can present as
+// next-turn history: only a completed run, or one whose terminal record reports
+// a timeout failure, qualifies, and its terminal record must pass the same
+// checks as a terminal write.
+func TestValidateNextTurnSource(t *testing.T) {
+	t.Parallel()
+
+	endedAt := time.Date(2026, time.December, 18, 4, 0, 0, 0, time.UTC)
+	source := session.RunMeta{
+		Subject:   genrunidentity.RunSubject{Executor: genrunidentity.NewRunExecutorAgent(genrunidentity.RunExecutorBranchAgent("service.agent"))},
+		RunID:     "source",
+		SessionID: "session",
+	}
+	terminal := func(runID, status string, phase run.Phase, err error, cancellation *run.Cancellation) *runlog.Event {
+		return lifecycleRecord(t, hooks.NewRunCompletedEvent(runID, source.Subject, source.SessionID, status, phase, nil, err, cancellation), endedAt)
+	}
+	completed := terminal(source.RunID, "success", run.PhaseCompleted, nil, nil)
+	timedOut := terminal(source.RunID, "failed", run.PhaseFailed, context.DeadlineExceeded, nil)
+	rejected := model.NewProviderError("provider", "messages", 400, model.ProviderErrorKindInvalidRequest, "", "request rejected", "", false, nil)
+	for _, test := range []struct {
+		name     string
+		status   session.RunStatus
+		start    session.RunStartOutcome
+		terminal *runlog.Event
+		want     string
+	}{
+		{name: "completed", status: session.RunStatusCompleted, terminal: completed},
+		{name: "failed by timeout", status: session.RunStatusFailed, terminal: timedOut},
+		{
+			name: "failed by internal error", status: session.RunStatusFailed,
+			terminal: terminal(source.RunID, "failed", run.PhaseFailed, errors.New("tool crashed"), nil),
+			want:     "does not report a timeout failure",
+		},
+		{
+			name: "failed by provider rejection", status: session.RunStatusFailed,
+			terminal: terminal(source.RunID, "failed", run.PhaseFailed, rejected, nil),
+			want:     "does not report a timeout failure",
+		},
+		{
+			name: "canceled", status: session.RunStatusCanceled,
+			terminal: terminal(source.RunID, "canceled", run.PhaseCanceled, context.Canceled, &run.Cancellation{Reason: run.CancellationReasonEngineCanceled}),
+			want:     "want completed or a timeout failure",
+		},
+		{name: "suspended", status: session.RunStatusSuspended, want: "requires completed, failed, or canceled status"},
+		{name: "running", status: session.RunStatusRunning, want: "requires completed, failed, or canceled status"},
+		{name: "missing terminal record", status: session.RunStatusFailed, want: "run record is required"},
+		{name: "terminal outcome differs from stored status", status: session.RunStatusCompleted, terminal: timedOut, want: "outcome does not match"},
+		{
+			name: "terminal record of another run", status: session.RunStatusFailed,
+			terminal: terminal("other", "failed", run.PhaseFailed, context.DeadlineExceeded, nil),
+			want:     "terminal record",
+		},
+		{name: "stopped start cannot supply completed history", status: session.RunStatusCompleted, start: session.RunStartStop, terminal: completed, want: "stopped start"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			meta := source
+			meta.Status = test.status
+			meta.StartOutcome = test.start
+			err := ValidateNextTurnSource(meta, test.terminal)
+			if test.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, test.want)
+			require.ErrorContains(t, err, `history source "source"`)
+		})
+	}
 }
 
 // lifecycleRecord encodes one typed event as the immutable record accepted by

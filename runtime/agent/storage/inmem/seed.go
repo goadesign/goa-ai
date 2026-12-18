@@ -19,6 +19,7 @@ import (
 	"goa.design/goa-ai/runtime/agent/run"
 	"goa.design/goa-ai/runtime/agent/session"
 	"goa.design/goa-ai/runtime/agent/storage"
+	"goa.design/goa-ai/runtime/agent/storage/lifecycle"
 )
 
 type (
@@ -412,7 +413,7 @@ func (s *Store) preparationLocked(runID, attemptID string) (*seedState, error) {
 }
 
 // seedSourceLocked proves that a reference belongs to the same subject and session
-// and captures the successful completion position without caller inference.
+// and captures the source's terminal or saved position without caller inference.
 func (s *Store) seedSourceLocked(d storage.SeedDeclaration, origin genregistry.ExecutionInvocation) (*storage.HistoryPrefix, error) {
 	if d.Kind == storage.SeedLiteral {
 		if d.PredecessorRunID != "" {
@@ -433,24 +434,20 @@ func (s *Store) seedSourceLocked(d storage.SeedDeclaration, origin genregistry.E
 	if source.SessionID != d.SessionID || !reflect.DeepEqual(source.Subject, d.Subject) {
 		return nil, storage.ErrRunRecordOwnerMismatch
 	}
-	expected := session.RunStatusCompleted
-	if d.Kind == storage.SeedContinuation {
-		if !reflect.DeepEqual(source.Origin, origin) {
-			return nil, storage.ErrSeedConflict
-		}
-		expected = session.RunStatusSuspended
-	}
-	if source.Status != expected {
-		return nil, fmt.Errorf("history source %q has status %q, want %q", d.SourceRunID, source.Status, expected)
-	}
 	endID := d.SourceEndID
 	if d.Kind == storage.SeedNextTurn {
 		terminal := s.recordsByKey[d.SourceRunID][s.lifecycle[d.SourceRunID].terminal]
-		if terminal == nil {
-			return nil, fmt.Errorf("completed history source %q has no terminal record", d.SourceRunID)
+		if err := lifecycle.ValidateNextTurnSource(source, terminal); err != nil {
+			return nil, err
 		}
 		endID = terminal.ID
 	} else {
+		if !reflect.DeepEqual(source.Origin, origin) {
+			return nil, storage.ErrSeedConflict
+		}
+		if source.Status != session.RunStatusSuspended {
+			return nil, fmt.Errorf("history source %q has status %q, want %q", d.SourceRunID, source.Status, session.RunStatusSuspended)
+		}
 		position, err := strconv.Atoi(endID)
 		records := s.records[d.SourceRunID]
 		if err != nil || position <= 0 || position > len(records) || records[position-1].ID != endID {
