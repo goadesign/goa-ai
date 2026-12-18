@@ -33,16 +33,20 @@ var (
 		Meta("type:generate:force")
 		Meta("openapi:generate", "false")
 		Description("The execution owner's failed or canceled outcome before a Run starts. The exact original invocation distinguishes roots, children and continuations that might propose the same destination Run ID. No success, suspension or started history is implied.")
-		Field(1, "run_id", String, "Exact Run identifier accepted by the engine.", func() { Meta("struct:tag:json", "run_id"); MinLength(1) })
+		Field(1, "run_id", String, "Exact Run identifier of the accepted execution.", func() { Meta("struct:tag:json", "run_id"); MinLength(1) })
 		Field(2, "subject", RunSubject, "Executor selected in the accepted engine request.", func() { Meta("struct:tag:json", "subject") })
 		Field(3, "session_id", String, "Owning Session, omitted only for sessionless execution.", func() { Meta("struct:tag:json", "session_id,omitempty"); MinLength(1) })
-		Field(4, "request_digest", Bytes, "Digest supplied by the engine for its actual accepted request.", func() { Meta("struct:tag:json", "request_digest"); MinLength(32); MaxLength(32) })
+		Field(4, "request_digest", Bytes, "Start-recipe digest of the exact request: supplied by the engine for the request it accepted, or computed by Runtime for the request it refused to submit.", func() { Meta("struct:tag:json", "request_digest"); MinLength(32); MaxLength(32) })
 		Field(5, "origin", registrytypes.ExecutionInvocation, "Original root or issuing tool call retained by the preparation owner.", func() { Meta("struct:tag:json", "origin") })
 		OneOf("time", func() {
 			Meta("struct:tag:json", "time")
 			TypeName("ExecutionTerminalTime")
 			Field(6, "workflow_decision", String, "Frozen time when workflow code selected this outcome.", func() { Meta("struct:tag:json", "workflow_decision"); Format(FormatDateTime) })
 			Field(7, "engine_closure", String, "Engine-observed close time used only for repair after external closure.", func() { Meta("struct:tag:json", "engine_closure"); Format(FormatDateTime) })
+			Field(10, "submission_rejection", String, "Time when Runtime refused to submit the exact request because its retained contract requires a label the caller did not supply. Storage accepts this outcome only before any execution claimed the destination.", func() {
+				Meta("struct:tag:json", "submission_rejection")
+				Format(FormatDateTime)
+			})
 		})
 		OneOf("outcome", func() {
 			Meta("struct:tag:json", "outcome")

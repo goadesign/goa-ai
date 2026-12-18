@@ -141,6 +141,15 @@ func validatejsonExecutionTerminalTimeBranchEngineClosureTransport(value jsonExe
 	return err
 }
 
+// jsonExecutionTerminalTimeBranchSubmissionRejectionTransport stores JSON fields until they have been validated.
+type jsonExecutionTerminalTimeBranchSubmissionRejectionTransport string
+
+// validatejsonExecutionTerminalTimeBranchSubmissionRejectionTransport checks decoded JSON before it becomes a service value.
+func validatejsonExecutionTerminalTimeBranchSubmissionRejectionTransport(value jsonExecutionTerminalTimeBranchSubmissionRejectionTransport) (err error) {
+	err = goa.MergeErrors(err, goa.ValidateFormat("body", string(value), goa.FormatDateTime))
+	return err
+}
+
 // jsonExecutionTerminalTimeBranchWorkflowDecisionTransport stores JSON fields until they have been validated.
 type jsonExecutionTerminalTimeBranchWorkflowDecisionTransport string
 
@@ -412,13 +421,15 @@ func validatejsonUnstartedExecutionTerminalResultTransport(value *jsonUnstartedE
 
 // jsonUnstartedExecutionTerminalTransport stores JSON fields until they have been validated.
 type jsonUnstartedExecutionTerminalTransport struct {
-	// Exact Run identifier accepted by the engine.
+	// Exact Run identifier of the accepted execution.
 	RunID *string `json:"run_id"`
 	// Executor selected in the accepted engine request.
 	Subject *jsonRunSubjectTransport `json:"subject"`
 	// Owning Session, omitted only for sessionless execution.
 	SessionID *string `json:"session_id,omitempty"`
-	// Digest supplied by the engine for its actual accepted request.
+	// Start-recipe digest of the exact request: supplied by the engine for the
+	// request it accepted, or computed by Runtime for the request it refused to
+	// submit.
 	RequestDigest []byte `json:"request_digest"`
 	// Original root or issuing tool call retained by the preparation owner.
 	Origin  *jsonExecutionInvocationTransport       `json:"origin"`
@@ -488,6 +499,9 @@ func validatejsonUnstartedExecutionTerminalTransport(value *jsonUnstartedExecuti
 				err = goa.MergeErrors(err, goa.ValidateFormat("body.time.value", string(actual), goa.FormatDateTime))
 			case "engine_closure":
 				actual, _ := value.Time.AsEngineClosure()
+				err = goa.MergeErrors(err, goa.ValidateFormat("body.time.value", string(actual), goa.FormatDateTime))
+			case "submission_rejection":
+				actual, _ := value.Time.AsSubmissionRejection()
 				err = goa.MergeErrors(err, goa.ValidateFormat("body.time.value", string(actual), goa.FormatDateTime))
 			}
 		}
@@ -590,6 +604,9 @@ func validateUnstartedExecutionTerminalOriginal(value *UnstartedExecutionTermina
 			err = goa.MergeErrors(err, goa.ValidateFormat("value.time.value", string(actual), goa.FormatDateTime))
 		case "engine_closure":
 			actual, _ := value.Time.AsEngineClosure()
+			err = goa.MergeErrors(err, goa.ValidateFormat("value.time.value", string(actual), goa.FormatDateTime))
+		case "submission_rejection":
+			actual, _ := value.Time.AsSubmissionRejection()
 			err = goa.MergeErrors(err, goa.ValidateFormat("value.time.value", string(actual), goa.FormatDateTime))
 		}
 	}
@@ -883,17 +900,19 @@ func (u *jsonExecutionInvocationKindTransport) UnmarshalJSON(data []byte) error 
 
 // jsonExecutionTerminalTimeTransport stores exactly one selected Goa OneOf branch.
 type jsonExecutionTerminalTimeTransport struct {
-	kind             jsonExecutionTerminalTimeTransportKind
-	WorkflowDecision jsonExecutionTerminalTimeBranchWorkflowDecisionTransport
-	EngineClosure    jsonExecutionTerminalTimeBranchEngineClosureTransport
+	kind                jsonExecutionTerminalTimeTransportKind
+	WorkflowDecision    jsonExecutionTerminalTimeBranchWorkflowDecisionTransport
+	EngineClosure       jsonExecutionTerminalTimeBranchEngineClosureTransport
+	SubmissionRejection jsonExecutionTerminalTimeBranchSubmissionRejectionTransport
 }
 
 // jsonExecutionTerminalTimeTransportKind identifies the selected branch of jsonExecutionTerminalTimeTransport.
 type jsonExecutionTerminalTimeTransportKind string
 
 const (
-	jsonExecutionTerminalTimeTransportKindWorkflowDecision jsonExecutionTerminalTimeTransportKind = "workflow_decision"
-	jsonExecutionTerminalTimeTransportKindEngineClosure    jsonExecutionTerminalTimeTransportKind = "engine_closure"
+	jsonExecutionTerminalTimeTransportKindWorkflowDecision    jsonExecutionTerminalTimeTransportKind = "workflow_decision"
+	jsonExecutionTerminalTimeTransportKindEngineClosure       jsonExecutionTerminalTimeTransportKind = "engine_closure"
+	jsonExecutionTerminalTimeTransportKindSubmissionRejection jsonExecutionTerminalTimeTransportKind = "submission_rejection"
 )
 
 // Kind returns the selected branch.
@@ -939,6 +958,25 @@ func (u *jsonExecutionTerminalTimeTransport) SetEngineClosure(value jsonExecutio
 	u.EngineClosure = value
 }
 
+// newjsonExecutionTerminalTimeTransportSubmissionRejection creates jsonExecutionTerminalTimeTransport with its submission_rejection branch selected.
+func newjsonExecutionTerminalTimeTransportSubmissionRejection(value jsonExecutionTerminalTimeBranchSubmissionRejectionTransport) jsonExecutionTerminalTimeTransport {
+	return jsonExecutionTerminalTimeTransport{kind: jsonExecutionTerminalTimeTransportKindSubmissionRejection, SubmissionRejection: value}
+}
+
+// AsSubmissionRejection returns the submission_rejection branch when it is selected.
+func (u jsonExecutionTerminalTimeTransport) AsSubmissionRejection() (_ jsonExecutionTerminalTimeBranchSubmissionRejectionTransport, ok bool) {
+	if u.kind != jsonExecutionTerminalTimeTransportKindSubmissionRejection {
+		return
+	}
+	return u.SubmissionRejection, true
+}
+
+// SetSubmissionRejection selects the submission_rejection branch.
+func (u *jsonExecutionTerminalTimeTransport) SetSubmissionRejection(value jsonExecutionTerminalTimeBranchSubmissionRejectionTransport) {
+	u.kind = jsonExecutionTerminalTimeTransportKindSubmissionRejection
+	u.SubmissionRejection = value
+}
+
 // Validate checks that one complete branch is selected.
 func (u jsonExecutionTerminalTimeTransport) Validate() error {
 	switch u.kind {
@@ -946,10 +984,12 @@ func (u jsonExecutionTerminalTimeTransport) Validate() error {
 		return nil
 	case jsonExecutionTerminalTimeTransportKindEngineClosure:
 		return nil
+	case jsonExecutionTerminalTimeTransportKindSubmissionRejection:
+		return nil
 	case "":
 		return goa.MissingFieldError("type", "jsonExecutionTerminalTimeTransport")
 	default:
-		return goa.InvalidEnumValueError("type", u.kind, []any{string(jsonExecutionTerminalTimeTransportKindWorkflowDecision), string(jsonExecutionTerminalTimeTransportKindEngineClosure)})
+		return goa.InvalidEnumValueError("type", u.kind, []any{string(jsonExecutionTerminalTimeTransportKindWorkflowDecision), string(jsonExecutionTerminalTimeTransportKindEngineClosure), string(jsonExecutionTerminalTimeTransportKindSubmissionRejection)})
 	}
 }
 
@@ -964,6 +1004,8 @@ func (u jsonExecutionTerminalTimeTransport) MarshalJSON() ([]byte, error) {
 		value = u.WorkflowDecision
 	case jsonExecutionTerminalTimeTransportKindEngineClosure:
 		value = u.EngineClosure
+	case jsonExecutionTerminalTimeTransportKindSubmissionRejection:
+		value = u.SubmissionRejection
 	default:
 		return nil, fmt.Errorf("unexpected jsonExecutionTerminalTimeTransport branch %q", u.kind)
 	}
@@ -1018,8 +1060,17 @@ func (u *jsonExecutionTerminalTimeTransport) UnmarshalJSON(data []byte) error {
 		}
 		u.kind = jsonExecutionTerminalTimeTransportKindEngineClosure
 		u.EngineClosure = value
+	case string(jsonExecutionTerminalTimeTransportKindSubmissionRejection):
+		var value jsonExecutionTerminalTimeBranchSubmissionRejectionTransport
+		decoder := json.NewDecoder(bytes.NewReader(raw.Value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		u.kind = jsonExecutionTerminalTimeTransportKindSubmissionRejection
+		u.SubmissionRejection = value
 	default:
-		return goa.InvalidEnumValueError("type", raw.Type, []any{string(jsonExecutionTerminalTimeTransportKindWorkflowDecision), string(jsonExecutionTerminalTimeTransportKindEngineClosure)})
+		return goa.InvalidEnumValueError("type", raw.Type, []any{string(jsonExecutionTerminalTimeTransportKindWorkflowDecision), string(jsonExecutionTerminalTimeTransportKindEngineClosure), string(jsonExecutionTerminalTimeTransportKindSubmissionRejection)})
 	}
 	return u.Validate()
 }
@@ -2102,6 +2153,13 @@ func EncodeUnstartedExecutionTerminal(in *UnstartedExecutionTerminal) ([]byte, e
 			u := time_Value
 			u.SetEngineClosure((jsonExecutionTerminalTimeBranchEngineClosureTransport)(obj))
 			time_Value = u
+		case "submission_rejection":
+			actual, _ := in.Time.AsSubmissionRejection()
+			obj := jsonExecutionTerminalTimeBranchSubmissionRejectionTransport(actual)
+
+			u := time_Value
+			u.SetSubmissionRejection((jsonExecutionTerminalTimeBranchSubmissionRejectionTransport)(obj))
+			time_Value = u
 		}
 		body.Time = &time_Value
 		var outcomeValue jsonUnstartedExecutionOutcomeTransport
@@ -2174,6 +2232,13 @@ func ValidateUnstartedExecutionTerminalValue(in *UnstartedExecutionTerminal) err
 
 			u := time_Value
 			u.SetEngineClosure((jsonExecutionTerminalTimeBranchEngineClosureTransport)(obj))
+			time_Value = u
+		case "submission_rejection":
+			actual, _ := in.Time.AsSubmissionRejection()
+			obj := jsonExecutionTerminalTimeBranchSubmissionRejectionTransport(actual)
+
+			u := time_Value
+			u.SetSubmissionRejection((jsonExecutionTerminalTimeBranchSubmissionRejectionTransport)(obj))
 			time_Value = u
 		}
 		body.Time = &time_Value
@@ -2250,6 +2315,13 @@ func DecodeUnstartedExecutionTerminal(data []byte) (out *UnstartedExecutionTermi
 
 			u := out.Time
 			u.SetEngineClosure((ExecutionTerminalTimeBranchEngineClosure)(obj))
+			out.Time = u
+		case "submission_rejection":
+			actual, _ := body.Time.AsSubmissionRejection()
+			obj := ExecutionTerminalTimeBranchSubmissionRejection(actual)
+
+			u := out.Time
+			u.SetSubmissionRejection((ExecutionTerminalTimeBranchSubmissionRejection)(obj))
 			out.Time = u
 		}
 		switch string(body.Outcome.Kind()) {
@@ -2598,6 +2670,13 @@ func decodeUnstartedExecutionTerminalTransportToUnstartedExecutionTerminal(v *js
 		u := res.Time
 		u.SetEngineClosure((ExecutionTerminalTimeBranchEngineClosure)(obj))
 		res.Time = u
+	case "submission_rejection":
+		actual, _ := v.Time.AsSubmissionRejection()
+		obj := ExecutionTerminalTimeBranchSubmissionRejection(actual)
+
+		u := res.Time
+		u.SetSubmissionRejection((ExecutionTerminalTimeBranchSubmissionRejection)(obj))
+		res.Time = u
 	}
 	switch string(v.Outcome.Kind()) {
 	case "failed":
@@ -2755,6 +2834,13 @@ func encodeUnstartedExecutionTerminalToUnstartedExecutionTerminalTransport(v *Un
 		u := time_Value
 		u.SetEngineClosure((jsonExecutionTerminalTimeBranchEngineClosureTransport)(obj))
 		time_Value = u
+	case "submission_rejection":
+		actual, _ := v.Time.AsSubmissionRejection()
+		obj := jsonExecutionTerminalTimeBranchSubmissionRejectionTransport(actual)
+
+		u := time_Value
+		u.SetSubmissionRejection((jsonExecutionTerminalTimeBranchSubmissionRejectionTransport)(obj))
+		time_Value = u
 	}
 	res.Time = &time_Value
 	var outcomeValue jsonUnstartedExecutionOutcomeTransport
@@ -2805,6 +2891,13 @@ func encodeUnstartedExecutionTerminalToUnstartedExecutionTerminalTransport2(v *U
 		u := time_Value
 		u.SetEngineClosure((jsonExecutionTerminalTimeBranchEngineClosureTransport)(obj))
 		time_Value = u
+	case "submission_rejection":
+		actual, _ := v.Time.AsSubmissionRejection()
+		obj := jsonExecutionTerminalTimeBranchSubmissionRejectionTransport(actual)
+
+		u := time_Value
+		u.SetSubmissionRejection((jsonExecutionTerminalTimeBranchSubmissionRejectionTransport)(obj))
+		time_Value = u
 	}
 	res.Time = &time_Value
 	var outcomeValue jsonUnstartedExecutionOutcomeTransport
@@ -2854,6 +2947,13 @@ func encodeUnstartedExecutionTerminalToUnstartedExecutionTerminalTransport3(v *U
 
 		u := time_Value
 		u.SetEngineClosure((jsonExecutionTerminalTimeBranchEngineClosureTransport)(obj))
+		time_Value = u
+	case "submission_rejection":
+		actual, _ := v.Time.AsSubmissionRejection()
+		obj := jsonExecutionTerminalTimeBranchSubmissionRejectionTransport(actual)
+
+		u := time_Value
+		u.SetSubmissionRejection((jsonExecutionTerminalTimeBranchSubmissionRejectionTransport)(obj))
 		time_Value = u
 	}
 	res.Time = &time_Value

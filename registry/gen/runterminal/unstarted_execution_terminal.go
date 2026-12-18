@@ -17,13 +17,15 @@ import (
 // that might propose the same destination Run ID. No success, suspension or
 // started history is implied.
 type UnstartedExecutionTerminal struct {
-	// Exact Run identifier accepted by the engine.
+	// Exact Run identifier of the accepted execution.
 	RunID string `json:"run_id"`
 	// Executor selected in the accepted engine request.
 	Subject *runidentity.RunSubject `json:"subject"`
 	// Owning Session, omitted only for sessionless execution.
 	SessionID *string `json:"session_id,omitempty"`
-	// Digest supplied by the engine for its actual accepted request.
+	// Start-recipe digest of the exact request: supplied by the engine for the
+	// request it accepted, or computed by Runtime for the request it refused to
+	// submit.
 	RequestDigest []byte `json:"request_digest"`
 	// Original root or issuing tool call retained by the preparation owner.
 	Origin  *registry.ExecutionInvocation `json:"origin"`

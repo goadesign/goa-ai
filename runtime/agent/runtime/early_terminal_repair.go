@@ -64,6 +64,13 @@ func (r *Runtime) ensureOperationCompletionWithFallback(ctx context.Context, req
 	if err != nil {
 		return fmt.Errorf("query operation completion: %w", err)
 	}
+	return r.completeQueriedOperation(ctx, expected, completion, legacy)
+}
+
+// completeQueriedOperation proves the engine's accepted digest against the
+// compact request or, when a legacy builder is provided, the legacy request
+// before any engine result can mutate runtime storage.
+func (r *Runtime) completeQueriedOperation(ctx context.Context, expected startrecipe.RequestSnapshot, completion engine.RunCompletion, legacy func() (engine.WorkflowStartRequest, error)) error {
 	if expected.Digest != completion.StartRequestDigest && legacy != nil {
 		if legacyRequest, legacyErr := legacy(); legacyErr == nil {
 			if legacySnapshot, snapshotErr := startrecipe.SnapshotRequest(legacyRequest); snapshotErr == nil && legacySnapshot.Digest == completion.StartRequestDigest {

@@ -16,9 +16,10 @@ import (
 
 // ExecutionTerminalTime holds exactly one of its branch values.
 type ExecutionTerminalTime struct {
-	kind             ExecutionTerminalTimeKind
-	workflowDecision ExecutionTerminalTimeBranchWorkflowDecision
-	engineClosure    ExecutionTerminalTimeBranchEngineClosure
+	kind                ExecutionTerminalTimeKind
+	workflowDecision    ExecutionTerminalTimeBranchWorkflowDecision
+	engineClosure       ExecutionTerminalTimeBranchEngineClosure
+	submissionRejection ExecutionTerminalTimeBranchSubmissionRejection
 }
 
 // ExecutionTerminalTimeKind records which ExecutionTerminalTime branch is selected.
@@ -29,6 +30,8 @@ const (
 	ExecutionTerminalTimeKindWorkflowDecision ExecutionTerminalTimeKind = "workflow_decision"
 	// ExecutionTerminalTimeKindEngineClosure identifies the engine_closure branch.
 	ExecutionTerminalTimeKindEngineClosure ExecutionTerminalTimeKind = "engine_closure"
+	// ExecutionTerminalTimeKindSubmissionRejection identifies the submission_rejection branch.
+	ExecutionTerminalTimeKindSubmissionRejection ExecutionTerminalTimeKind = "submission_rejection"
 )
 
 // Kind returns the selected branch.
@@ -84,6 +87,30 @@ func (u *ExecutionTerminalTime) SetEngineClosure(v ExecutionTerminalTimeBranchEn
 	}
 }
 
+// NewExecutionTerminalTimeSubmissionRejection constructs ExecutionTerminalTime with the submission_rejection branch set.
+func NewExecutionTerminalTimeSubmissionRejection(v ExecutionTerminalTimeBranchSubmissionRejection) ExecutionTerminalTime {
+	return ExecutionTerminalTime{
+		kind:                ExecutionTerminalTimeKindSubmissionRejection,
+		submissionRejection: v,
+	}
+}
+
+// AsSubmissionRejection returns the value when the submission_rejection branch is selected.
+func (u ExecutionTerminalTime) AsSubmissionRejection() (_ ExecutionTerminalTimeBranchSubmissionRejection, ok bool) {
+	if u.kind != ExecutionTerminalTimeKindSubmissionRejection {
+		return
+	}
+	return u.submissionRejection, true
+}
+
+// SetSubmissionRejection selects the submission_rejection branch and stores v.
+func (u *ExecutionTerminalTime) SetSubmissionRejection(v ExecutionTerminalTimeBranchSubmissionRejection) {
+	*u = ExecutionTerminalTime{
+		kind:                ExecutionTerminalTimeKindSubmissionRejection,
+		submissionRejection: v,
+	}
+}
+
 // Validate ensures exactly one valid branch is selected.
 func (u ExecutionTerminalTime) Validate() error {
 	_, err := u.Value()
@@ -98,15 +125,19 @@ func (u ExecutionTerminalTime) Value() (any, error) {
 		return nil, goa.InvalidEnumValueError("type", "", []any{
 			string(ExecutionTerminalTimeKindWorkflowDecision),
 			string(ExecutionTerminalTimeKindEngineClosure),
+			string(ExecutionTerminalTimeKindSubmissionRejection),
 		})
 	case ExecutionTerminalTimeKindWorkflowDecision:
 		return u.workflowDecision, nil
 	case ExecutionTerminalTimeKindEngineClosure:
 		return u.engineClosure, nil
+	case ExecutionTerminalTimeKindSubmissionRejection:
+		return u.submissionRejection, nil
 	default:
 		return nil, goa.InvalidEnumValueError("type", u.kind, []any{
 			string(ExecutionTerminalTimeKindWorkflowDecision),
 			string(ExecutionTerminalTimeKindEngineClosure),
+			string(ExecutionTerminalTimeKindSubmissionRejection),
 		})
 	}
 }
@@ -154,6 +185,12 @@ func (u *ExecutionTerminalTime) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		u.SetEngineClosure(v)
+	case string(ExecutionTerminalTimeKindSubmissionRejection):
+		var v ExecutionTerminalTimeBranchSubmissionRejection
+		if err := json.Unmarshal(raw.Value, &v); err != nil {
+			return err
+		}
+		u.SetSubmissionRejection(v)
 	default:
 		if raw.Type == "" {
 			return goa.MissingFieldError("type", "ExecutionTerminalTime")
@@ -161,6 +198,7 @@ func (u *ExecutionTerminalTime) UnmarshalJSON(data []byte) error {
 		return goa.InvalidEnumValueError("type", raw.Type, []any{
 			string(ExecutionTerminalTimeKindWorkflowDecision),
 			string(ExecutionTerminalTimeKindEngineClosure),
+			string(ExecutionTerminalTimeKindSubmissionRejection),
 		})
 	}
 	return nil
