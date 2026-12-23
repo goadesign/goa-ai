@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"goa.design/goa-ai/internal/modelmetadata"
 	genrunidentity "goa.design/goa-ai/registry/gen/runidentity"
 	"goa.design/goa-ai/runtime/agent"
 	"goa.design/goa-ai/runtime/agent/engine"
@@ -336,6 +338,130 @@ func TestWorkflowExhaustsRepeatedUnadvertisedToolNames(t *testing.T) {
 	require.NotNil(t, out.Usage)
 	assert.Equal(t, 14, out.Usage.TotalTokens)
 	assert.Zero(t, out.ToolCount)
+}
+
+// A rejected response's published text stays in history. When the run then has
+// to finish, the finalization instruction must carry the recovery marker, or
+// the final request ends on that text and newer Claude models reject it.
+func TestWorkflowMarksFinalizationAfterPublishedText(t *testing.T) {
+	tests := []struct {
+		name          string
+		retryDeadline bool
+		reason        planner.TerminationReason
+		published     int
+	}{
+		{name: "recovery turns exhausted", reason: planner.TerminationReasonRecoveryCap, published: 2},
+		{name: "time budget reached during retry", retryDeadline: true, reason: planner.TerminationReasonTimeBudget, published: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			const timeBudget = 20 * time.Second
+			catalog := newAnyJSONSpec("catalog.items.list_items")
+			rt := New(newTestStore(), WithLogger(telemetry.NoopLogger{}))
+			rt.streamSubscriber = runtimeWithModelOutputSink(t, &recordingStreamSink{}).streamSubscriber
+			seedTestToolDefinitions(rt, catalog)
+			sessionID := "session-finalize-published-text"
+			_, err := createSessionForTest(t.Context(), rt.Store, sessionID)
+			require.NoError(t, err)
+
+			reject := func(ctx context.Context, agentContext planner.PlannerContext) error {
+				client, ok := agentContext.PlannerModelClient("test")
+				require.True(t, ok)
+				_, err := client.Stream(ctx, &model.Request{
+					Model: "test",
+					Tools: agentContext.AdvertisedToolDefinitions(),
+				})
+				return err
+			}
+			var finalizations int
+			agentID := agent.Ident("catalog.finalizing_assistant")
+			registration := AgentRegistration{
+				Definition:         testRegistrationDefinition(agentID, engine.WorkflowDefinition{}, []tools.ToolSpec{catalog}),
+				PlanActivityName:   "plan",
+				ResumeActivityName: "resume",
+				Planner: &stubPlanner{
+					start: func(ctx context.Context, input *planner.PlanInput) (*planner.PlanResult, error) {
+						return nil, reject(ctx, input.Agent)
+					},
+					resume: func(ctx context.Context, input *planner.PlanResumeInput) (*planner.PlanResult, error) {
+						if input.Finalize == nil {
+							return nil, reject(ctx, input.Agent)
+						}
+						finalizations++
+						assert.Equal(t, test.reason, input.Finalize.Reason)
+						require.Len(t, input.Messages, test.published+2)
+						for _, message := range input.Messages[1 : test.published+1] {
+							assert.Equal(t, model.ConversationRoleAssistant, message.Role)
+							assert.Equal(t, "published text", message.Text())
+						}
+						instruction := input.Messages[test.published+1]
+						assert.Equal(t, model.ConversationRoleSystem, instruction.Role)
+						assert.Equal(t, input.Finalize.Message, instruction.Text())
+						marked, err := modelmetadata.Flag(instruction.Meta, modelmetadata.RecoveryResume)
+						require.NoError(t, err)
+						assert.True(t, marked)
+						return finalPlannerResult("could not list the items"), nil
+					},
+				},
+				Policy: RunPolicy{MaxToolCalls: 1, MaxRecoveryTurns: 1, TimeBudget: timeBudget},
+			}
+			rt.agents[agentID] = registration
+			rt.agentToolSpecs[agentID] = registration.Definition.specs
+			rt.models["test"] = mustTestModelClient(stubModelClient{
+				stream: func(_ context.Context, request *model.Request) (model.Streamer, error) {
+					usage := model.TokenUsage{InputTokens: 4, OutputTokens: 3, TotalTokens: 7}
+					contract, err := model.NewRequestContract(request)
+					require.NoError(t, err)
+					return &chunkStreamer{
+						chunks: []model.Chunk{
+							model.TextChunk{Message: model.Message{
+								Role:  model.ConversationRoleAssistant,
+								Parts: []model.Part{model.TextPart{Text: "published text"}},
+							}},
+							model.UsageChunk{Usage: usage},
+						},
+						terminalErr: contract.RejectProviderOutput(
+							model.OutputValidationToolIdentity,
+							&usage,
+							model.NewUnadvertisedToolNameError("catalog_list_nearby"),
+						),
+					}, nil
+				},
+			})
+
+			runInput := &RunInput{
+				Subject: genrunidentity.RunSubject{Executor: genrunidentity.NewRunExecutorAgent(genrunidentity.
+					RunExecutorBranchAgent(agentID))},
+				RunID:     "run-finalize-published-text",
+				SessionID: sessionID,
+				TurnID:    "turn-finalize-published-text",
+			}
+			publishTestRunInput(t, rt, runInput, []*model.Message{userMsg("List the items.")})
+			current := time.Unix(100, 0)
+			wfCtx := &routeWorkflowContext{
+				ctx:         t.Context(),
+				runID:       runInput.RunID,
+				hookRuntime: rt,
+				now:         func() time.Time { return current },
+				plannerRoutes: map[string]func(context.Context, *PlanActivityInput) (*PlanActivityOutput, error){
+					"plan": rt.PlanStartActivity,
+					"resume": func(ctx context.Context, input *PlanActivityInput) (*PlanActivityOutput, error) {
+						if test.retryDeadline && input.Finalize == nil {
+							current = current.Add(timeBudget)
+							return nil, engine.ErrPlannerActivityDeadlineExceeded
+						}
+						return rt.PlanResumeActivity(ctx, input)
+					},
+				},
+			}
+
+			out, err := rt.ExecuteWorkflow(wfCtx, runInput)
+			require.NoError(t, err)
+			require.NotNil(t, out)
+			assert.Equal(t, "could not list the items", out.Final.Text())
+			assert.Equal(t, 1, finalizations)
+		})
+	}
 }
 
 // repeatedUnadvertisedToolCall asks the configured model to choose from the

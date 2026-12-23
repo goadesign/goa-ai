@@ -128,9 +128,9 @@ const (
 	// values.
 	anthropicProviderName = "anthropic"
 	// recoveryContinuation is the fixed client-input turn encodeRequest adds
-	// when a recovery request would otherwise end on replayed assistant text.
-	// The runtime's correction stays in the system prompt; this turn carries
-	// no request data.
+	// when a recovery or finalization request would otherwise end on replayed
+	// assistant text. The runtime's instruction stays in the system prompt;
+	// this turn carries no request data.
 	recoveryContinuation = "Continue."
 	// recoveryContinuationKey records on the response to such a request that
 	// recoveryContinuation preceded it, so encodeMessages replays the same
@@ -448,10 +448,10 @@ func (c *provider) encodeRequest(ctx context.Context, req *model.Request) (*enco
 	}
 	// Claude reads a request whose last message is the assistant's as a
 	// prefill to continue, which Claude Opus 4.6, Sonnet 4.6, and later models
-	// reject. A recovery request can end on text the rejected response already
-	// published while its correction sits in the system prompt, so a fixed user
-	// turn asks for the replacement. It precedes request-level tool changes
-	// because a System message must follow user input.
+	// reject. A recovery or finalization request can end on text a rejected
+	// response already published while its instruction sits in the system prompt,
+	// so a fixed user turn asks for the next response. It precedes request-level
+	// tool changes because a System message must follow user input.
 	if recovery && enc.messages[len(enc.messages)-1].Role == sdk.MessageParamRoleAssistant {
 		enc.messages = append(enc.messages, sdk.NewUserMessage(sdk.NewTextBlock(recoveryContinuation)))
 		enc.continued = true

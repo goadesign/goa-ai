@@ -7349,6 +7349,10 @@ in the retry, so its system prompt still differs from later requests; on models
 that bind thinking to the full request prefix, that difference remains a
 separate constraint.
 
+The runtime marks its finalization instruction the same way. A run that uses up
+its recovery turns or time budget after a rejected response can also end on
+published text, so its final request gets the same user turn.
+
 ---
 
 ## Model Clients
