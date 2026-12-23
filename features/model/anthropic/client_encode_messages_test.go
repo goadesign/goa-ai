@@ -308,6 +308,12 @@ func TestRecoveryContinuationReplay(t *testing.T) {
 			continued: true,
 		},
 		{
+			name:      "finalization instruction after published text",
+			messages:  []*model.Message{question, call, result, published, instruction(marked)},
+			roles:     []sdk.MessageParamRole{user, assistant, user, assistant, user},
+			continued: true,
+		},
+		{
 			name:     "recovery ending in tool result",
 			messages: []*model.Message{question, call, result, instruction(marked)},
 			roles:    []sdk.MessageParamRole{user, assistant, user},
