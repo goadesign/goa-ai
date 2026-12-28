@@ -1090,6 +1090,26 @@ model ID for your deployment. For example, use
 inference profiles are available. See [Amazon Ergo](#amazon-ergo-10-on-bedrock-responses)
 for its supported efforts.
 
+User `model.DocumentPart` inputs can reference a PDF in S3 on either Bedrock
+Responses constructor. For example, `Name: "drawing"`, `Format:
+model.DocumentFormatPDF`, and `URI: "s3://bucket/objects/drawing"` produce an
+`input_file` with that exact `file_url` and `filename: "drawing.pdf"`. The object
+key does not need a file extension. Names containing a dot must already end in
+`.pdf`; a name such as `drawing.txt` or `drawing.v2` is rejected. Other document
+formats are not accepted through this S3 route.
+
+S3 references require a bucket and object key. Credentials, ports, queries and
+fragments are rejected before inference, including when a later file in a mixed
+set is invalid. The caller owns object authorization and the provider's read
+permission; the adapter never downloads a file or signs a location. Images keep
+their native `input_image` encoding. Tool-result files and ordinary HTTP, HTTPS,
+data-URI and inline document inputs retain their existing encoding. Direct
+OpenAI clients still reject S3 document references. Model and endpoint support,
+object access, and provider file limits remain subject to provider validation.
+Locally constructed URI validation errors in Responses and Converse omit the
+supplied URI. Responses also omits parser diagnostics that can contain private
+URI components. Errors returned by providers keep their existing diagnostics.
+
 Bedrock requests explicitly set `store:false`, `background:false`, disabled
 input truncation, and explicit prompt caching without checkpoints. They do not
 write prompt caches implicitly. Cache options or inline checkpoints are
@@ -1113,6 +1133,8 @@ structured-output streams and ordinary Bedrock text and tool streams retain
 their existing behavior.
 
 `CountTokens` prepares the request locally without HTTP and returns `Exact=false`.
+For S3 documents it estimates the URI and request metadata, not the PDF contents.
+It neither reads the object nor establishes its token count or context fit.
 Text, tools, structured-output schemas, and opaque replay content use serialized
 bytes divided by three, rounded up, plus 500 framing tokens. Native image data
 URLs are excluded from that byte calculation. For GPT-5.6 Sol, Terra, and Luna,

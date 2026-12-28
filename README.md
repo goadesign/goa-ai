@@ -382,6 +382,8 @@ yours. See the [coding-agent workflow](https://goa.design/docs/ai-development/).
 Choose model adapters for OpenAI, Anthropic, Amazon Bedrock, Google Vertex AI,
 or a model gateway. Support varies by model and API. Model adapters validate
 replies and preserve the information needed for follow-up turns.
+Bedrock Responses accepts [native S3 PDF references](docs/runtime.md#openai-responses-on-amazon-bedrock)
+with caller-owned object authorization and approximate local counting.
 [Provider support](docs/runtime.md#model-clients) ·
 [Response validation and replay](DESIGN.md#provider-stream-integrity-contract)
 

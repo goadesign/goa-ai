@@ -107,7 +107,7 @@ func TestNativeSearchNoMatchAndMultipleSearchesReplayOnce(t *testing.T) {
 	assert.Empty(t, transport.requests[1].Input.OfInputItemList[2].OfToolSearchOutput.Tools)
 	require.Len(t, transport.requests[2].Input.OfInputItemList, 5)
 	require.Len(t, response.Content, 1)
-	items, err := encodeMessages([]*model.Message{&response.Content[0]}, nil)
+	items, err := (&provider{}).encodeMessages([]*model.Message{&response.Content[0]}, nil)
 	require.NoError(t, err)
 	require.Len(t, items, 5)
 	require.NoError(t, filterSearchHistory(items, nil))

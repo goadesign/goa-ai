@@ -31,7 +31,10 @@ const (
 	openAIFunctionCallMetadataVersion2 = "2"
 )
 
-func encodeMessages(msgs []*model.Message, canonicalToProvider map[string]string) (responses.ResponseInputParam, error) {
+func (c *provider) encodeMessages(
+	msgs []*model.Message,
+	canonicalToProvider map[string]string,
+) (responses.ResponseInputParam, error) {
 	conversation := make(responses.ResponseInputParam, 0, len(msgs))
 	sequence := 0
 	for _, msg := range msgs {
@@ -46,7 +49,7 @@ func encodeMessages(msgs []*model.Message, canonicalToProvider map[string]string
 		case model.ConversationRoleSystem:
 			encoded, err = encodeSystemMessage(msg)
 		case model.ConversationRoleUser:
-			encoded, err = encodeUserMessage(msg, sequence)
+			encoded, err = c.encodeUserMessage(msg, sequence)
 		case model.ConversationRoleAssistant:
 			encoded, err = encodeAssistantMessage(msg, canonicalToProvider, sequence)
 		default:
@@ -93,7 +96,10 @@ func encodeSystemMessage(msg *model.Message) ([]responses.ResponseInputItemUnion
 	}, nil
 }
 
-func encodeUserMessage(msg *model.Message, sequence int) ([]responses.ResponseInputItemUnionParam, error) {
+func (c *provider) encodeUserMessage(
+	msg *model.Message,
+	sequence int,
+) ([]responses.ResponseInputItemUnionParam, error) {
 	out := make([]responses.ResponseInputItemUnionParam, 0, len(msg.Parts))
 	content := make(responses.ResponseInputMessageContentListParam, 0, len(msg.Parts))
 	flushContent := func() {
@@ -120,7 +126,7 @@ func encodeUserMessage(msg *model.Message, sequence int) ([]responses.ResponseIn
 			}
 			content = append(content, item)
 		case model.DocumentPart:
-			item, err := encodeDocumentContent(actual)
+			item, err := c.encodeDocumentContent(actual)
 			if err != nil {
 				return nil, err
 			}
@@ -312,7 +318,9 @@ func encodeImageContent(part model.ImagePart) (responses.ResponseInputContentUni
 	}, nil
 }
 
-func encodeDocumentContent(part model.DocumentPart) (responses.ResponseInputContentUnionParam, error) {
+func (c *provider) encodeDocumentContent(
+	part model.DocumentPart,
+) (responses.ResponseInputContentUnionParam, error) {
 	if part.Context != "" {
 		return responses.ResponseInputContentUnionParam{}, errors.New("openai: document context is not supported")
 	}
@@ -321,7 +329,7 @@ func encodeDocumentContent(part model.DocumentPart) (responses.ResponseInputCont
 	}
 	file := &responses.ResponseInputFileParam{}
 	if part.URI != "" {
-		if err := validateDocumentURI(part.URI); err != nil {
+		if err := c.validateDocumentURI(part); err != nil {
 			return responses.ResponseInputContentUnionParam{}, err
 		}
 		file.FileURL = param.NewOpt(part.URI)
@@ -365,16 +373,37 @@ func documentFilename(part model.DocumentPart) string {
 	return name + "." + string(part.Format)
 }
 
-func validateDocumentURI(raw string) error {
-	parsed, err := url.Parse(raw)
+// validateDocumentURI permits S3 PDFs only on the configured Bedrock route.
+// The caller owns object authorization; this adapter never opens the location.
+func (c *provider) validateDocumentURI(part model.DocumentPart) error {
+	parsed, err := url.Parse(part.URI)
 	if err != nil {
-		return fmt.Errorf("openai: invalid document uri %q: %w", raw, err)
+		// Parse errors can retain both the full URI and private components.
+		return errors.New("openai: invalid document uri")
 	}
 	switch parsed.Scheme {
 	case "http", "https", "data":
 		return nil
+	case "s3":
+		if !c.bedrock {
+			return errors.New("openai: S3 document inputs require Bedrock Responses")
+		}
+		if part.Format != model.DocumentFormatPDF {
+			return errors.New("openai: S3 document inputs require PDF format")
+		}
+		if parsed.Opaque != "" || parsed.Host == "" || parsed.Path == "" || parsed.Path == "/" {
+			return errors.New("openai: S3 document uri requires a bucket and object key")
+		}
+		if parsed.User != nil || parsed.Host != parsed.Hostname() || parsed.RawQuery != "" ||
+			parsed.ForceQuery || strings.Contains(part.URI, "#") {
+			return errors.New("openai: S3 document uri cannot include credentials, a port, a query or a fragment")
+		}
+		if !strings.HasSuffix(documentFilename(part), ".pdf") {
+			return errors.New("openai: S3 PDF filename must end in .pdf")
+		}
+		return nil
 	default:
-		return fmt.Errorf("openai: document uri scheme %q is not supported", parsed.Scheme)
+		return errors.New("openai: document uri scheme is not supported")
 	}
 }
 
