@@ -1,5 +1,3 @@
-// This file summarizes typed media parts for opted-in message capture. Ordinary
-// text and tool values, including quoted media information, remain verbatim.
 package telemetry
 
 import (
