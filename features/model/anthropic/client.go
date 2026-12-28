@@ -629,6 +629,20 @@ func encodeMessages(msgs []*model.Message, nameMap map[string]string, cacheAfter
 				}
 				continue
 			}
+			if v, ok := part.(model.DocumentPart); ok {
+				if m.Role != model.ConversationRoleUser {
+					return nil, nil, errors.New("anthropic: documents require a user message")
+				}
+				if len(v.Bytes) == 0 || v.Text != "" || len(v.Chunks) != 0 || v.URI != "" || v.Cite || v.Context != "" {
+					return nil, nil, errors.New("anthropic: expected an uploaded document without citation options")
+				}
+				document, err := encodeDocument(v)
+				if err != nil {
+					return nil, nil, err
+				}
+				blocks = append(blocks, sdk.ContentBlockParamUnion{OfDocument: document})
+				continue
+			}
 			if v, ok := part.(model.ImagePart); ok {
 				image, err := encodeImage(v, m.Role)
 				if err != nil {

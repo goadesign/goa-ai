@@ -393,3 +393,62 @@ func TestRecoveryContinuationReplay(t *testing.T) {
 	_, err = encode(question, call, result, published, &stored, answered)
 	require.EqualError(t, err, "anthropic: "+recoveryContinuationKey+" must be true")
 }
+
+func TestEncodeMessagesUserDocuments(t *testing.T) {
+	t.Parallel()
+	stub := &stubMessagesClient{
+		countResp: &sdk.MessageTokensCount{InputTokens: 10},
+		resp: &sdk.Message{
+			Content:    []sdk.ContentBlockUnion{{Type: "text", Text: "done"}},
+			StopReason: sdk.StopReasonEndTurn,
+			Usage:      mustAnthropicUsage(t, `{"input_tokens":10,"output_tokens":5}`),
+		},
+	}
+	client, err := New(stub, Options{DefaultModel: "anthropic.claude-sonnet-5", MaxTokens: 128})
+	require.NoError(t, err)
+	req := &model.Request{ModelClass: model.ModelClassDefault, Messages: []*model.Message{{
+		Role: model.ConversationRoleUser,
+		Parts: []model.Part{
+			model.TextPart{Text: "Compare"},
+			model.DocumentPart{Name: "manual", Format: model.DocumentFormatPDF, Bytes: []byte{1, 2}},
+			model.ImagePart{Format: model.ImageFormatPNG, Bytes: []byte("photo")},
+			model.DocumentPart{Name: "notes", Format: model.DocumentFormatTXT, Bytes: []byte("notes")},
+		},
+	}}}
+	_, err = client.CountTokens(t.Context(), req)
+	require.NoError(t, err)
+	messages := stub.lastCountParams.Messages
+	require.Len(t, messages, 1)
+	_, err = client.Complete(t.Context(), req)
+	require.NoError(t, err)
+	require.Equal(t, messages, stub.lastParams.Messages)
+	stub.lastParams = sdk.MessageNewParams{}
+	stream, err := client.Stream(t.Context(), req)
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+	require.Equal(t, messages, stub.lastParams.Messages)
+	blocks := messages[0].Content
+	require.Len(t, blocks, 4)
+	require.Equal(t, "Compare", blocks[0].OfText.Text)
+	require.Equal(t, "AQI=", blocks[1].OfDocument.Source.OfBase64.Data)
+	require.NotNil(t, blocks[2].OfImage)
+	require.Equal(t, "notes", blocks[3].OfDocument.Source.OfText.Data)
+}
+
+func TestEncodeMessagesRejectsUnsupportedDocuments(t *testing.T) {
+	t.Parallel()
+	for _, doc := range []model.DocumentPart{
+		{Format: model.DocumentFormatPDF},
+		{Format: model.DocumentFormatCSV, Bytes: []byte("a,b")},
+		{Format: model.DocumentFormatTXT, Bytes: []byte{0xff}},
+		{Format: model.DocumentFormatPDF, Bytes: []byte{1}, URI: "https://example.org/file"},
+		{Format: model.DocumentFormatPDF, Bytes: []byte{1}, Cite: true},
+	} {
+		messages, _, err := encodeMessages([]*model.Message{{
+			Role:  model.ConversationRoleUser,
+			Parts: []model.Part{model.TextPart{Text: "Read"}, doc},
+		}}, nil, false)
+		require.Error(t, err)
+		require.Empty(t, messages)
+	}
+}
