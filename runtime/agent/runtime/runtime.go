@@ -135,8 +135,8 @@ type (
 		metrics telemetry.Metrics
 		tracer  telemetry.Tracer
 
-		// captureGenAIMessages records full chat message payloads on chat-turn
-		// model spans when enabled via WithCaptureGenAIMessages.
+		// captureGenAIMessages records chat messages with typed media summaries
+		// on model spans when enabled via WithCaptureGenAIMessages.
 		captureGenAIMessages bool
 
 		mu        sync.RWMutex
@@ -237,8 +237,9 @@ type (
 
 		// CaptureGenAIMessages records input and accepted output chat messages on
 		// model spans, plus retained tool arguments on model-rejection error
-		// events. Message capture summarizes media and excludes file payloads,
-		// locations, citation sources, reasoning content and signatures.
+		// events. Typed media parts omit their payloads and source metadata.
+		// Captured text and tool values can include quoted media information
+		// from history compression. Reasoning and signatures are excluded.
 		// Capture is disabled by default; applications own the decision to record
 		// user content and tool arguments. Full errors, including validation
 		// causes, are recorded independently of this option without filtering.
@@ -1032,8 +1033,9 @@ func WithTracer(t telemetry.Tracer) RuntimeOption { return func(o *Options) { o.
 
 // WithCaptureGenAIMessages enables input and accepted output chat-message
 // recording on model spans, and retained tool arguments on model-rejection
-// error events. Message capture summarizes media and excludes file payloads,
-// locations, citation sources, reasoning content and signatures.
+// error events. Typed media parts omit their payloads and source metadata.
+// Text and tool values remain verbatim, including citation records and document
+// locations quoted by history compression. Reasoning and signatures are excluded.
 // Applications own capture, sampling, exporter limits, and retention policy for
 // these potentially sensitive values. Full errors, including validation causes,
 // are recorded independently of this option without filtering.

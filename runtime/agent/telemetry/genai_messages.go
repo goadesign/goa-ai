@@ -1,5 +1,5 @@
-// Package telemetry serializes opted-in message capture without copying file
-// payloads or source locations into spans. Media summaries preserve part order.
+// This file summarizes typed media parts for opted-in message capture. Ordinary
+// text and tool values, including quoted media information, remain verbatim.
 package telemetry
 
 import (
@@ -52,9 +52,9 @@ type genAIMediaPart struct {
 // GenAIInputMessagesAttr serializes input messages to the OpenTelemetry GenAI
 // message schema as a JSON string attribute. Message content can be sensitive;
 // callers must opt in explicitly and should avoid enabling this by default.
-// File payloads, names, context, locations, citation sources, and reasoning are
-// excluded. Media parts retain only type and size metadata; empty messages are
-// skipped.
+// Image, document and citation parts omit their file payloads and source
+// metadata. Text and tool values remain verbatim, including quoted sources.
+// Reasoning is excluded; messages without serializable parts are skipped.
 func GenAIInputMessagesAttr(messages []*model.Message) (attribute.KeyValue, bool, error) {
 	if len(messages) == 0 {
 		return attribute.KeyValue{}, false, nil
@@ -86,9 +86,9 @@ func GenAIInputMessagesAttr(messages []*model.Message) (attribute.KeyValue, bool
 // GenAIOutputMessagesAttr serializes output messages to the OpenTelemetry GenAI
 // message schema as a JSON string attribute. Message content can be sensitive;
 // callers must opt in explicitly and should avoid enabling this by default.
-// File payloads, names, context, locations, citation sources, and reasoning are
-// excluded. Media parts retain only type and size metadata; empty messages are
-// skipped.
+// Image, document and citation parts omit their file payloads and source
+// metadata. Text and tool values remain verbatim, including quoted sources.
+// Reasoning is excluded; messages without serializable parts are skipped.
 func GenAIOutputMessagesAttr(messages []model.Message, finishReason string) (attribute.KeyValue, bool, error) {
 	if len(messages) == 0 {
 		return attribute.KeyValue{}, false, nil

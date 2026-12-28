@@ -351,8 +351,9 @@ Custom stores must follow the [preparation ownership upgrade](docs/runtime.md#pr
   record or span; see [model middleware](docs/runtime.md#model-middleware).
 - **Evaluation and observability.** Generate typed evaluation suites; observe
   assistant text, tool progress, child runs, usage, and OpenTelemetry traces.
-  Opt-in message capture records [media summaries](DESIGN.md#genai-observability-contract)
-  without file payloads or source locations.
+  Opt-in message capture summarizes [typed media parts](DESIGN.md#genai-observability-contract)
+  without their payloads or source locations. Captured text and tool values can
+  still contain file information, including quoted history.
 - **Standalone JSON codecs.** Generate typed validators and strict JSON
   encoders and decoders beside ordinary Goa types, independently of agent and
   MCP declarations.

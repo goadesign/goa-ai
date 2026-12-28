@@ -8004,9 +8004,12 @@ records the rejected response's ordered tool-call IDs, names, and exact retained
 argument text on the error event. It does not turn rejected output into accepted
 messages or change validation, recovery, usage, or cleanup. Missing retained
 responses are reported explicitly rather than replaced with empty output.
-Message attributes summarize images, documents and citation sources without
-recording file content or source locations. Ordinary text and tool values remain
-subject to the application's capture and retention policy. See
+Message attributes summarize typed image, document and citation parts without
+recording their file payloads or source metadata. Ordinary text and tool values
+remain subject to the application's capture and retention policy. History
+compression quotes citation records with source excerpts, and cited summaries
+include document names and URIs as ordinary text. Capture records that text on
+summary calls and later requests carrying the summary. See
 [GenAI observability](../DESIGN.md#genai-observability-contract) for the summary
 fields and complete attribute and lifecycle contract.
 
