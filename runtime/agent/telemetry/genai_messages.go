@@ -1,9 +1,9 @@
+// Package telemetry serializes opted-in message capture without copying file
+// payloads or source locations into spans. Media summaries preserve part order.
 package telemetry
 
 import (
-	"encoding/base64"
 	"encoding/json"
-	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
 
@@ -39,25 +39,22 @@ type genAIToolCallResponsePart struct {
 	Response any    `json:"response"`
 }
 
-type genAIBlobPart struct {
-	Type     string `json:"type"`
-	Modality string `json:"modality,omitempty"`
-	MIMEType string `json:"mime_type,omitempty"`
-	Content  string `json:"content"`
-}
-
-type genAIURIPart struct {
-	Type     string `json:"type"`
-	Modality string `json:"modality,omitempty"`
-	MIMEType string `json:"mime_type,omitempty"`
-	URI      string `json:"uri"`
+// genAIMediaPart describes one attachment without retaining its content or
+// location. SizeBytes is absent for URI sources whose size is not known here.
+type genAIMediaPart struct {
+	Type       string `json:"type"`
+	Modality   string `json:"modality"`
+	MIMEType   string `json:"mime_type,omitempty"`
+	SizeBytes  *int   `json:"size_bytes,omitempty"`
+	ChunkCount int    `json:"chunk_count,omitempty"`
 }
 
 // GenAIInputMessagesAttr serializes input messages to the OpenTelemetry GenAI
 // message schema as a JSON string attribute. Message content can be sensitive;
 // callers must opt in explicitly and should avoid enabling this by default.
-// Reasoning content is never captured; messages left without serializable
-// parts are skipped.
+// File payloads, names, context, locations, citation sources, and reasoning are
+// excluded. Media parts retain only type and size metadata; empty messages are
+// skipped.
 func GenAIInputMessagesAttr(messages []*model.Message) (attribute.KeyValue, bool, error) {
 	if len(messages) == 0 {
 		return attribute.KeyValue{}, false, nil
@@ -89,8 +86,9 @@ func GenAIInputMessagesAttr(messages []*model.Message) (attribute.KeyValue, bool
 // GenAIOutputMessagesAttr serializes output messages to the OpenTelemetry GenAI
 // message schema as a JSON string attribute. Message content can be sensitive;
 // callers must opt in explicitly and should avoid enabling this by default.
-// Reasoning content is never captured; messages left without serializable
-// parts are skipped.
+// File payloads, names, context, locations, citation sources, and reasoning are
+// excluded. Media parts retain only type and size metadata; empty messages are
+// skipped.
 func GenAIOutputMessagesAttr(messages []model.Message, finishReason string) (attribute.KeyValue, bool, error) {
 	if len(messages) == 0 {
 		return attribute.KeyValue{}, false, nil
@@ -159,19 +157,20 @@ func genAIPart(part model.Part) (any, bool) {
 	case model.ThinkingPart:
 		return nil, false
 	case model.ImagePart:
-		return genAIBlobPart{
-			Type:     "blob",
-			Modality: "image",
-			MIMEType: imageMIMEType(v.Format),
-			Content:  base64.StdEncoding.EncodeToString(v.Bytes),
+		size := len(v.Bytes)
+		return genAIMediaPart{
+			Type:      "blob",
+			Modality:  "image",
+			MIMEType:  imageMIMEType(v.Format),
+			SizeBytes: &size,
 		}, true
 	case model.DocumentPart:
 		return genAIDocumentPart(v), true
 	case model.CitationsPart:
 		return map[string]any{
-			"type":      "citations",
-			"content":   v.Text,
-			"citations": v.Citations,
+			"type":           "citations",
+			"content":        v.Text,
+			"citation_count": len(v.Citations),
 		}, true
 	case model.CacheCheckpointPart:
 		return map[string]any{
@@ -184,58 +183,33 @@ func genAIPart(part model.Part) (any, bool) {
 	}
 }
 
-func genAIDocumentPart(part model.DocumentPart) any {
-	mimeType := documentMIMEType(part.Format)
+// genAIDocumentPart records only the delivery kind, format and known raw size.
+// Chunk sizes exclude separators because telemetry never joins their content.
+func genAIDocumentPart(part model.DocumentPart) genAIMediaPart {
+	out := genAIMediaPart{Modality: "document", MIMEType: documentMIMEType(part.Format)}
+	var size int
 	switch {
 	case part.URI != "":
-		return genAIURIPart{
-			Type:     "uri",
-			Modality: "document",
-			MIMEType: mimeType,
-			URI:      part.URI,
-		}
-	case len(part.Bytes) > 0:
-		return genAIBlobPart{
-			Type:     "blob",
-			Modality: "document",
-			MIMEType: mimeType,
-			Content:  base64.StdEncoding.EncodeToString(part.Bytes),
-		}
-	case part.Text != "":
-		return genAIDocumentTextPart(part, part.Text, mimeType)
-	case len(part.Chunks) > 0:
-		out := genAIDocumentTextPart(part, strings.Join(part.Chunks, "\n\n"), mimeType)
-		out["chunks"] = part.Chunks
+		out.Type = "uri"
 		return out
-	default:
-		// The DocumentPart contract sets exactly one of URI/Bytes/Text/Chunks;
-		// reaching here means the invariant was violated upstream, so make the
-		// unexpected state visible in the trace instead of a document look-alike.
-		return map[string]any{
-			"type":     "unknown",
-			"modality": "document",
+	case len(part.Bytes) > 0:
+		out.Type = "blob"
+		size = len(part.Bytes)
+	case part.Text != "":
+		out.Type = "text"
+		size = len(part.Text)
+	case len(part.Chunks) > 0:
+		out.Type = "text"
+		out.ChunkCount = len(part.Chunks)
+		for _, chunk := range part.Chunks {
+			size += len(chunk)
 		}
+	default:
+		// Keep an upstream missing-source violation visible without pretending
+		// it was a valid empty document.
+		return genAIMediaPart{Type: "unknown", Modality: "document"}
 	}
-}
-
-func genAIDocumentTextPart(part model.DocumentPart, content, mimeType string) map[string]any {
-	out := map[string]any{
-		"type":     "text",
-		"modality": "document",
-		"content":  content,
-	}
-	if part.Name != "" {
-		out["name"] = part.Name
-	}
-	if mimeType != "" {
-		out["mime_type"] = mimeType
-	}
-	if part.Context != "" {
-		out["context"] = part.Context
-	}
-	if part.Cite {
-		out["cite"] = part.Cite
-	}
+	out.SizeBytes = &size
 	return out
 }
 

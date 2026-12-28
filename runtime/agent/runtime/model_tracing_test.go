@@ -602,8 +602,13 @@ func TestTracedClientCompleteRecordsGenAIMessagesWhenEnabled(t *testing.T) {
 	_, err := client.Complete(context.Background(), &model.Request{
 		ModelClass: model.ModelClassHighReasoning,
 		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "review record"}},
+			Role: model.ConversationRoleUser,
+			Parts: []model.Part{
+				model.TextPart{Text: "review record"},
+				model.DocumentPart{
+					Name: "private-name", Format: model.DocumentFormatPDF, Bytes: []byte("private-document"),
+				},
+			},
 		}},
 		Tools: []*model.ToolDefinition{{
 			Name:  "catalog.lookup",
@@ -621,6 +626,10 @@ func TestTracedClientCompleteRecordsGenAIMessagesWhenEnabled(t *testing.T) {
 				{
 					"type": "text",
 					"content": "review record"
+				},
+				{
+					"type": "blob", "modality": "document",
+					"mime_type": "application/pdf", "size_bytes": 16
 				}
 			]
 		}
@@ -677,6 +686,12 @@ func TestTracedClientCompleteSkipsMessagesWhenCaptureDisabled(t *testing.T) {
 func TestTracedStreamRecordsBufferedOutputMessagesWhenEnabled(t *testing.T) {
 	t.Parallel()
 
+	// Stream the same citation part returned in the final response so the model
+	// client's reconciliation check also covers this capture fixture.
+	cited := model.CitationsPart{Text: "generated answer", Citations: []model.Citation{{
+		Title: "private-title", Source: "s3://private-bucket/private-key.pdf",
+		SourceContent: []string{"private-excerpt"},
+	}}}
 	tracer := &recordingTelemetryTracer{}
 	client := newTracedClient(mustTestModelClient(stubModelClient{
 		stream: func(_ context.Context, _ *model.Request) (model.Streamer, error) {
@@ -686,6 +701,9 @@ func TestTracedStreamRecordsBufferedOutputMessagesWhenEnabled(t *testing.T) {
 				},
 				model.TextChunk{
 					Message: model.Message{Role: model.ConversationRoleAssistant, Parts: []model.Part{model.TextPart{Text: "lo"}}},
+				},
+				model.TextChunk{
+					Message: model.Message{Role: model.ConversationRoleAssistant, Parts: []model.Part{cited}},
 				},
 				model.ThinkingChunk{
 					Message: model.Message{Role: model.ConversationRoleAssistant, Parts: []model.Part{model.ThinkingPart{Text: "draft", Final: false}}},
@@ -699,6 +717,7 @@ func TestTracedStreamRecordsBufferedOutputMessagesWhenEnabled(t *testing.T) {
 					Role: model.ConversationRoleAssistant,
 					Parts: []model.Part{
 						model.TextPart{Text: "hello"},
+						cited,
 						model.ThinkingPart{Text: "draft", Final: true},
 					},
 				}},
@@ -740,7 +759,8 @@ func TestTracedStreamRecordsBufferedOutputMessagesWhenEnabled(t *testing.T) {
 				{
 					"type": "text",
 					"content": "hello"
-				}
+				},
+				{"type": "citations", "content": "generated answer", "citation_count": 1}
 			],
 			"finish_reason": "end_turn"
 		}

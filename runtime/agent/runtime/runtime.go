@@ -237,7 +237,8 @@ type (
 
 		// CaptureGenAIMessages records input and accepted output chat messages on
 		// model spans, plus retained tool arguments on model-rejection error
-		// events. Message capture excludes reasoning content and signatures.
+		// events. Message capture summarizes media and excludes file payloads,
+		// locations, citation sources, reasoning content and signatures.
 		// Capture is disabled by default; applications own the decision to record
 		// user content and tool arguments. Full errors, including validation
 		// causes, are recorded independently of this option without filtering.
@@ -1031,7 +1032,8 @@ func WithTracer(t telemetry.Tracer) RuntimeOption { return func(o *Options) { o.
 
 // WithCaptureGenAIMessages enables input and accepted output chat-message
 // recording on model spans, and retained tool arguments on model-rejection
-// error events. Message capture excludes reasoning content and signatures.
+// error events. Message capture summarizes media and excludes file payloads,
+// locations, citation sources, reasoning content and signatures.
 // Applications own capture, sampling, exporter limits, and retention policy for
 // these potentially sensitive values. Full errors, including validation causes,
 // are recorded independently of this option without filtering.

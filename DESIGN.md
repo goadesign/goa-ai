@@ -535,6 +535,14 @@ for the caller and upgrade contracts.
 - **Span Hierarchy**: `gen_ai.agent.run` (root/child workflow) -> `gen_ai.planner.turn` -> `gen_ai.chat` (model invocation) and `gen_ai.execute_tool` (tool activity or child agent).
 - **Recorded Attributes**: `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, the cache read, cache creation, and reasoning usage attributes described in [token usage](docs/runtime.md#token-usage), `gen_ai.response.finish_reasons`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, and `goa_ai.run_id` / `goa_ai.session_id`.
 
+Opt-in GenAI message capture preserves the order and number of image and document
+parts, recording their delivery kind, modality, MIME type, and known raw byte size
+instead of their payloads. Document chunk counts are retained without joining
+chunks; URI sources omit both the location and unknown size. Names, document
+context, citation source metadata, and reasoning are excluded. Citation parts keep
+the generated answer text and citation count. Ordinary text, tool arguments and
+tool results remain sensitive and opt-in; full error recording is independent.
+
 ### Runtime Tracing Error Contract
 
 Span status and error recording distinguish **recoverable domain/model outcomes** from **infrastructure or invariant failures**:
