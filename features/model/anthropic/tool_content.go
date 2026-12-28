@@ -57,6 +57,10 @@ func encodeDocument(part model.DocumentPart) (*sdk.DocumentBlockParam, error) {
 			return nil, fmt.Errorf("anthropic: document text must be valid UTF-8")
 		}
 		source.OfText = &sdk.PlainTextSourceParam{Data: string(part.Bytes)}
+	case model.DocumentFormatCSV, model.DocumentFormatDOC, model.DocumentFormatDOCX,
+		model.DocumentFormatXLS, model.DocumentFormatXLSX, model.DocumentFormatHTML,
+		model.DocumentFormatMD:
+		fallthrough
 	default:
 		return nil, fmt.Errorf("anthropic: unsupported document format %q", part.Format)
 	}

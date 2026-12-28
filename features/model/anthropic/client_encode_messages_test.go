@@ -430,6 +430,8 @@ func TestEncodeMessagesUserDocuments(t *testing.T) {
 	blocks := messages[0].Content
 	require.Len(t, blocks, 4)
 	require.Equal(t, "Compare", blocks[0].OfText.Text)
+	require.Equal(t, "manual", blocks[1].OfDocument.Title.Value)
+	require.Equal(t, "notes", blocks[3].OfDocument.Title.Value)
 	require.Equal(t, "AQI=", blocks[1].OfDocument.Source.OfBase64.Data)
 	require.NotNil(t, blocks[2].OfImage)
 	require.Equal(t, "notes", blocks[3].OfDocument.Source.OfText.Data)
@@ -437,18 +439,31 @@ func TestEncodeMessagesUserDocuments(t *testing.T) {
 
 func TestEncodeMessagesRejectsUnsupportedDocuments(t *testing.T) {
 	t.Parallel()
-	for _, doc := range []model.DocumentPart{
-		{Format: model.DocumentFormatPDF},
-		{Format: model.DocumentFormatCSV, Bytes: []byte("a,b")},
-		{Format: model.DocumentFormatTXT, Bytes: []byte{0xff}},
-		{Format: model.DocumentFormatPDF, Bytes: []byte{1}, URI: "https://example.org/file"},
-		{Format: model.DocumentFormatPDF, Bytes: []byte{1}, Cite: true},
+	const source = "anthropic: document requires uploaded bytes as its only source"
+	const citations = "anthropic: document citation options are unsupported"
+	for _, test := range []struct {
+		part model.DocumentPart
+		want string
+	}{
+		{model.DocumentPart{Format: model.DocumentFormatPDF}, source},
+		{model.DocumentPart{Format: model.DocumentFormatCSV, Bytes: []byte("a,b")}, "anthropic: unsupported document format \"csv\""},
+		{model.DocumentPart{Format: model.DocumentFormatTXT, Bytes: []byte{0xff}}, "anthropic: document text must be valid UTF-8"},
+		{model.DocumentPart{Bytes: []byte{1}, URI: "https://example.org/file"}, source},
+		{model.DocumentPart{Bytes: []byte{1}, Text: "alternate"}, source},
+		{model.DocumentPart{Bytes: []byte{1}, Chunks: []string{"alternate"}}, source},
+		{model.DocumentPart{Bytes: []byte{1}, Cite: true}, citations},
+		{model.DocumentPart{Bytes: []byte{1}, Context: "detail"}, citations},
 	} {
 		messages, _, err := encodeMessages([]*model.Message{{
 			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "Read"}, doc},
+			Parts: []model.Part{model.TextPart{Text: "Read"}, test.part},
 		}}, nil, false)
-		require.Error(t, err)
+		require.EqualError(t, err, test.want)
 		require.Empty(t, messages)
 	}
+	_, _, err := encodeMessages([]*model.Message{{
+		Role:  model.ConversationRoleAssistant,
+		Parts: []model.Part{model.DocumentPart{Format: model.DocumentFormatPDF, Bytes: []byte{1}}},
+	}}, nil, false)
+	require.EqualError(t, err, "anthropic: documents require a user message")
 }
