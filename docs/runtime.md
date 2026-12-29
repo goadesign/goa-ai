@@ -7365,7 +7365,7 @@ To ask Claude about a PDF, include this part alongside the question in a user me
 model.DocumentPart{Name: "invoice", Format: model.DocumentFormatPDF, Bytes: pdfBytes}
 ```
 
-The adapter uses the optional name as the title. For plain text, use
+`Name` is required and becomes the document title. For plain text, use
 `model.DocumentFormatTXT` with UTF-8 bytes. Both formats require nonempty
 `Bytes`. Leave `URI`, `Text`, `Chunks`, `Context`, and `Cite` unset.
 

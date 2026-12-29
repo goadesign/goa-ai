@@ -377,15 +377,13 @@ agents, tools, packages, and registration functions. A useful first task:
 scaffolding without overwriting existing files. Your application behavior stays
 yours. See the [coding-agent workflow](https://goa.design/docs/ai-development/).
 
-To ask Claude about a PDF, include the file bytes in the user message.
-See [Anthropic document inputs](docs/runtime.md#anthropic-document-inputs).
-
 ## Take it to production
 
 Choose model adapters for OpenAI, Anthropic, Amazon Bedrock, Google Vertex AI,
 or a model gateway. Support varies by model and API. Model adapters validate
 replies and preserve the information needed for follow-up turns.
 [Provider support](docs/runtime.md#model-clients) ·
+[Anthropic document inputs](docs/runtime.md#anthropic-document-inputs) ·
 [Response validation and replay](DESIGN.md#provider-stream-integrity-contract)
 
 Optional integrations include MongoDB for memory and prompt overrides, and
