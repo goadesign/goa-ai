@@ -7357,6 +7357,18 @@ published text, so its final request gets the same user turn.
 
 ## Model Clients
 
+### Anthropic document inputs
+
+To ask Claude about a PDF, include this part alongside the question in a user message.
+
+```go
+model.DocumentPart{Name: "invoice", Format: model.DocumentFormatPDF, Bytes: pdfBytes}
+```
+
+The adapter uses the optional name as the title. For plain text, use
+`model.DocumentFormatTXT` with UTF-8 bytes. Both formats require nonempty
+`Bytes`. Leave `URI`, `Text`, `Chunks`, `Context`, and `Cite` unset.
+
 ### Registration
 
 ```go
