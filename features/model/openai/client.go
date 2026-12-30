@@ -354,7 +354,7 @@ func (c *provider) prepareRequest(req *model.Request) (*preparedRequest, error) 
 	if err != nil {
 		return nil, err
 	}
-	input, err := encodeMessages(req.Messages, codec.providerNames())
+	input, err := c.encodeMessages(req.Messages, codec.providerNames())
 	if err != nil {
 		return nil, err
 	}

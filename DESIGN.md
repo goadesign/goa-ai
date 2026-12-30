@@ -516,6 +516,13 @@ includes reasoning.
   - When the stream finishes, `Settle` reconciles actual provider-reported token usage against the reservation and adjusts the target TPM (tokens per minute) rate—increasing linearly on sustained throughput and backing off multiplicatively when a provider returns `429 TooManyRequests` / throttling exceptions.
 - **Claude Capability Gates (`features/model/internal/claudecaps`)**: Anthropic Messages and Bedrock Converse share model detection and thinking translation. The selected model determines the thinking mode, its off setting, and whether the adapter can ask it to reason. Each adapter encodes the result with its provider SDK. The same package owns model checks for capabilities such as structured output and forced tool choice.
 
+Bedrock Responses encodes user S3 PDF references through the existing
+`DocumentPart.URI` and native `input_file` fields. The configured provider route
+checks the format and URI and derives the PDF filename before counting or
+inference. The adapter never downloads objects. The caller owns authorization
+and provider read permissions. Direct OpenAI inputs, native images and tool-result files keep their
+existing contracts. See [S3 PDF inputs and counting](docs/runtime.md#openai-responses-on-amazon-bedrock).
+
 ### Planner thinking policy
 
 An agent can declare its reasoning choice through `Thinking` in the run policy.

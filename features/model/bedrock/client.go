@@ -1070,7 +1070,7 @@ func encodeMessages(msgs []*model.Message, nameMap map[string]string, cacheAfter
 				case v.URI != "":
 					isS3Source = true
 					if !strings.HasPrefix(v.URI, "s3://") {
-						return nil, nil, fmt.Errorf("bedrock: document URI scheme not supported: %q", v.URI)
+						return nil, nil, errors.New("bedrock: document URI scheme not supported")
 					}
 					s3 := brtypes.S3Location{
 						Uri: aws.String(v.URI),

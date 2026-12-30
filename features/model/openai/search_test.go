@@ -100,7 +100,7 @@ func TestNativeSearchMixedBusinessCallReturnsWithoutContinuation(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, transport.requests, 1)
 	require.Len(t, response.ToolCalls(), 1)
-	items, err := encodeMessages([]*model.Message{&response.Content[0]}, map[string]string{"weather.lookup": "weather_lookup"})
+	items, err := (&provider{}).encodeMessages([]*model.Message{&response.Content[0]}, map[string]string{"weather.lookup": "weather_lookup"})
 	require.NoError(t, err)
 	require.Len(t, items, 3)
 	assert.NotNil(t, items[0].OfToolSearchCall)
@@ -123,7 +123,7 @@ func TestNativeSearchRetainsResponseAttributionWithoutSendingItAsInput(t *testin
 	saved, err := json.Marshal(response.Content)
 	require.NoError(t, err)
 	assert.Contains(t, string(saved), "provider-actor")
-	replay, err := encodeMessages([]*model.Message{&response.Content[0]}, nil)
+	replay, err := (&provider{}).encodeMessages([]*model.Message{&response.Content[0]}, nil)
 	require.NoError(t, err)
 	wire, err = json.Marshal(replay)
 	require.NoError(t, err)
@@ -201,7 +201,7 @@ func TestNativeSearchCatalogChangesRemoveLoadedDefinitions(t *testing.T) {
 		assert.Empty(t, prepared.request.Input.OfInputItemList[2].OfToolSearchOutput.Tools)
 	}
 	// Filtering an encoded request must not edit the saved transcript.
-	items, err := encodeMessages(request.Messages, nil)
+	items, err := (&provider{}).encodeMessages(request.Messages, nil)
 	require.NoError(t, err)
 	assert.Len(t, items[2].OfToolSearchOutput.Tools, 1)
 }

@@ -1,11 +1,14 @@
 package bedrock
 
 import (
+	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	brtypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"goa.design/goa-ai/runtime/agent/model"
@@ -293,4 +296,36 @@ func TestTranslateResponse_PreservesSingleAssistantMessageAcrossBlocks(t *testin
 	second, ok := resp.Content[0].Parts[1].(model.TextPart)
 	require.True(t, ok)
 	require.Equal(t, `text":"created a draft"}`, second.Text)
+}
+
+func TestDocumentURIErrorsExcludeSource(t *testing.T) {
+	t.Parallel()
+	client, err := model.NewClient(&provider{
+		defaultModel: "test-model",
+		runtime: &errorRuntimeClient{
+			converseErr:       errors.New("provider must not be called"),
+			converseStreamErr: errors.New("provider must not be called"),
+		},
+	})
+	require.NoError(t, err)
+	request := &model.Request{Messages: []*model.Message{{Role: model.ConversationRoleUser, Parts: []model.Part{
+		model.DocumentPart{Name: "document", Format: model.DocumentFormatPDF, URI: "https://example.invalid/private-marker?token=private-marker"},
+	}}}}
+	for _, operation := range []string{"count", "complete", "stream"} {
+		t.Run(operation, func(t *testing.T) {
+			var err error
+			switch operation {
+			case "count":
+				_, err = client.CountTokens(t.Context(), request)
+			case "complete":
+				_, err = client.Complete(t.Context(), request)
+			case "stream":
+				_, err = client.Stream(t.Context(), request)
+			}
+			require.EqualError(t, err, "bedrock: document URI scheme not supported")
+			encoded, marshalErr := json.Marshal(err)
+			require.NoError(t, marshalErr)
+			assert.NotContains(t, string(encoded), "private-marker")
+		})
+	}
 }
