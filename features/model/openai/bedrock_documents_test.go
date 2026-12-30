@@ -33,6 +33,8 @@ func TestBedrockResponsesS3PDF(t *testing.T) {
 			{"drawing", "drawing.pdf", "s3://bucket/folder/drawing%20set.pdf"},
 			{"drawing.pdf", "drawing.pdf", "s3://bucket/folder/drawing%20set.pdf"},
 			{"drawing.v2.pdf", "drawing.v2.pdf", "s3://bucket/object-without-extension"},
+			{"drawing.v2", "drawing.v2.pdf", "s3://bucket/object"},
+			{"drawing.txt", "drawing.txt.pdf", "s3://bucket/object"},
 		} {
 			for _, operation := range []string{"count", "complete", "stream"} {
 				t.Run(test.name+"/"+map[bool]string{false: "complete schemas", true: "strict schemas"}[strict]+"/"+operation, func(t *testing.T) {
@@ -107,8 +109,6 @@ func TestBedrockResponsesRejectsInvalidS3PDFs(t *testing.T) {
 	}{
 		{"format", func(p *model.DocumentPart) { p.Format = model.DocumentFormatTXT }, "openai: S3 document inputs require PDF format"},
 		{"missing format", func(p *model.DocumentPart) { p.Format = "" }, "openai: S3 document inputs require PDF format"},
-		{"extension", func(p *model.DocumentPart) { p.Name = "drawing.txt" }, "openai: S3 PDF filename must end in .pdf"},
-		{"version as extension", func(p *model.DocumentPart) { p.Name = "drawing.v2" }, "openai: S3 PDF filename must end in .pdf"},
 		{"missing bucket", func(p *model.DocumentPart) { p.URI = "s3:///drawing.pdf" }, "openai: S3 document uri requires a bucket and object key"},
 		{"missing key", func(p *model.DocumentPart) { p.URI = "s3://bucket/" }, "openai: S3 document uri requires a bucket and object key"},
 		{"opaque", func(p *model.DocumentPart) { p.URI = "s3:bucket/drawing.pdf" }, "openai: S3 document uri requires a bucket and object key"},

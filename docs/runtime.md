@@ -1094,9 +1094,9 @@ User `model.DocumentPart` inputs can reference a PDF in S3 on either Bedrock
 Responses constructor. For example, `Name: "drawing"`, `Format:
 model.DocumentFormatPDF`, and `URI: "s3://bucket/objects/drawing"` produce an
 `input_file` with that exact `file_url` and `filename: "drawing.pdf"`. The object
-key does not need a file extension. Names containing a dot must already end in
-`.pdf`; a name such as `drawing.txt` or `drawing.v2` is rejected. Other document
-formats are not accepted through this S3 route.
+key does not need a file extension. The adapter appends `.pdf` to a label
+unless it already ends in `.pdf`. For example, `drawing.v2` becomes
+`drawing.v2.pdf`. This S3 route accepts only the declared PDF format.
 
 S3 references require a bucket and object key. Credentials, ports, queries and
 fragments are rejected before inference, including when a later file in a mixed

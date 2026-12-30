@@ -518,9 +518,9 @@ includes reasoning.
 
 Bedrock Responses encodes user S3 PDF references through the existing
 `DocumentPart.URI` and native `input_file` fields. The configured provider route
-owns format, filename and URI validation before counting or inference. The
-adapter never downloads objects; the caller owns authorization and provider read
-permissions. Direct OpenAI inputs, native images and tool-result files keep their
+checks the format and URI and derives the PDF filename before counting or
+inference. The adapter never downloads objects. The caller owns authorization
+and provider read permissions. Direct OpenAI inputs, native images and tool-result files keep their
 existing contracts. See [S3 PDF inputs and counting](docs/runtime.md#openai-responses-on-amazon-bedrock).
 
 ### Planner thinking policy

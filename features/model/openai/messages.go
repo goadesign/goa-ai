@@ -327,11 +327,12 @@ func (c *provider) encodeDocumentContent(
 	if part.Cite {
 		return responses.ResponseInputContentUnionParam{}, errors.New("openai: document citations are not supported")
 	}
+	name, err := c.userDocumentFilename(part)
+	if err != nil {
+		return responses.ResponseInputContentUnionParam{}, err
+	}
 	file := &responses.ResponseInputFileParam{}
 	if part.URI != "" {
-		if err := c.validateDocumentURI(part); err != nil {
-			return responses.ResponseInputContentUnionParam{}, err
-		}
 		file.FileURL = param.NewOpt(part.URI)
 	} else {
 		payload, err := documentBytes(part)
@@ -340,7 +341,7 @@ func (c *provider) encodeDocumentContent(
 		}
 		file.FileData = param.NewOpt(base64.StdEncoding.EncodeToString(payload))
 	}
-	if name := documentFilename(part); name != "" {
+	if name != "" {
 		file.Filename = param.NewOpt(name)
 	}
 	return responses.ResponseInputContentUnionParam{OfInputFile: file}, nil
@@ -373,37 +374,41 @@ func documentFilename(part model.DocumentPart) string {
 	return name + "." + string(part.Format)
 }
 
-// validateDocumentURI permits S3 PDFs only on the configured Bedrock route.
-// The caller owns object authorization; this adapter never opens the location.
-func (c *provider) validateDocumentURI(part model.DocumentPart) error {
+// userDocumentFilename checks remote references and derives the filename for
+// Bedrock S3 PDFs from their declared format, even for labels like "spec.v2".
+func (c *provider) userDocumentFilename(part model.DocumentPart) (string, error) {
+	name := documentFilename(part)
+	if part.URI == "" {
+		return name, nil
+	}
 	parsed, err := url.Parse(part.URI)
 	if err != nil {
 		// Parse errors can retain both the full URI and private components.
-		return errors.New("openai: invalid document uri")
+		return "", errors.New("openai: invalid document uri")
 	}
 	switch parsed.Scheme {
 	case "http", "https", "data":
-		return nil
+		return name, nil
 	case "s3":
 		if !c.bedrock {
-			return errors.New("openai: S3 document inputs require Bedrock Responses")
+			return "", errors.New("openai: S3 document inputs require Bedrock Responses")
 		}
 		if part.Format != model.DocumentFormatPDF {
-			return errors.New("openai: S3 document inputs require PDF format")
+			return "", errors.New("openai: S3 document inputs require PDF format")
 		}
 		if parsed.Opaque != "" || parsed.Host == "" || parsed.Path == "" || parsed.Path == "/" {
-			return errors.New("openai: S3 document uri requires a bucket and object key")
+			return "", errors.New("openai: S3 document uri requires a bucket and object key")
 		}
 		if parsed.User != nil || parsed.Host != parsed.Hostname() || parsed.RawQuery != "" ||
 			parsed.ForceQuery || strings.Contains(part.URI, "#") {
-			return errors.New("openai: S3 document uri cannot include credentials, a port, a query or a fragment")
+			return "", errors.New("openai: S3 document uri cannot include credentials, a port, a query or a fragment")
 		}
-		if !strings.HasSuffix(documentFilename(part), ".pdf") {
-			return errors.New("openai: S3 PDF filename must end in .pdf")
+		if !strings.HasSuffix(name, ".pdf") {
+			name += ".pdf"
 		}
-		return nil
+		return name, nil
 	default:
-		return errors.New("openai: document uri scheme is not supported")
+		return "", errors.New("openai: document uri scheme is not supported")
 	}
 }
 
