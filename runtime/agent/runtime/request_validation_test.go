@@ -21,6 +21,7 @@ import (
 	"goa.design/goa-ai/runtime/agent/planner"
 	"goa.design/goa-ai/runtime/agent/rawjson"
 	"goa.design/goa-ai/runtime/agent/run"
+	"goa.design/goa-ai/runtime/agent/stream"
 	"goa.design/goa-ai/runtime/agent/telemetry"
 	"goa.design/goa-ai/runtime/agent/tools"
 )
@@ -229,7 +230,10 @@ func TestRequestValidationPreservesPublishedExplicitFailure(t *testing.T) {
 		return nil, rejected
 	}}
 	rt := newTestRuntimeWithPlanner("service.agent", pl)
-	rt.streamSubscriber = runtimeWithModelOutputSink(t, &recordingStreamSink{}).streamSubscriber
+	sink := &recordingStreamSink{}
+	rt.streamSubscriber = runtimeWithModelOutputSink(t, sink).streamSubscriber
+	_, sessionErr := createSessionForTest(t.Context(), rt.Store, "session-1")
+	require.NoError(t, sessionErr)
 	message := model.Message{Role: model.ConversationRoleAssistant, Parts: []model.Part{model.TextPart{Text: "Visible text."}}}
 	rt.models["test"] = mustTestModelClient(stubModelClient{stream: func(context.Context, *model.Request) (model.Streamer, error) {
 		return &chunkStreamer{
@@ -237,7 +241,17 @@ func TestRequestValidationPreservesPublishedExplicitFailure(t *testing.T) {
 			response: &model.Response{Content: []model.Message{message}, StopReason: "stop"},
 		}, nil
 	}})
-	out, err := rt.PlanStartActivity(t.Context(), seedTestPlanInput(t, rt, PlanActivityInput{AgentID: "service.agent"}, nil))
+	out, err := rt.PlanStartActivity(t.Context(), seedTestPlanInput(t, rt, PlanActivityInput{
+		AgentID: "service.agent", RunID: "run-1",
+		RunContext: run.Context{RunID: "run-1", SessionID: "session-1", TurnID: "turn-1"},
+	}, nil))
+	var published string
+	for _, event := range sink.snapshot() {
+		if reply, ok := event.(stream.AssistantReply); ok {
+			published += reply.Data.Text
+		}
+	}
+	require.Equal(t, "Visible text.", published)
 	require.NoError(t, err)
 	require.NotNil(t, out)
 	assert.Equal(t, "Visible text.", out.PublishedAssistantText)
