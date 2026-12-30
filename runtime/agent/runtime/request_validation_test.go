@@ -25,6 +25,11 @@ import (
 	"goa.design/goa-ai/runtime/agent/tools"
 )
 
+type requestMessageError struct {
+	cause   error
+	failure *run.Failure
+}
+
 func TestRequestValidationToolFailureStopsWorkflow(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -123,4 +128,94 @@ func TestValidateRequestPlanningFailure(t *testing.T) {
 			require.EqualError(t, validatePlanningFailure(&failure), "model request failure must be nonretryable without provider facts")
 		})
 	}
+}
+
+func TestRequestValidationExplicitFailureActivityPath(t *testing.T) {
+	failure := &run.Failure{
+		Message: "The query option is invalid.", DebugMessage: "private validation sentinel",
+		Kind: hooks.ErrorKindModelRequest,
+	}
+	explicit := &requestMessageError{cause: errors.New("private validation sentinel"), failure: failure}
+	rejected := fmt.Errorf("prepare query: %w", model.NewRequestValidationError(explicit))
+	for _, tc := range []struct {
+		name      string
+		cause     error
+		canceled  bool
+		wantValue bool
+	}{
+		{name: "explicit validation", cause: rejected, wantValue: true},
+		{name: "default validation", cause: model.NewRequestValidationError(errors.New("private validation sentinel"))},
+		{name: "nil explicit failure", cause: model.NewRequestValidationError(&requestMessageError{cause: errors.New("private validation sentinel")})},
+		{name: "ordinary explicit failure", cause: explicit},
+		{name: "ordinary error", cause: errors.New("private validation sentinel")},
+		{name: "provider owns failure", cause: model.NewProviderError("synthetic", "complete", 400,
+			model.ProviderErrorKindInvalidRequest, "invalid_request", "private provider sentinel", "", false, rejected)},
+		{name: "canceled context", cause: rejected, canceled: true},
+		{name: "cancellation", cause: context.Canceled},
+		{name: "deadline", cause: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			rt := newTestRuntimeWithPlanner("service.agent", &stubPlanner{
+				start: func(context.Context, *planner.PlanInput) (*planner.PlanResult, error) {
+					if tc.canceled {
+						cancel()
+					}
+					return nil, tc.cause
+				},
+			})
+			input := seedTestPlanInput(t, rt, PlanActivityInput{
+				AgentID: "service.agent", RunID: "validation-run",
+				RunContext: run.Context{RunID: "validation-run"},
+			}, nil)
+			out, err := rt.PlanStartActivity(ctx, input)
+			if !tc.wantValue {
+				require.Equal(t, tc.cause, err)
+				assert.Nil(t, out)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, out)
+			assert.Equal(t, failure, out.PlanningFailure)
+			assert.NotSame(t, failure, out.PlanningFailure)
+			assert.Empty(t, out.PublishedAssistantText)
+			assert.Nil(t, out.Result)
+			require.NoError(t, validatePlanningFailure(out.PlanningFailure))
+		})
+	}
+}
+
+func TestRequestValidationRejectsInvalidExplicitFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure run.Failure
+	}{
+		{name: "wrong kind", failure: run.Failure{Message: "safe", DebugMessage: "private", Kind: "internal"}},
+		{name: "retryable", failure: run.Failure{Message: "safe", DebugMessage: "private", Kind: hooks.ErrorKindModelRequest, Retryable: true}},
+		{name: "provider facts", failure: run.Failure{Message: "safe", DebugMessage: "private", Kind: hooks.ErrorKindModelRequest, Provider: "synthetic"}},
+		{name: "missing message", failure: run.Failure{DebugMessage: "private", Kind: hooks.ErrorKindModelRequest}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := newTestRuntimeWithPlanner("service.agent", &stubPlanner{
+				start: func(context.Context, *planner.PlanInput) (*planner.PlanResult, error) {
+					return nil, model.NewRequestValidationError(&requestMessageError{
+						cause: errors.New("private"), failure: &tc.failure,
+					})
+				},
+			})
+			out, err := rt.PlanStartActivity(t.Context(), seedTestPlanInput(t, rt, PlanActivityInput{AgentID: "service.agent"}, nil))
+			require.Error(t, err)
+			assert.Nil(t, out)
+			assert.NotContains(t, err.Error(), "private")
+		})
+	}
+}
+
+func (e *requestMessageError) Error() string {
+	return e.cause.Error()
+}
+
+func (e *requestMessageError) RunFailure() *run.Failure {
+	return e.failure
 }

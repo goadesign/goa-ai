@@ -755,9 +755,9 @@ type (
 		// successful activity result before recovering or terminating the run.
 		OutputContractFailure *OutputContractFailure `json:",omitempty"` //nolint:tagliatelle // Temporal payloads retain Go field names.
 
-		// PlanningFailure is present when model or planner execution failed after
-		// assistant text reached session subscribers. The workflow commits the
-		// published text before terminating with these standardized failure details.
+		// PlanningFailure preserves a failed planner's published text or explicit
+		// local request-failure details. The workflow stores the text and failure
+		// before terminating, even when no assistant text was published.
 		PlanningFailure *run.Failure `json:",omitempty"` //nolint:tagliatelle // Temporal payloads retain Go field names.
 
 		// ProviderFailure is a failed model invocation whose complete phase

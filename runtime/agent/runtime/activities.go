@@ -795,9 +795,9 @@ func (a *plannerActivityInvocation) acceptedOutput(
 }
 
 // failureOutput preserves the distinction between invalid output and an
-// execution failure. Once assistant text has been published, an ordinary
-// execution failure crosses as a successful activity value so the workflow can
-// commit that text before terminating with the original standardized failure.
+// execution failure. Published text and explicit local request-failure details
+// cross as successful activity values so the workflow can store them before
+// terminating. Other failures retain their activity error behavior.
 func (a *plannerActivityInvocation) failureOutput(ctx context.Context, err error) (*PlanActivityOutput, error) {
 	a.originalFailure = err
 	var outputErr *planner.OutputContractError
@@ -809,14 +809,25 @@ func (a *plannerActivityInvocation) failureOutput(ctx context.Context, err error
 			return a.providerFailureOutput(ctx, providerErr)
 		}
 	}
+	var failure *run.Failure
+	if ctx.Err() == nil && temporalerrors.IsRequestValidation(err) {
+		failure = errorevidence.RunFailure(err)
+		if failure != nil {
+			if failure.Kind != hooks.ErrorKindModelRequest {
+				return nil, errors.New("local request failure requires model_request kind")
+			}
+			if validationErr := validatePlanningFailure(failure); validationErr != nil {
+				return nil, validationErr
+			}
+		}
+	}
 	publishedText := a.invocations.publishedAssistantText()
-	if publishedText == "" && !a.invocations.hasFinalizedSummaryInvocation() {
+	if publishedText == "" && !a.invocations.hasFinalizedSummaryInvocation() && failure == nil {
 		return nil, err
 	}
 	if contextErr := ctx.Err(); contextErr != nil {
 		return nil, errors.Join(err, contextErr)
 	}
-	var failure *run.Failure
 	if temporalerrors.CancellationOnly(err) {
 		failure = &run.Failure{
 			Message:      "canceled",
@@ -825,7 +836,9 @@ func (a *plannerActivityInvocation) failureOutput(ctx context.Context, err error
 			Retryable:    false,
 		}
 	} else {
-		failure = hooks.RunFailureFromError(err)
+		if failure == nil {
+			failure = hooks.RunFailureFromError(err)
+		}
 		failure.DebugMessage = errorevidence.DiagnosticMessage(failure.DebugMessage)
 	}
 	failureEvents := newPlannerEvents(

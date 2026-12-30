@@ -444,6 +444,13 @@ Each turn of an agent workflow invokes the agent's `planner.Planner` implementat
    - `replan`: Removes the failed tool from the next turn's catalog so the model chooses an alternative tool.
    - `finish`: Strips domain tools (preserving only active pagination continuations) and forces the planner to synthesize a final response from the evidence gathered so far.
 
+A planner's known local request rejection can supply a safe message through
+`RunFailure() *run.Failure` under `model.NewRequestValidationError`. The activity
+returns those explicit details in its existing `PlanningFailure` result, even
+before assistant text is published. The workflow stores the failure before
+terminating. Default rejection messages and other error paths stay unchanged;
+see [local model-request rejections](docs/runtime.md#local-model-request-rejections).
+
 ### Non-Destructive Tool-Result Batch and Turn Compaction
 
 While each individual successful tool result is bounded to `64 KiB` in model-facing transcript state (`transcript.MaxToolResultContentBytes`) and stored untrimmed up to `1 MB` in chunked `ToolResultReceivedEvent` run-log records, large parallel tool batches can exceed run-log delta or model context budgets in aggregate. Goa-AI bounds aggregate successful `ToolResultPart.Content` payloads non-destructively through `runtime/agent/transcript`:
