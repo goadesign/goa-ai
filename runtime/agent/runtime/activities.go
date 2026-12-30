@@ -811,14 +811,9 @@ func (a *plannerActivityInvocation) failureOutput(ctx context.Context, err error
 	}
 	var failure *run.Failure
 	if ctx.Err() == nil && temporalerrors.IsRequestValidation(err) {
-		failure = errorevidence.RunFailure(err)
-		if failure != nil {
-			if failure.Kind != hooks.ErrorKindModelRequest {
-				return nil, errors.New("local request failure requires model_request kind")
-			}
-			if validationErr := validatePlanningFailure(failure); validationErr != nil {
-				return nil, validationErr
-			}
+		explicit := errorevidence.RunFailure(err)
+		if explicit != nil && explicit.Kind == hooks.ErrorKindModelRequest && validatePlanningFailure(explicit) == nil {
+			failure = explicit
 		}
 	}
 	publishedText := a.invocations.publishedAssistantText()

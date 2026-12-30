@@ -6016,8 +6016,11 @@ For this explicit planner rejection, the activity returns the existing
 published. The workflow saves the supplied failure before returning its terminal
 error. This applies to both `PlanStart` and `PlanResume`. It does not preserve
 custom messages in arbitrary tool errors, child-workflow error transport, or
-model gateway errors. Without a nonnil explicit failure, the default activity
-error and public summary remain unchanged. Provider failures, cancellation,
+model gateway errors. Without valid explicit details, the existing path remains:
+a rejection before published text returns its original activity error, while a
+failure after published text keeps the existing text-preserving result. Details
+with another kind, retry permission, provider facts, or missing required text do
+not opt into the new path. Provider failures, cancellation,
 deadlines, and ordinary errors retain their existing paths.
 
 This uses the existing activity-result shape and reader. Recorded activity

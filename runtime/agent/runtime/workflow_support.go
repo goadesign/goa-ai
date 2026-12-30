@@ -917,8 +917,7 @@ func (r *Runtime) runPlanActivityOnce(
 	return out, nil
 }
 
-// RunFailure returns the standardized failure that crossed the planner
-// activity boundary after text was published.
+// RunFailure returns the standardized failure saved by the planner activity.
 func (e *planningFailureError) RunFailure() *run.Failure {
 	failure := e.failure
 	return &failure

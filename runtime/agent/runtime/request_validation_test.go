@@ -186,7 +186,7 @@ func TestRequestValidationExplicitFailureActivityPath(t *testing.T) {
 	}
 }
 
-func TestRequestValidationRejectsInvalidExplicitFailure(t *testing.T) {
+func TestRequestValidationRetainsInvalidExplicitFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		failure run.Failure
@@ -195,21 +195,53 @@ func TestRequestValidationRejectsInvalidExplicitFailure(t *testing.T) {
 		{name: "retryable", failure: run.Failure{Message: "safe", DebugMessage: "private", Kind: hooks.ErrorKindModelRequest, Retryable: true}},
 		{name: "provider facts", failure: run.Failure{Message: "safe", DebugMessage: "private", Kind: hooks.ErrorKindModelRequest, Provider: "synthetic"}},
 		{name: "missing message", failure: run.Failure{DebugMessage: "private", Kind: hooks.ErrorKindModelRequest}},
+		{name: "missing diagnostic", failure: run.Failure{Message: "safe", Kind: hooks.ErrorKindModelRequest}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			rejected := model.NewRequestValidationError(&requestMessageError{
+				cause: errors.New("private"), failure: &tc.failure,
+			})
 			rt := newTestRuntimeWithPlanner("service.agent", &stubPlanner{
 				start: func(context.Context, *planner.PlanInput) (*planner.PlanResult, error) {
-					return nil, model.NewRequestValidationError(&requestMessageError{
-						cause: errors.New("private"), failure: &tc.failure,
-					})
+					return nil, rejected
 				},
 			})
 			out, err := rt.PlanStartActivity(t.Context(), seedTestPlanInput(t, rt, PlanActivityInput{AgentID: "service.agent"}, nil))
-			require.Error(t, err)
+			require.Same(t, rejected, err)
 			assert.Nil(t, out)
-			assert.NotContains(t, err.Error(), "private")
+			assert.True(t, temporalerrors.IsRequestValidation(err))
+			saved := temporalerrors.Wrap(err)
+			assert.True(t, temporalerrors.IsRequestValidation(saved))
+			assert.False(t, hooks.RunFailureFromError(saved).Retryable)
+			assert.Contains(t, saved.Error(), "private")
 		})
 	}
+}
+
+func TestRequestValidationPreservesPublishedExplicitFailure(t *testing.T) {
+	failure := &run.Failure{Message: "safe", DebugMessage: "private", Kind: "internal", Retryable: true}
+	rejected := model.NewRequestValidationError(&requestMessageError{cause: errors.New("private"), failure: failure})
+	pl := &stubPlanner{start: func(ctx context.Context, input *planner.PlanInput) (*planner.PlanResult, error) {
+		client, ok := input.Agent.PlannerModelClient("test")
+		require.True(t, ok)
+		_, err := client.Stream(ctx, &model.Request{Model: "synthetic"})
+		require.NoError(t, err)
+		return nil, rejected
+	}}
+	rt := newTestRuntimeWithPlanner("service.agent", pl)
+	rt.streamSubscriber = runtimeWithModelOutputSink(t, &recordingStreamSink{}).streamSubscriber
+	message := model.Message{Role: model.ConversationRoleAssistant, Parts: []model.Part{model.TextPart{Text: "Visible text."}}}
+	rt.models["test"] = mustTestModelClient(stubModelClient{stream: func(context.Context, *model.Request) (model.Streamer, error) {
+		return &chunkStreamer{
+			chunks:   []model.Chunk{model.TextChunk{Message: message}, model.StopChunk{Reason: "stop"}},
+			response: &model.Response{Content: []model.Message{message}, StopReason: "stop"},
+		}, nil
+	}})
+	out, err := rt.PlanStartActivity(t.Context(), seedTestPlanInput(t, rt, PlanActivityInput{AgentID: "service.agent"}, nil))
+	require.NoError(t, err)
+	require.NotNil(t, out)
+	assert.Equal(t, "Visible text.", out.PublishedAssistantText)
+	assert.Equal(t, failure, out.PlanningFailure)
 }
 
 func (e *requestMessageError) Error() string {
