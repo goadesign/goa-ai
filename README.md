@@ -381,7 +381,9 @@ yours. See the [coding-agent workflow](https://goa.design/docs/ai-development/).
 
 Choose model adapters for OpenAI, Anthropic, Amazon Bedrock, Google Vertex AI,
 or a model gateway. Support varies by model and API. Model adapters validate
-replies and preserve the information needed for follow-up turns.
+replies and preserve the information needed for follow-up turns. On Bedrock,
+the Anthropic Messages adapter supports native schema-constrained completions
+with Claude Sonnet 5 and Opus 5; the Converse adapter keeps its own model support.
 [Provider support](docs/runtime.md#model-clients) ·
 [Response validation and replay](DESIGN.md#provider-stream-integrity-contract)
 

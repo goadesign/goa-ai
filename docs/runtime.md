@@ -1264,25 +1264,26 @@ and the effective tool choice, including a private structured-output tool
 when needed. See the [AWS tool-use contract](https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-anthropic-claude-messages-tool-use.html).
 
 The direct Anthropic Messages adapter uses native structured output on Claude
-Sonnet, Opus, and Haiku 4.5 or later. On Bedrock, Claude 4.6 uses one private
-forced tool with `strict: true`, so Converse and Runtime `CountTokens` receive
-the same provider-enforced schema. Claude 4.5 uses Bedrock's native JSON Schema
-output format. When Bedrock cannot enforce the requested schema for the
-selected Claude model and transport, the adapter returns
-`model.ErrStructuredOutputUnsupported` before inference.
-`bedrock.NewAnthropic` likewise accepts only native structured output that its
-Bedrock Messages endpoint can enforce. Sonnet 5 and Opus 5 are rejected instead
-of being converted to ordinary non-strict tools. Counting applies to the same
-accepted request or returns the same unsupported error.
+Sonnet, Opus, and Haiku 4.5 or later. Bedrock capabilities depend on the transport:
 
-Applications that previously used generated `Completion` helpers with Sonnet 5
-or Opus 5 on Bedrock must choose one of two explicit contracts. Use a Bedrock
-model that supports provider-enforced structured output when a single typed
-completion is required. If the model must remain Sonnet 5 or Opus 5, define an
-ordinary typed tool and run it through an agent so malformed arguments use the
-runtime's bounded correction flow. Do not catch the unsupported error and
-silently select another model; the caller's selected model is part of the
-request contract.
+- `bedrock.NewAnthropic` sends native `output_config.format` for Sonnet 5 and
+  Opus 5, as well as the supported Claude 4.5 and 4.6 models. Counting sends the
+  same output schema with the foundation model ID. Sonnet and Opus 5 minor
+  versions, such as 5.5, and other unverified generations remain unsupported.
+- Bedrock Converse uses one private forced tool with `strict: true` on Claude
+  4.6, so Converse and Runtime `CountTokens` receive the same provider-enforced
+  schema. Claude 4.5 uses Bedrock's native JSON Schema output format. Sonnet 5
+  and Opus 5 structured output remain unsupported through Converse.
+
+Unsupported model and transport combinations return
+`model.ErrStructuredOutputUnsupported` before inference or delegated counting.
+The adapter never converts a strict output contract to an ordinary non-strict
+tool. For a typed completion, choose a model and transport that enforce its
+schema. To use an ordinary tool contract instead, explicitly call
+`tooloutput.Run` with a generated completion spec; malformed arguments use its
+bounded correction flow. Do not catch the unsupported error and silently
+select another model; the caller's selected model is part of the request
+contract.
 
 Bedrock may omit tool-input delta events when a model selects a tool without
 supplying any arguments. The streaming adapter emits the canonical `{}` payload
@@ -7070,11 +7071,11 @@ trigger budget from the exact-retention budget:
   tool in Runtime counting and Converse instead. Provider validation errors
   remain errors; the adapter never parses an error message into a fabricated
   count.
-- `bedrock.NewAnthropic` also resolves structured output before counting.
-  Sonnet 5 and Opus 5 structured-output requests fail before `InvokeModel` or
-  Mantle because neither endpoint can enforce that contract. Models that keep
-  native `output_config.format` require a counter endpoint that accepts that
-  same native field.
+- `bedrock.NewAnthropic` resolves structured output before counting. Supported
+  Messages models, including Sonnet 5 and Opus 5, retain native
+  `output_config.format` when counting through the configured Anthropic counter.
+  The counter endpoint must accept that same native field. Unverified models
+  fail before either `InvokeModel` or delegated counting.
 
 ### Exact retention and summary coverage
 
