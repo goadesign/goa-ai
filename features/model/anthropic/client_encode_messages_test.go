@@ -413,6 +413,8 @@ func TestEncodeMessagesUserDocuments(t *testing.T) {
 			model.DocumentPart{Name: "manual", Format: model.DocumentFormatPDF, Bytes: []byte{1, 2}},
 			model.ImagePart{Format: model.ImageFormatPNG, Bytes: []byte("photo")},
 			model.DocumentPart{Name: "notes", Format: model.DocumentFormatTXT, Bytes: []byte("notes")},
+			model.CacheCheckpointPart{},
+			model.TextPart{Text: "Question"},
 		},
 	}}}
 	_, err = client.CountTokens(t.Context(), req)
@@ -428,13 +430,51 @@ func TestEncodeMessagesUserDocuments(t *testing.T) {
 	require.NoError(t, stream.Close())
 	require.Equal(t, messages, stub.lastParams.Messages)
 	blocks := messages[0].Content
-	require.Len(t, blocks, 4)
+	require.Len(t, blocks, 5)
+	for i, block := range blocks {
+		// Only the document before the checkpoint ends the cached prefix.
+		require.Equal(t, i == 3, block.GetCacheControl().Type == "ephemeral", "block %d", i)
+	}
 	require.Equal(t, "Compare", blocks[0].OfText.Text)
+	require.Equal(t, "Question", blocks[4].OfText.Text)
 	require.Equal(t, "manual", blocks[1].OfDocument.Title.Value)
 	require.Equal(t, "notes", blocks[3].OfDocument.Title.Value)
 	require.Equal(t, "AQI=", blocks[1].OfDocument.Source.OfBase64.Data)
 	require.NotNil(t, blocks[2].OfImage)
 	require.Equal(t, "notes", blocks[3].OfDocument.Source.OfText.Data)
+}
+
+func TestEncodeMessagesCacheCheckpointPlacement(t *testing.T) {
+	t.Parallel()
+	text := model.TextPart{Text: "Read"}
+	for _, test := range []struct {
+		name    string
+		role    model.ConversationRole
+		before  []model.Part
+		wantErr string
+	}{
+		{"text", model.ConversationRoleUser, []model.Part{text}, ""},
+		{"PDF", model.ConversationRoleUser, []model.Part{model.DocumentPart{Format: model.DocumentFormatPDF, Bytes: []byte{1}}}, ""},
+		{"image", model.ConversationRoleUser, []model.Part{model.ImagePart{Format: model.ImageFormatPNG, Bytes: []byte{1}}}, ""},
+		{"tool result", model.ConversationRoleUser, []model.Part{model.ToolResultPart{ToolUseID: "t1", Content: "found"}}, ""},
+		{"nothing before", model.ConversationRoleUser, nil, "anthropic: cache checkpoint must follow content in the same user message"},
+		{"assistant", model.ConversationRoleAssistant, []model.Part{text}, "anthropic: unsupported assistant message part model.CacheCheckpointPart"},
+		{"system", model.ConversationRoleSystem, []model.Part{text}, "anthropic: unsupported system message part model.CacheCheckpointPart"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			messages, _, err := encodeMessages([]*model.Message{{
+				Role:  test.role,
+				Parts: append(test.before, model.CacheCheckpointPart{}),
+			}}, nil, false)
+			if test.wantErr != "" {
+				require.EqualError(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, messages[0].Content, 1)
+			require.Equal(t, sdk.NewCacheControlEphemeralParam(), *messages[0].Content[0].GetCacheControl())
+		})
+	}
 }
 
 func TestEncodeMessagesRejectsUnsupportedDocuments(t *testing.T) {

@@ -657,6 +657,14 @@ func encodeMessages(msgs []*model.Message, nameMap map[string]string, cacheAfter
 				blocks = append(blocks, image)
 				continue
 			}
+			if _, ok := part.(model.CacheCheckpointPart); ok && m.Role == model.ConversationRoleUser {
+				// Claude has no checkpoint block. The marker goes on the last block to cache.
+				if len(blocks) == 0 {
+					return nil, nil, errors.New("anthropic: cache checkpoint must follow content in the same user message")
+				}
+				*blocks[len(blocks)-1].GetCacheControl() = sdk.NewCacheControlEphemeralParam()
+				continue
+			}
 			if _, ok := part.(model.CitationsPart); ok {
 				return nil, nil, errors.New("anthropic: replaying canonical citations is not supported")
 			}

@@ -1,6 +1,6 @@
 // Package model bounds model requests before the framework copies any caller-
-// supplied bytes. The validated client uses one request-wide byte and value
-// budget across messages, media, tool contracts, and structured output.
+// supplied bytes. Messages, tool contracts, and structured output share one
+// request-wide byte and value budget. Image and document bytes share another.
 package model
 
 import (
@@ -14,8 +14,8 @@ func preflightRequest(request *Request) error {
 	return preflightRequestWithWalk(request, &dynamicValueWalk{})
 }
 
-// preflightRequestWithWalk also exposes the existing aggregate charge to image
-// expansion, so replacing descriptors cannot create a second input allowance.
+// preflightRequestWithWalk also exposes the aggregate charges to image
+// expansion, so images read later share the media limit with inline media.
 func preflightRequestWithWalk(request *Request, walk *dynamicValueWalk) error {
 	if request == nil {
 		return fmt.Errorf("model request is required")
@@ -216,7 +216,7 @@ func preflightRequestPart(part Part, walk *dynamicValueWalk) error {
 		if err := chargeString(walk, string(actual.Format)); err != nil {
 			return err
 		}
-		return walk.addBytes(len(actual.Bytes))
+		return walk.addMediaBytes(len(actual.Bytes))
 	case ImageSourcePart:
 		if err := chargeString(walk, actual.SourceKind); err != nil {
 			return err
@@ -283,7 +283,7 @@ func preflightDocumentPart(part DocumentPart, walk *dynamicValueWalk) error {
 			return fmt.Errorf("%s: %w", field.label, err)
 		}
 	}
-	if err := walk.addBytes(len(part.Bytes)); err != nil {
+	if err := walk.addMediaBytes(len(part.Bytes)); err != nil {
 		return err
 	}
 	if err := walk.checkChildren(len(part.Chunks)); err != nil {

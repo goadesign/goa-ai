@@ -206,12 +206,10 @@ func TestImageSourceAllowanceChargesEveryOccurrenceAndFixedInput(t *testing.T) {
 	request := &Request{Model: "fixture", Messages: []*Message{{Role: ConversationRoleUser, Parts: []Part{
 		TextPart{Text: "fixed"}, source, source, part,
 	}}}}
-	walk := &dynamicValueWalk{}
-	require.NoError(t, preflightRequestWithWalk(request, walk))
-	expected := int64(maxDynamicValueBytes - walk.bytes + 2*(len(source.SourceKind)+len(source.Data)))
+	expected := int64(maxInlineMediaBytes - len(part.Bytes))
 	_, err = client.CountTokens(ctx, request)
 	require.NoError(t, err)
-	assert.Equal(t, []int64{expected, expected - int64(len(part.Format)+len(part.Bytes))}, allowances)
+	assert.Equal(t, []int64{expected, expected - int64(len(part.Bytes))}, allowances)
 }
 
 func TestImageSourceErrorsAndCancellationDoNotBecomeCapacity(t *testing.T) {
@@ -272,14 +270,10 @@ func TestImageSourceCandidateCapacityIsCheckedBeforeOwnerRead(t *testing.T) {
 			imageBytes := len(image.Format) + len(image.Bytes)
 			source := ImageSourcePart{SourceKind: "fixture", Data: []byte(`{}`)}
 			request := &Request{Messages: []*Message{{Role: ConversationRoleUser, Parts: []Part{
-				source, source, TextPart{},
+				source, source,
+				// The document leaves room for one image and one spare byte.
+				DocumentPart{Name: "manual", Format: DocumentFormatPDF, Bytes: make([]byte, maxInlineMediaBytes-imageBytes-1)},
 			}}}}
-			walk := &dynamicValueWalk{}
-			require.NoError(t, preflightRequestWithWalk(request, walk))
-			// Derive pressure from the real canonical allowance: one image and
-			// one spare byte fit, while both small descriptors initially fit.
-			fixed := maxDynamicValueBytes - walk.bytes + 2*(len(source.SourceKind)+len(source.Data)) - imageBytes - 1
-			request.Messages[0].Parts[2] = TextPart{Text: strings.Repeat("x", fixed)}
 			ownerReads := 0
 			var allowances []int64
 			client, err = WithImageSourceResolver(client, func(_ context.Context, _ ImageSourcePart, remaining int64) (ImagePart, error) {
@@ -300,7 +294,7 @@ func TestImageSourceCandidateCapacityIsCheckedBeforeOwnerRead(t *testing.T) {
 				require.ErrorIs(t, err, ErrImageSourceCapacity)
 				assert.Equal(t, 1, ownerReads, "second known image is refused before owner I/O")
 			}
-			assert.Equal(t, []int64{int64(imageBytes + 1), 1}, allowances)
+			assert.Equal(t, []int64{int64(imageBytes + 1), int64(len(image.Format) + 1)}, allowances)
 			assert.Empty(t, provider.requests)
 			assert.Equal(t, source, request.Messages[0].Parts[0])
 			assert.Equal(t, source, request.Messages[0].Parts[1])

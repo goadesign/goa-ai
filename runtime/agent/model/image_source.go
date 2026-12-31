@@ -1,6 +1,6 @@
 // Package model replaces retained image descriptors only for concrete count or
 // inference requests. It preserves the caller's saved messages and charges every
-// returned image occurrence to the existing request-wide allocation allowance.
+// returned image occurrence to the request-wide inline media allowance.
 package model
 
 import (
@@ -105,7 +105,7 @@ func resolveImageSources(ctx context.Context, request *Request, resolve ImageSou
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			remaining := maxDynamicValueBytes - walk.bytes
+			remaining := maxInlineMediaBytes - walk.mediaBytes
 			if remaining <= 0 {
 				return ErrImageSourceCapacity
 			}
@@ -127,7 +127,7 @@ func resolveImageSources(ctx context.Context, request *Request, resolve ImageSou
 			if err := chargeString(walk, string(image.Format)); err != nil {
 				return err
 			}
-			if err := walk.addBytes(len(image.Bytes)); err != nil {
+			if err := walk.addMediaBytes(len(image.Bytes)); err != nil {
 				return err
 			}
 			image.Bytes = slices.Clone(image.Bytes)

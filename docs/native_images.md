@@ -142,12 +142,13 @@ counter remains `Exact=false`; expansion does not make it exact.
 ## Candidate and total work
 
 Expansion uses the existing model canonical-request byte and visit checks. Call
-that byte allowance `P`. Preflight runs before cloning oversized input or invoking
-the reader. All fixed text, native media, metadata, schemas and settings are
-charged first. Descriptor charges are replaced by actual format and image bytes.
-Repeated occurrences are charged repeatedly. Each reader call gets the remaining
-allowance; violating that allowance is a reader contract error, not a capacity
-signal.
+the inline media byte allowance `P`. Preflight runs before cloning oversized input
+or invoking the reader. Native images and documents are charged to `P` first.
+Text, metadata, schemas and settings have a separate allowance, where each
+descriptor charge is replaced by the image's format name. Image bytes are charged
+to `P`, and repeated occurrences are charged repeatedly. Each reader call gets
+what remains of `P`; violating that allowance is a reader contract error, not a
+capacity signal.
 
 Reads are serial and uncached within a preparation. A candidate holds at most its
 admitted native input; Compress does not retain an expanded list of candidates.

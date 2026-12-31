@@ -257,10 +257,10 @@ func TestCompressEvidenceCancellation(t *testing.T) {
 }
 
 func TestCompressEvidencePreservesRequestWideByteFailure(t *testing.T) {
-	// Each source image fits the model client's existing per-request byte
-	// budget on its own. Together they exceed it; source grouping must not
+	// Each source image fits the model client's 24 MiB per-request media
+	// limit on its own. Together they exceed it; source grouping must not
 	// turn that request-wide rejection into permission to drop an image.
-	image := model.ImagePart{Format: "png", Bytes: []byte(strings.Repeat("x", 9<<20))}
+	image := model.ImagePart{Format: "png", Bytes: []byte(strings.Repeat("x", 13<<20))}
 	oneImageProvider := evidenceSummaryProvider(model.TextPart{Text: "Accepted"})
 	_, err := historyTestClient(t, oneImageProvider).Complete(t.Context(), &model.Request{Messages: []*model.Message{{Role: model.ConversationRoleUser, Parts: []model.Part{image}}}})
 	require.NoError(t, err)
