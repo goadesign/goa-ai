@@ -191,8 +191,7 @@ func validatejsonPreparationDecisionTransport(value *jsonPreparationDecisionTran
 }
 
 // jsonPreparationProceedTransport stores JSON fields until they have been validated.
-type jsonPreparationProceedTransport struct {
-}
+type jsonPreparationProceedTransport struct{}
 
 // validatejsonPreparationProceedTransport checks decoded JSON before it becomes a service value.
 func validatejsonPreparationProceedTransport(value *jsonPreparationProceedTransport) (err error) {
@@ -317,8 +316,7 @@ func validatejsonServiceToolSubjectTransport(value *jsonServiceToolSubjectTransp
 }
 
 // jsonStartedExecutionTransport stores JSON fields until they have been validated.
-type jsonStartedExecutionTransport struct {
-}
+type jsonStartedExecutionTransport struct{}
 
 // validatejsonStartedExecutionTransport checks decoded JSON before it becomes a service value.
 func validatejsonStartedExecutionTransport(value *jsonStartedExecutionTransport) (err error) {

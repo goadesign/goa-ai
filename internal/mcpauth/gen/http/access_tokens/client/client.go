@@ -83,6 +83,17 @@ type Client struct {
 	// routes whose path is "/". The prefix is escaped once, so "%2F" is sent as
 	// "%252F". An empty BasePath or "/" leaves request paths unchanged.
 	BasePath string
+	// ResponseErrorDecoder decodes a response the generated decoder does not
+	// recognize, such as a validation error written with a custom formatter.
+	// It runs only for a response matched by no generated status or goa-error
+	// case, where the decoder would otherwise return goahttp.ErrInvalidResponse.
+	// A status code with a single declared error dispatches straight to that
+	// error without checking goa-error. A nil hook, or a hook that returns a
+	// nil error, keeps the fallback. The hook receives a copy of the response
+	// whose body it can read; the original body stays owned by the decoder.
+	// Like RestoreResponseBody, it is read when an endpoint closure is built
+	// (for example c.Read()), so set it before calling the endpoint constructors.
+	ResponseErrorDecoder func(*http.Response) error
 
 	scheme  string
 	host    string
@@ -129,7 +140,7 @@ func NewClient(
 func (c *Client) Code() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeCodeRequest(c.encoder)
-		decodeResponse = DecodeCodeResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeCodeResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildCodeRequest(ctx, v)
@@ -153,7 +164,7 @@ func (c *Client) Code() goa.Endpoint {
 func (c *Client) Refresh() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeRefreshRequest(c.encoder)
-		decodeResponse = DecodeRefreshResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeRefreshResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildRefreshRequest(ctx, v)
@@ -177,7 +188,7 @@ func (c *Client) Refresh() goa.Endpoint {
 func (c *Client) Redeem() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeRedeemRequest(c.encoder)
-		decodeResponse = DecodeRedeemResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeRedeemResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildRedeemRequest(ctx, v)
@@ -201,7 +212,7 @@ func (c *Client) Redeem() goa.Endpoint {
 func (c *Client) Basic() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeBasicRequest(c.encoder)
-		decodeResponse = DecodeBasicResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeBasicResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildBasicRequest(ctx, v)
@@ -225,7 +236,7 @@ func (c *Client) Basic() goa.Endpoint {
 func (c *Client) BasicCode() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeBasicCodeRequest(c.encoder)
-		decodeResponse = DecodeBasicCodeResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeBasicCodeResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildBasicCodeRequest(ctx, v)
@@ -249,7 +260,7 @@ func (c *Client) BasicCode() goa.Endpoint {
 func (c *Client) BasicRefresh() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeBasicRefreshRequest(c.encoder)
-		decodeResponse = DecodeBasicRefreshResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeBasicRefreshResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildBasicRefreshRequest(ctx, v)
@@ -273,7 +284,7 @@ func (c *Client) BasicRefresh() goa.Endpoint {
 func (c *Client) BasicRedeem() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeBasicRedeemRequest(c.encoder)
-		decodeResponse = DecodeBasicRedeemResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeBasicRedeemResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildBasicRedeemRequest(ctx, v)
@@ -297,7 +308,7 @@ func (c *Client) BasicRedeem() goa.Endpoint {
 func (c *Client) Secret() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSecretRequest(c.encoder)
-		decodeResponse = DecodeSecretResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSecretResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSecretRequest(ctx, v)
@@ -321,7 +332,7 @@ func (c *Client) Secret() goa.Endpoint {
 func (c *Client) SecretCode() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSecretCodeRequest(c.encoder)
-		decodeResponse = DecodeSecretCodeResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSecretCodeResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSecretCodeRequest(ctx, v)
@@ -345,7 +356,7 @@ func (c *Client) SecretCode() goa.Endpoint {
 func (c *Client) SecretRefresh() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSecretRefreshRequest(c.encoder)
-		decodeResponse = DecodeSecretRefreshResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSecretRefreshResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSecretRefreshRequest(ctx, v)
@@ -369,7 +380,7 @@ func (c *Client) SecretRefresh() goa.Endpoint {
 func (c *Client) SecretRedeem() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSecretRedeemRequest(c.encoder)
-		decodeResponse = DecodeSecretRedeemResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSecretRedeemResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSecretRedeemRequest(ctx, v)
@@ -393,7 +404,7 @@ func (c *Client) SecretRedeem() goa.Endpoint {
 func (c *Client) Assertion() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeAssertionRequest(c.encoder)
-		decodeResponse = DecodeAssertionResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeAssertionResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildAssertionRequest(ctx, v)
@@ -417,7 +428,7 @@ func (c *Client) Assertion() goa.Endpoint {
 func (c *Client) SignedCode() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSignedCodeRequest(c.encoder)
-		decodeResponse = DecodeSignedCodeResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSignedCodeResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSignedCodeRequest(ctx, v)
@@ -441,7 +452,7 @@ func (c *Client) SignedCode() goa.Endpoint {
 func (c *Client) SignedRefresh() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSignedRefreshRequest(c.encoder)
-		decodeResponse = DecodeSignedRefreshResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSignedRefreshResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSignedRefreshRequest(ctx, v)
@@ -465,7 +476,7 @@ func (c *Client) SignedRefresh() goa.Endpoint {
 func (c *Client) SignedRedeem() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSignedRedeemRequest(c.encoder)
-		decodeResponse = DecodeSignedRedeemResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSignedRedeemResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSignedRedeemRequest(ctx, v)

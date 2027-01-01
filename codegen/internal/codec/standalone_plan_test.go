@@ -261,6 +261,47 @@ func TestStandaloneOriginalValidatorsKeepOccurrenceConstraints(t *testing.T) {
 	assert.Contains(t, stricterChecks[0].Validation, "len(value) > 2")
 }
 
+// Goa plans no original checks for a nested result when its selected view hides
+// every constrained field. The codec must not write an empty helper for it.
+func TestStandaloneOriginalValidatorFollowsSelectedView(t *testing.T) {
+	minimum := 1
+	visible := &expr.NamedAttributeExpr{Name: "visible", Attribute: &expr.AttributeExpr{Type: expr.String}}
+	hidden := &expr.NamedAttributeExpr{Name: "hidden", Attribute: &expr.AttributeExpr{
+		Type: expr.String, Validation: &expr.ValidationExpr{MinLength: &minimum},
+	}}
+	record := &expr.ResultTypeExpr{
+		UserTypeExpr: standaloneTestType("Record", &expr.Object{visible, hidden}),
+		Identifier:   "application/vnd.example.record",
+	}
+	record.Views = []*expr.ViewExpr{
+		{Name: expr.DefaultView, Parent: record, AttributeExpr: &expr.AttributeExpr{Type: &expr.Object{visible, hidden}}},
+		{Name: "summary", Parent: record, AttributeExpr: &expr.AttributeExpr{Type: &expr.Object{visible}}},
+	}
+	for _, test := range []struct {
+		view string
+		want []string
+	}{
+		{"summary", []string{}},
+		{expr.DefaultView, []string{"validateHolderOriginal", "validateRecordOriginal"}},
+	} {
+		t.Run(test.view, func(t *testing.T) {
+			holder := standaloneTestType("Holder", &expr.Object{{Name: "record", Attribute: &expr.AttributeExpr{
+				Type: record, Meta: expr.MetaExpr{expr.ViewMetaKey: {test.view}},
+			}}})
+			generation, owner, plan := standaloneTestPlan(t, holder)
+			value := addStandaloneTestValue(t, generation, owner, plan, holder)
+			renderStandaloneTestPlan(t, generation, owner, plan)
+			checks, err := value.originalValidationData()
+			require.NoError(t, err)
+			names := make([]string, 0, len(checks))
+			for _, check := range checks {
+				names = append(names, check.Name)
+			}
+			assert.Equal(t, test.want, names)
+		})
+	}
+}
+
 func standaloneTestType(name string, dataType expr.DataType) *expr.UserTypeExpr {
 	return &expr.UserTypeExpr{TypeName: name, UID: "standalone-test:" + name, AttributeExpr: &expr.AttributeExpr{Type: dataType}}
 }

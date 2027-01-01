@@ -477,7 +477,7 @@ func NewSamlPayload(body *SamlRequestBody) *identitygrants.SamlPayload {
 
 // NewBasicExchangePayload builds a identity_grants service basic_exchange
 // endpoint payload.
-func NewBasicExchangePayload(body *BasicExchangeRequestBody, client_id string, client_secret string) *identitygrants.BasicExchangePayload {
+func NewBasicExchangePayload(body *BasicExchangeRequestBody, clientID string, clientSecret string) *identitygrants.BasicExchangePayload {
 	v := &identitygrants.BasicExchangePayload{
 		SubjectToken:     *body.SubjectToken,
 		Audience:         *body.Audience,
@@ -497,15 +497,15 @@ func NewBasicExchangePayload(body *BasicExchangeRequestBody, client_id string, c
 	if body.RequestedTokenType == nil {
 		v.RequestedTokenType = "urn:ietf:params:oauth:token-type:id-jag"
 	}
-	v.ClientID = client_id
-	v.ClientSecret = client_secret
+	v.ClientID = clientID
+	v.ClientSecret = clientSecret
 
 	return v
 }
 
 // NewBasicSamlPayload builds a identity_grants service basic_saml endpoint
 // payload.
-func NewBasicSamlPayload(body *BasicSamlRequestBody, client_id string, client_secret string) *identitygrants.BasicSamlPayload {
+func NewBasicSamlPayload(body *BasicSamlRequestBody, clientID string, clientSecret string) *identitygrants.BasicSamlPayload {
 	v := &identitygrants.BasicSamlPayload{
 		SubjectToken: *body.SubjectToken,
 	}
@@ -533,8 +533,8 @@ func NewBasicSamlPayload(body *BasicSamlRequestBody, client_id string, client_se
 	if body.RequestedTokenType == nil {
 		v.RequestedTokenType = "urn:ietf:params:oauth:token-type:refresh_token"
 	}
-	v.ClientID = client_id
-	v.ClientSecret = client_secret
+	v.ClientID = clientID
+	v.ClientSecret = clientSecret
 
 	return v
 }

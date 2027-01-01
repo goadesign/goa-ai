@@ -8,5 +8,4 @@
 package runterminal
 
 // No saved stop prevents this bound invocation from preparing provider input.
-type PreparationProceed struct {
-}
+type PreparationProceed struct{}

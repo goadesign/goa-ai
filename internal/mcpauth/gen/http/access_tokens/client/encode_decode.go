@@ -90,6 +90,14 @@ func EncodeCodeRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.R
 // access_tokens code endpoint. restoreBody controls whether the response body
 // should be restored after having been read.
 func DecodeCodeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeCodeResponse(decoder, restoreBody, nil)
+}
+
+// decodeCodeResponse decodes a response like DecodeCodeResponse and calls
+// responseErrorDecoder for a response no generated case recognizes. A nil
+// responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeCodeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -129,6 +137,13 @@ func DecodeCodeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBod
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "code", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "code", resp.StatusCode, string(body))
 		}
@@ -196,6 +211,14 @@ func EncodeRefreshRequest(encoder func(*http.Request) goahttp.Encoder) func(*htt
 // access_tokens refresh endpoint. restoreBody controls whether the response
 // body should be restored after having been read.
 func DecodeRefreshResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeRefreshResponse(decoder, restoreBody, nil)
+}
+
+// decodeRefreshResponse decodes a response like DecodeRefreshResponse and
+// calls responseErrorDecoder for a response no generated case recognizes. A
+// nil responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeRefreshResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -235,6 +258,13 @@ func DecodeRefreshResponse(decoder func(*http.Response) goahttp.Decoder, restore
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "refresh", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "refresh", resp.StatusCode, string(body))
 		}
@@ -306,6 +336,14 @@ func EncodeRedeemRequest(encoder func(*http.Request) goahttp.Encoder) func(*http
 // access_tokens redeem endpoint. restoreBody controls whether the response
 // body should be restored after having been read.
 func DecodeRedeemResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeRedeemResponse(decoder, restoreBody, nil)
+}
+
+// decodeRedeemResponse decodes a response like DecodeRedeemResponse and calls
+// responseErrorDecoder for a response no generated case recognizes. A nil
+// responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeRedeemResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -345,6 +383,13 @@ func DecodeRedeemResponse(decoder func(*http.Response) goahttp.Decoder, restoreB
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "redeem", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "redeem", resp.StatusCode, string(body))
 		}
@@ -409,6 +454,14 @@ func EncodeBasicRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.
 // access_tokens basic endpoint. restoreBody controls whether the response body
 // should be restored after having been read.
 func DecodeBasicResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeBasicResponse(decoder, restoreBody, nil)
+}
+
+// decodeBasicResponse decodes a response like DecodeBasicResponse and calls
+// responseErrorDecoder for a response no generated case recognizes. A nil
+// responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeBasicResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -448,6 +501,13 @@ func DecodeBasicResponse(decoder func(*http.Response) goahttp.Decoder, restoreBo
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "basic", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "basic", resp.StatusCode, string(body))
 		}
@@ -520,6 +580,14 @@ func EncodeBasicCodeRequest(encoder func(*http.Request) goahttp.Encoder) func(*h
 // access_tokens basic_code endpoint. restoreBody controls whether the response
 // body should be restored after having been read.
 func DecodeBasicCodeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeBasicCodeResponse(decoder, restoreBody, nil)
+}
+
+// decodeBasicCodeResponse decodes a response like DecodeBasicCodeResponse and
+// calls responseErrorDecoder for a response no generated case recognizes. A
+// nil responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeBasicCodeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -559,6 +627,13 @@ func DecodeBasicCodeResponse(decoder func(*http.Response) goahttp.Decoder, resto
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "basic_code", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "basic_code", resp.StatusCode, string(body))
 		}
@@ -623,6 +698,14 @@ func EncodeBasicRefreshRequest(encoder func(*http.Request) goahttp.Encoder) func
 // access_tokens basic_refresh endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeBasicRefreshResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeBasicRefreshResponse(decoder, restoreBody, nil)
+}
+
+// decodeBasicRefreshResponse decodes a response like
+// DecodeBasicRefreshResponse and calls responseErrorDecoder for a response no
+// generated case recognizes. A nil responseErrorDecoder, or one that returns a
+// nil error, keeps the invalid response fallback.
+func decodeBasicRefreshResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -662,6 +745,13 @@ func DecodeBasicRefreshResponse(decoder func(*http.Response) goahttp.Decoder, re
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "basic_refresh", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "basic_refresh", resp.StatusCode, string(body))
 		}
@@ -730,6 +820,14 @@ func EncodeBasicRedeemRequest(encoder func(*http.Request) goahttp.Encoder) func(
 // access_tokens basic_redeem endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeBasicRedeemResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeBasicRedeemResponse(decoder, restoreBody, nil)
+}
+
+// decodeBasicRedeemResponse decodes a response like DecodeBasicRedeemResponse
+// and calls responseErrorDecoder for a response no generated case recognizes.
+// A nil responseErrorDecoder, or one that returns a nil error, keeps the
+// invalid response fallback.
+func decodeBasicRedeemResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -769,6 +867,13 @@ func DecodeBasicRedeemResponse(decoder func(*http.Response) goahttp.Decoder, res
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "basic_redeem", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "basic_redeem", resp.StatusCode, string(body))
 		}
@@ -840,6 +945,14 @@ func EncodeSecretRequest(encoder func(*http.Request) goahttp.Encoder) func(*http
 // access_tokens secret endpoint. restoreBody controls whether the response
 // body should be restored after having been read.
 func DecodeSecretResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSecretResponse(decoder, restoreBody, nil)
+}
+
+// decodeSecretResponse decodes a response like DecodeSecretResponse and calls
+// responseErrorDecoder for a response no generated case recognizes. A nil
+// responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeSecretResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -879,6 +992,13 @@ func DecodeSecretResponse(decoder func(*http.Response) goahttp.Decoder, restoreB
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "secret", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "secret", resp.StatusCode, string(body))
 		}
@@ -958,6 +1078,14 @@ func EncodeSecretCodeRequest(encoder func(*http.Request) goahttp.Encoder) func(*
 // access_tokens secret_code endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeSecretCodeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSecretCodeResponse(decoder, restoreBody, nil)
+}
+
+// decodeSecretCodeResponse decodes a response like DecodeSecretCodeResponse
+// and calls responseErrorDecoder for a response no generated case recognizes.
+// A nil responseErrorDecoder, or one that returns a nil error, keeps the
+// invalid response fallback.
+func decodeSecretCodeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -997,6 +1125,13 @@ func DecodeSecretCodeResponse(decoder func(*http.Response) goahttp.Decoder, rest
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "secret_code", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "secret_code", resp.StatusCode, string(body))
 		}
@@ -1068,6 +1203,14 @@ func EncodeSecretRefreshRequest(encoder func(*http.Request) goahttp.Encoder) fun
 // access_tokens secret_refresh endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeSecretRefreshResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSecretRefreshResponse(decoder, restoreBody, nil)
+}
+
+// decodeSecretRefreshResponse decodes a response like
+// DecodeSecretRefreshResponse and calls responseErrorDecoder for a response no
+// generated case recognizes. A nil responseErrorDecoder, or one that returns a
+// nil error, keeps the invalid response fallback.
+func decodeSecretRefreshResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1107,6 +1250,13 @@ func DecodeSecretRefreshResponse(decoder func(*http.Response) goahttp.Decoder, r
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "secret_refresh", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "secret_refresh", resp.StatusCode, string(body))
 		}
@@ -1182,6 +1332,14 @@ func EncodeSecretRedeemRequest(encoder func(*http.Request) goahttp.Encoder) func
 // access_tokens secret_redeem endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeSecretRedeemResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSecretRedeemResponse(decoder, restoreBody, nil)
+}
+
+// decodeSecretRedeemResponse decodes a response like
+// DecodeSecretRedeemResponse and calls responseErrorDecoder for a response no
+// generated case recognizes. A nil responseErrorDecoder, or one that returns a
+// nil error, keeps the invalid response fallback.
+func decodeSecretRedeemResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1221,6 +1379,13 @@ func DecodeSecretRedeemResponse(decoder func(*http.Response) goahttp.Decoder, re
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "secret_redeem", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "secret_redeem", resp.StatusCode, string(body))
 		}
@@ -1292,6 +1457,14 @@ func EncodeAssertionRequest(encoder func(*http.Request) goahttp.Encoder) func(*h
 // access_tokens assertion endpoint. restoreBody controls whether the response
 // body should be restored after having been read.
 func DecodeAssertionResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeAssertionResponse(decoder, restoreBody, nil)
+}
+
+// decodeAssertionResponse decodes a response like DecodeAssertionResponse and
+// calls responseErrorDecoder for a response no generated case recognizes. A
+// nil responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeAssertionResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1331,6 +1504,13 @@ func DecodeAssertionResponse(decoder func(*http.Response) goahttp.Decoder, resto
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "assertion", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "assertion", resp.StatusCode, string(body))
 		}
@@ -1410,6 +1590,14 @@ func EncodeSignedCodeRequest(encoder func(*http.Request) goahttp.Encoder) func(*
 // access_tokens signed_code endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeSignedCodeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSignedCodeResponse(decoder, restoreBody, nil)
+}
+
+// decodeSignedCodeResponse decodes a response like DecodeSignedCodeResponse
+// and calls responseErrorDecoder for a response no generated case recognizes.
+// A nil responseErrorDecoder, or one that returns a nil error, keeps the
+// invalid response fallback.
+func decodeSignedCodeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1449,6 +1637,13 @@ func DecodeSignedCodeResponse(decoder func(*http.Response) goahttp.Decoder, rest
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "signed_code", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "signed_code", resp.StatusCode, string(body))
 		}
@@ -1520,6 +1715,14 @@ func EncodeSignedRefreshRequest(encoder func(*http.Request) goahttp.Encoder) fun
 // access_tokens signed_refresh endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeSignedRefreshResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSignedRefreshResponse(decoder, restoreBody, nil)
+}
+
+// decodeSignedRefreshResponse decodes a response like
+// DecodeSignedRefreshResponse and calls responseErrorDecoder for a response no
+// generated case recognizes. A nil responseErrorDecoder, or one that returns a
+// nil error, keeps the invalid response fallback.
+func decodeSignedRefreshResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1559,6 +1762,13 @@ func DecodeSignedRefreshResponse(decoder func(*http.Response) goahttp.Decoder, r
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "signed_refresh", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "signed_refresh", resp.StatusCode, string(body))
 		}
@@ -1634,6 +1844,14 @@ func EncodeSignedRedeemRequest(encoder func(*http.Request) goahttp.Encoder) func
 // access_tokens signed_redeem endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeSignedRedeemResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSignedRedeemResponse(decoder, restoreBody, nil)
+}
+
+// decodeSignedRedeemResponse decodes a response like
+// DecodeSignedRedeemResponse and calls responseErrorDecoder for a response no
+// generated case recognizes. A nil responseErrorDecoder, or one that returns a
+// nil error, keeps the invalid response fallback.
+func decodeSignedRedeemResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -1673,6 +1891,13 @@ func DecodeSignedRedeemResponse(decoder func(*http.Response) goahttp.Decoder, re
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("access_tokens", "signed_redeem", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("access_tokens", "signed_redeem", resp.StatusCode, string(body))
 		}

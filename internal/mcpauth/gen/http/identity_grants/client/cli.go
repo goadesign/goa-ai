@@ -182,27 +182,27 @@ func BuildBasicExchangePayload(identityGrantsBasicExchangeBody *string, identity
 			return nil, err
 		}
 	}
-	var client_id string
+	var clientID string
 	{
 		if identityGrantsBasicExchangeClientID == nil {
 			return nil, fmt.Errorf("missing required flag --client-id")
 		}
-		client_id = *identityGrantsBasicExchangeClientID
-		if utf8.RuneCountInString(client_id) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("client_id", client_id, utf8.RuneCountInString(client_id), 1, true))
+		clientID = *identityGrantsBasicExchangeClientID
+		if utf8.RuneCountInString(clientID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("client_id", clientID, utf8.RuneCountInString(clientID), 1, true))
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	var client_secret string
+	var clientSecret string
 	{
 		if identityGrantsBasicExchangeClientSecret == nil {
 			return nil, fmt.Errorf("missing required flag --client-secret")
 		}
-		client_secret = *identityGrantsBasicExchangeClientSecret
-		if utf8.RuneCountInString(client_secret) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("client_secret", client_secret, utf8.RuneCountInString(client_secret), 1, true))
+		clientSecret = *identityGrantsBasicExchangeClientSecret
+		if utf8.RuneCountInString(clientSecret) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("client_secret", clientSecret, utf8.RuneCountInString(clientSecret), 1, true))
 		}
 		if err != nil {
 			return nil, err
@@ -229,8 +229,8 @@ func BuildBasicExchangePayload(identityGrantsBasicExchangeBody *string, identity
 			v.RequestedTokenType = "urn:ietf:params:oauth:token-type:id-jag"
 		}
 	}
-	v.ClientID = client_id
-	v.ClientSecret = client_secret
+	v.ClientID = clientID
+	v.ClientSecret = clientSecret
 
 	return v, nil
 }
@@ -263,27 +263,27 @@ func BuildBasicSamlPayload(identityGrantsBasicSamlBody *string, identityGrantsBa
 			return nil, err
 		}
 	}
-	var client_id string
+	var clientID string
 	{
 		if identityGrantsBasicSamlClientID == nil {
 			return nil, fmt.Errorf("missing required flag --client-id")
 		}
-		client_id = *identityGrantsBasicSamlClientID
-		if utf8.RuneCountInString(client_id) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("client_id", client_id, utf8.RuneCountInString(client_id), 1, true))
+		clientID = *identityGrantsBasicSamlClientID
+		if utf8.RuneCountInString(clientID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("client_id", clientID, utf8.RuneCountInString(clientID), 1, true))
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	var client_secret string
+	var clientSecret string
 	{
 		if identityGrantsBasicSamlClientSecret == nil {
 			return nil, fmt.Errorf("missing required flag --client-secret")
 		}
-		client_secret = *identityGrantsBasicSamlClientSecret
-		if utf8.RuneCountInString(client_secret) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("client_secret", client_secret, utf8.RuneCountInString(client_secret), 1, true))
+		clientSecret = *identityGrantsBasicSamlClientSecret
+		if utf8.RuneCountInString(clientSecret) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("client_secret", clientSecret, utf8.RuneCountInString(clientSecret), 1, true))
 		}
 		if err != nil {
 			return nil, err
@@ -320,8 +320,8 @@ func BuildBasicSamlPayload(identityGrantsBasicSamlBody *string, identityGrantsBa
 			v.RequestedTokenType = "urn:ietf:params:oauth:token-type:refresh_token"
 		}
 	}
-	v.ClientID = client_id
-	v.ClientSecret = client_secret
+	v.ClientID = clientID
+	v.ClientSecret = clientSecret
 
 	return v, nil
 }

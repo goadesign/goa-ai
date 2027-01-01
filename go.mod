@@ -29,7 +29,7 @@ require (
 	go.temporal.io/sdk v1.50.0
 	go.temporal.io/sdk/contrib/opentelemetry v0.8.1
 	goa.design/clue v1.3.0
-	goa.design/goa/v3 v3.37.1
+	goa.design/goa/v3 v3.39.0
 	goa.design/pulse v1.10.3-0.20261006173751-4182b80d7cd4
 	golang.org/x/image v0.47.0
 	golang.org/x/oauth2 v0.37.0
@@ -144,5 +144,5 @@ require (
 	golang.org/x/tools v0.54.0 // indirect
 	google.golang.org/api v0.310.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261026165753-2ffab32bce7e // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261221170044-6871568f69e5 // indirect
 )

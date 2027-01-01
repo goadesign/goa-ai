@@ -716,7 +716,7 @@ func NewRedeemPayload(body *RedeemRequestBody) *accesstokens.RedeemPayload {
 }
 
 // NewBasicPayload builds a access_tokens service basic endpoint payload.
-func NewBasicPayload(body *BasicRequestBody, client_id string, client_secret string) *accesstokens.BasicPayload {
+func NewBasicPayload(body *BasicRequestBody, clientID string, clientSecret string) *accesstokens.BasicPayload {
 	v := &accesstokens.BasicPayload{
 		Resource: *body.Resource,
 		Scope:    body.Scope,
@@ -727,15 +727,15 @@ func NewBasicPayload(body *BasicRequestBody, client_id string, client_secret str
 	if body.GrantType == nil {
 		v.GrantType = "client_credentials"
 	}
-	v.ClientID = client_id
-	v.ClientSecret = client_secret
+	v.ClientID = clientID
+	v.ClientSecret = clientSecret
 
 	return v
 }
 
 // NewBasicCodePayload builds a access_tokens service basic_code endpoint
 // payload.
-func NewBasicCodePayload(body *BasicCodeRequestBody, client_id string, client_secret string) *accesstokens.BasicCodePayload {
+func NewBasicCodePayload(body *BasicCodeRequestBody, clientID string, clientSecret string) *accesstokens.BasicCodePayload {
 	v := &accesstokens.BasicCodePayload{
 		Code:         *body.Code,
 		CodeVerifier: *body.CodeVerifier,
@@ -748,15 +748,15 @@ func NewBasicCodePayload(body *BasicCodeRequestBody, client_id string, client_se
 	if body.GrantType == nil {
 		v.GrantType = "authorization_code"
 	}
-	v.ClientID = client_id
-	v.ClientSecret = client_secret
+	v.ClientID = clientID
+	v.ClientSecret = clientSecret
 
 	return v
 }
 
 // NewBasicRefreshPayload builds a access_tokens service basic_refresh endpoint
 // payload.
-func NewBasicRefreshPayload(body *BasicRefreshRequestBody, client_id string, client_secret string) *accesstokens.BasicRefreshPayload {
+func NewBasicRefreshPayload(body *BasicRefreshRequestBody, clientID string, clientSecret string) *accesstokens.BasicRefreshPayload {
 	v := &accesstokens.BasicRefreshPayload{
 		RefreshToken: *body.RefreshToken,
 		Resource:     *body.Resource,
@@ -767,15 +767,15 @@ func NewBasicRefreshPayload(body *BasicRefreshRequestBody, client_id string, cli
 	if body.GrantType == nil {
 		v.GrantType = "refresh_token"
 	}
-	v.ClientID = client_id
-	v.ClientSecret = client_secret
+	v.ClientID = clientID
+	v.ClientSecret = clientSecret
 
 	return v
 }
 
 // NewBasicRedeemPayload builds a access_tokens service basic_redeem endpoint
 // payload.
-func NewBasicRedeemPayload(body *BasicRedeemRequestBody, client_id string, client_secret string) *accesstokens.BasicRedeemPayload {
+func NewBasicRedeemPayload(body *BasicRedeemRequestBody, clientID string, clientSecret string) *accesstokens.BasicRedeemPayload {
 	v := &accesstokens.BasicRedeemPayload{
 		Resource:  *body.Resource,
 		Assertion: *body.Assertion,
@@ -787,8 +787,8 @@ func NewBasicRedeemPayload(body *BasicRedeemRequestBody, client_id string, clien
 	if body.GrantType == nil {
 		v.GrantType = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 	}
-	v.ClientID = client_id
-	v.ClientSecret = client_secret
+	v.ClientID = clientID
+	v.ClientSecret = clientSecret
 
 	return v
 }

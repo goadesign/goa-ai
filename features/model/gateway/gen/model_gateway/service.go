@@ -60,8 +60,7 @@ type StreamClientStream interface {
 }
 
 // Prompt cache checkpoint marker.
-type CacheCheckpointDetail struct {
-}
+type CacheCheckpointDetail struct{}
 
 // Prompt caching checkpoint configuration.
 type CacheOptions struct {

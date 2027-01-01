@@ -649,12 +649,10 @@ func marshalMcpassistantRequiredClientCapabilitiesToRequiredClientCapabilitiesRe
 func marshalMcpassistantElicitationCapabilitiesToElicitationCapabilitiesResponseBody(v *mcpassistant.ElicitationCapabilities) *ElicitationCapabilitiesResponseBody {
 	res := &ElicitationCapabilitiesResponseBody{}
 	if v.Form != nil {
-		res.Form = &struct {
-		}{}
+		res.Form = &struct{}{}
 	}
 	if v.URL != nil {
-		res.URL = &struct {
-		}{}
+		res.URL = &struct{}{}
 	}
 
 	return res
