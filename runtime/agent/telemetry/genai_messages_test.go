@@ -1,9 +1,12 @@
 package telemetry_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 
@@ -207,51 +210,109 @@ func TestGenAIInputMessagesAttrEmbedsRawJSONValues(t *testing.T) {
 	require.NotEqual(t, `{"filters":{"state":"open"}}`, toolCall["arguments"])
 }
 
-func TestGenAIInputMessagesAttrSerializesMultimodalFallbacks(t *testing.T) {
+func TestGenAIMessageAttrsSummarizeMedia(t *testing.T) {
 	t.Parallel()
 
-	attr, ok, err := telemetry.GenAIInputMessagesAttr([]*model.Message{
+	tests := []struct {
+		name string
+		part model.Part
+		want string
+	}{
 		{
-			Role: model.ConversationRoleUser,
-			Parts: []model.Part{
-				model.ImagePart{
-					Format: model.ImageFormatPNG,
-					Bytes:  []byte{0x01, 0x02},
-				},
-				model.DocumentPart{
-					Name:   "spec",
-					Format: model.DocumentFormatMD,
-					Chunks: []string{"first", "second"},
-					Cite:   true,
-				},
-				model.CacheCheckpointPart{},
-			},
+			name: "image",
+			part: model.ImagePart{Format: model.ImageFormatPNG, Bytes: []byte("private-image")},
+			want: `{"type":"blob","modality":"image","mime_type":"image/png","size_bytes":13}`,
 		},
-	})
-
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.JSONEq(t, `[
 		{
-			"role": "user",
-			"parts": [
-				{
-					"type": "blob",
-					"modality": "image",
-					"mime_type": "image/png",
-					"content": "AQI="
+			name: "document bytes",
+			part: model.DocumentPart{
+				Name: "private-name", Context: "private-context", Cite: true,
+				Format: model.DocumentFormatPDF, Bytes: []byte("private-binary"),
+			},
+			want: `{"type":"blob","modality":"document","mime_type":"application/pdf","size_bytes":14}`,
+		},
+		{
+			name: "document text",
+			part: model.DocumentPart{
+				Name: "private-name", Context: "private-context", Cite: true,
+				Format: model.DocumentFormatTXT, Text: "private-text-λ",
+			},
+			want: `{"type":"text","modality":"document","mime_type":"text/plain","size_bytes":15}`,
+		},
+		{
+			name: "document chunks",
+			part: model.DocumentPart{
+				Name: "private-name", Context: "private-context", Cite: true,
+				Format: model.DocumentFormatMD, Chunks: []string{"private-first", "private-second"},
+			},
+			want: `{"type":"text","modality":"document","mime_type":"text/markdown","size_bytes":27,"chunk_count":2}`,
+		},
+		{
+			name: "document uri",
+			part: model.DocumentPart{
+				Name: "private-name", Context: "private-context", Cite: true,
+				Format: model.DocumentFormatPDF, URI: "s3://private-bucket/private-key.pdf",
+			},
+			want: `{"type":"uri","modality":"document","mime_type":"application/pdf"}`,
+		},
+		{
+			name: "document signed uri",
+			part: model.DocumentPart{
+				Name: "private-name", Format: model.DocumentFormatPDF,
+				URI: "https://example.invalid/private-key.pdf?token=private-token",
+			},
+			want: `{"type":"uri","modality":"document","mime_type":"application/pdf"}`,
+		},
+		{
+			name: "citations",
+			part: model.CitationsPart{
+				Text: "generated answer",
+				Citations: []model.Citation{
+					{Title: "private-title", Source: "s3://private-bucket/private-key.pdf", SourceContent: []string{"private-excerpt"}},
+					{Title: "private-title", SourceContent: []string{"private-excerpt"}},
 				},
-				{
-					"type": "text",
-					"modality": "document",
-					"name": "spec",
-					"mime_type": "text/markdown",
-					"content": "first\n\nsecond",
-					"chunks": ["first", "second"],
-					"cite": true
-				},
-				{"type": "cache_checkpoint"}
-			]
-		}
-	]`, attr.Value.AsString())
+			},
+			want: `{"type":"citations","content":"generated answer","citation_count":2}`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			message := model.Message{Role: model.ConversationRoleUser, Parts: []model.Part{
+				model.TextPart{Text: "ordinary text"}, test.part,
+				model.ImagePart{Format: model.ImageFormatJPEG, Bytes: []byte("private-followup")},
+				model.CacheCheckpointPart{},
+			}}
+			captures := []struct {
+				name string
+				attr attribute.KeyValue
+				ok   bool
+				err  error
+			}{
+				{name: "input"}, {name: "output"},
+			}
+			captures[0].attr, captures[0].ok, captures[0].err = telemetry.GenAIInputMessagesAttr([]*model.Message{&message})
+			captures[1].attr, captures[1].ok, captures[1].err = telemetry.GenAIOutputMessagesAttr([]model.Message{message}, "")
+			for _, capture := range captures {
+				t.Run(capture.name, func(t *testing.T) {
+					require.NoError(t, capture.err)
+					require.True(t, capture.ok)
+					value := capture.attr.Value.AsString()
+					assert.JSONEq(t, fmt.Sprintf(`[{"role":"user","parts":[
+						{"type":"text","content":"ordinary text"},%s,
+						{"type":"blob","modality":"image","mime_type":"image/jpeg","size_bytes":16},
+						{"type":"cache_checkpoint"}
+					]}]`, test.want), value)
+					for _, secret := range []string{
+						"private-image", "private-binary", "private-text-λ", "private-first", "private-second",
+						"private-name", "private-context", "private-bucket", "private-key", "private-token",
+						"private-title", "private-excerpt", "private-followup",
+					} {
+						assert.NotContains(t, value, secret)
+						assert.NotContains(t, value, base64.StdEncoding.EncodeToString([]byte(secret)))
+					}
+				})
+			}
+		})
+	}
 }
