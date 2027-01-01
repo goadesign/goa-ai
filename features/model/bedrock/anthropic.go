@@ -205,7 +205,7 @@ func (c *anthropicBedrockProvider) prepareRequest(req *model.Request) (*model.Re
 	if err != nil {
 		return nil, err
 	}
-	if !claudecaps.BedrockNativeStructuredOutputSupported(resolved) {
+	if !claudecaps.BedrockMessagesStructuredOutputSupported(resolved) {
 		return nil, fmt.Errorf(
 			"bedrock: model %q does not support provider-enforced structured output through Anthropic Messages: %w",
 			resolved,

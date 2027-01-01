@@ -216,12 +216,49 @@ func TestBedrockNativeStructuredOutputSupported(t *testing.T) {
 		{modelID: "global.anthropic.claude-opus-4-6-v1:0", want: true},
 		{modelID: "global.anthropic.claude-haiku-4-5-v1:0", want: true},
 		{modelID: "us.anthropic.claude-opus-5"},
+		{modelID: "global.anthropic.claude-sonnet-5"},
+		{modelID: "anthropic.claude-sonnet-6"},
+		{modelID: "unknown-model"},
 		{modelID: "us.anthropic.claude-opus-4-7"},
 		{modelID: "us.anthropic.claude-sonnet-4-0"},
 	}
 	for _, test := range tests {
 		t.Run(test.modelID, func(t *testing.T) {
 			assert.Equal(t, test.want, BedrockNativeStructuredOutputSupported(test.modelID))
+		})
+	}
+}
+
+func TestBedrockMessagesStructuredOutputSupported(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		modelID string
+		want    bool
+	}{
+		{"us.anthropic.claude-sonnet-4-5-20250929-v1:0", true},
+		{"global.anthropic.claude-opus-4-6-v1:0", true},
+		{"global.anthropic.claude-haiku-4-5-v1:0", true},
+		{"anthropic.claude-sonnet-5", true},
+		{"global.anthropic.claude-sonnet-5", true},
+		{"us.anthropic.claude-opus-5", true},
+		{"eu.anthropic.claude-opus-5-v1:0", true},
+		{"claude-sonnet-5-20260901", true},
+		{"global.anthropic.claude-sonnet-5-0", false},
+		{"global.anthropic.claude-sonnet-5-5", false},
+		{"us.anthropic.claude-opus-5-5", false},
+		{"us.anthropic.claude-opus-4-7", false},
+		{"anthropic.claude-sonnet-50", false},
+		{"anthropic.claude-sonnet-6", false},
+		{"anthropic.claude-opus-6", false},
+		{"anthropic.claude-haiku-5", false},
+		{"anthropic.claude-fable-5", false},
+		{"anthropic.claude-mythos-5", false},
+		{"anthropic.claude-unknown-5", false},
+		{"unknown-model", false},
+		{"", false},
+	} {
+		t.Run(test.modelID, func(t *testing.T) {
+			assert.Equal(t, test.want, BedrockMessagesStructuredOutputSupported(test.modelID))
 		})
 	}
 }

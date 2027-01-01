@@ -129,6 +129,20 @@ func BedrockNativeStructuredOutputSupported(modelID string) bool {
 	return ok && gen == 4 && hasMinor && minor == 5
 }
 
+// BedrockMessagesStructuredOutputSupported reports whether Anthropic Messages
+// on Bedrock accepts output_config.format for the named Claude model.
+func BedrockMessagesStructuredOutputSupported(modelID string) bool {
+	if BedrockNativeStructuredOutputSupported(modelID) {
+		return true
+	}
+	for _, family := range []string{"claude-sonnet-", "claude-opus-"} {
+		if gen, _, hasMinor, ok := familyVersion(modelID, family); ok {
+			return gen == 5 && !hasMinor
+		}
+	}
+	return false
+}
+
 // BedrockRuntimeTokenCountSupported reports whether AWS lists CountTokens on
 // the Bedrock Runtime endpoint for the named Claude model. Opus 4.7, Opus 4.8,
 // Opus 5, Sonnet 5, and Mythos 5 count through Bedrock Mantle instead. Opus

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -297,105 +298,40 @@ func TestAnthropicBedrockOpus5ForcedToolKeepsSchemaExampleWithoutStrict(t *testi
 }
 
 func TestAnthropicBedrockRejectsUnsupportedStructuredOutputBeforeInference(t *testing.T) {
-	var requestBody []byte
-	handlerErr := make(chan error, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		var err error
-		requestBody, err = io.ReadAll(req.Body)
-		if err != nil {
-			handlerErr <- err
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, err = io.WriteString(w, `{
-			"id":"msg_structured",
-			"type":"message",
-			"role":"assistant",
-			"content":[{
-				"type":"tool_use",
-				"id":"toolu_01STRUCTUREDOUTPUT",
-				"name":"eval_judgments",
-				"input":{"value":{"passed":true}}
-			}],
-			"model":"us.anthropic.claude-opus-5",
-			"stop_reason":"tool_use",
-			"usage":{"input_tokens":10,"output_tokens":5}
-		}`)
-		handlerErr <- err
-	}))
-	t.Cleanup(server.Close)
-
-	counter := &recordingAnthropicCounter{}
-	client, err := NewAnthropic(
-		aws.Config{
-			Region:      "us-west-2",
-			Credentials: aws.NewCredentialsCache(testCredentialsProvider{}),
-		},
-		counter,
-		AnthropicOptions{
-			DefaultModel: "global.anthropic.claude-sonnet-5",
-			HighModel:    "us.anthropic.claude-opus-5",
-			MaxTokens:    128,
-		},
-		option.WithBaseURL(server.URL),
-	)
-	require.NoError(t, err)
-
-	output := &model.StructuredOutput{
-		Name:        "eval_judgments",
-		Description: "Return one judgment for each assertion.",
-		Schema: rawjson.Message(`{
-			"type":"object",
-			"additionalProperties":false,
-			"properties":{"passed":{"type":"boolean"}},
-			"required":["passed"],
-			"example":{"passed":true}
-		}`),
-		SchemaWithoutRootExample: rawjson.Message(`{
-			"type":"object",
-			"additionalProperties":false,
-			"properties":{"passed":{"type":"boolean"}},
-			"required":["passed"]
-		}`),
-		ExampleJSON: rawjson.Message(`{"passed":true}`),
+	for _, modelID := range []string{
+		"global.anthropic.claude-sonnet-5-5", "us.anthropic.claude-opus-5-5",
+		"global.anthropic.claude-sonnet-6", "us.anthropic.claude-opus-6",
+		"us.anthropic.claude-opus-4-7", "us.anthropic.claude-fable-5",
+		"anthropic.claude-unknown-5", "unknown-model",
+	} {
+		t.Run(modelID, func(t *testing.T) {
+			calls := 0
+			transport := searchHTTPTransport(func(*http.Request) (*http.Response, error) {
+				calls++
+				return nil, errors.New("unexpected HTTP request")
+			})
+			counter := &recordingAnthropicCounter{}
+			client, err := NewAnthropic(aws.Config{Region: "us-west-2", Credentials: testCredentialsProvider{}}, counter,
+				AnthropicOptions{DefaultModel: modelID, MaxTokens: 128}, option.WithHTTPClient(&http.Client{Transport: transport}), option.WithMaxRetries(0))
+			require.NoError(t, err)
+			request := &model.Request{
+				Messages:         []*model.Message{{Role: model.ConversationRoleUser, Parts: []model.Part{model.TextPart{Text: "Return JSON."}}}},
+				StructuredOutput: &model.StructuredOutput{Name: "result", Schema: rawjson.Message(`{"type":"object"}`)},
+			}
+			require.NoError(t, model.SetCompletionValidator(request, func(*model.Response, *model.Completion) error { return nil }))
+			response, err := client.Complete(t.Context(), request)
+			require.ErrorIs(t, err, model.ErrStructuredOutputUnsupported)
+			assert.Nil(t, response)
+			stream, err := client.Stream(t.Context(), request)
+			require.ErrorIs(t, err, model.ErrStructuredOutputUnsupported)
+			assert.Nil(t, stream)
+			count, err := client.CountTokens(t.Context(), request)
+			require.ErrorIs(t, err, model.ErrStructuredOutputUnsupported)
+			assert.Zero(t, count)
+			assert.Nil(t, counter.request)
+			assert.Zero(t, calls)
+		})
 	}
-	request := &model.Request{
-		ModelClass: model.ModelClassHighReasoning,
-		Messages: []*model.Message{{
-			Role:  model.ConversationRoleUser,
-			Parts: []model.Part{model.TextPart{Text: "Judge the assertion."}},
-		}},
-		StructuredOutput: output,
-	}
-	decoded := false
-	require.NoError(t, model.SetCompletionValidator(
-		request,
-		func(response *model.Response, completion *model.Completion) error {
-			require.NotNil(t, response)
-			assert.Nil(t, completion)
-			require.Len(t, response.Content, 1)
-			require.Len(t, response.Content[0].Parts, 1)
-			text, ok := response.Content[0].Parts[0].(model.TextPart)
-			require.True(t, ok)
-			assert.JSONEq(t, `{"passed":true}`, text.Text)
-			decoded = true
-			return nil
-		},
-	))
-	response, err := client.Complete(t.Context(), request)
-	require.ErrorIs(t, err, model.ErrStructuredOutputUnsupported)
-	assert.Nil(t, response)
-	assert.False(t, decoded)
-	assert.Empty(t, requestBody)
-	stream, err := client.Stream(t.Context(), request)
-	require.ErrorIs(t, err, model.ErrStructuredOutputUnsupported)
-	assert.Nil(t, stream)
-	assert.Empty(t, requestBody)
-
-	count, err := client.CountTokens(t.Context(), request)
-	require.ErrorIs(t, err, model.ErrStructuredOutputUnsupported)
-	assert.Zero(t, count)
-	assert.Nil(t, counter.request)
 }
 
 func TestAnthropicBedrockKeepsNativeStructuredOutputWhenBedrockSupportsIt(t *testing.T) {
