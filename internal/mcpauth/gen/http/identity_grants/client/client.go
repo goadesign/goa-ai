@@ -58,6 +58,17 @@ type Client struct {
 	// routes whose path is "/". The prefix is escaped once, so "%2F" is sent as
 	// "%252F". An empty BasePath or "/" leaves request paths unchanged.
 	BasePath string
+	// ResponseErrorDecoder decodes a response the generated decoder does not
+	// recognize, such as a validation error written with a custom formatter.
+	// It runs only for a response matched by no generated status or goa-error
+	// case, where the decoder would otherwise return goahttp.ErrInvalidResponse.
+	// A status code with a single declared error dispatches straight to that
+	// error without checking goa-error. A nil hook, or a hook that returns a
+	// nil error, keeps the fallback. The hook receives a copy of the response
+	// whose body it can read; the original body stays owned by the decoder.
+	// Like RestoreResponseBody, it is read when an endpoint closure is built
+	// (for example c.Read()), so set it before calling the endpoint constructors.
+	ResponseErrorDecoder func(*http.Response) error
 
 	scheme  string
 	host    string
@@ -97,7 +108,7 @@ func NewClient(
 func (c *Client) Exchange() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeExchangeRequest(c.encoder)
-		decodeResponse = DecodeExchangeResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeExchangeResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildExchangeRequest(ctx, v)
@@ -121,7 +132,7 @@ func (c *Client) Exchange() goa.Endpoint {
 func (c *Client) Saml() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSamlRequest(c.encoder)
-		decodeResponse = DecodeSamlResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSamlResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSamlRequest(ctx, v)
@@ -145,7 +156,7 @@ func (c *Client) Saml() goa.Endpoint {
 func (c *Client) BasicExchange() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeBasicExchangeRequest(c.encoder)
-		decodeResponse = DecodeBasicExchangeResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeBasicExchangeResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildBasicExchangeRequest(ctx, v)
@@ -169,7 +180,7 @@ func (c *Client) BasicExchange() goa.Endpoint {
 func (c *Client) BasicSaml() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeBasicSamlRequest(c.encoder)
-		decodeResponse = DecodeBasicSamlResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeBasicSamlResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildBasicSamlRequest(ctx, v)
@@ -193,7 +204,7 @@ func (c *Client) BasicSaml() goa.Endpoint {
 func (c *Client) SecretExchange() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSecretExchangeRequest(c.encoder)
-		decodeResponse = DecodeSecretExchangeResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSecretExchangeResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSecretExchangeRequest(ctx, v)
@@ -217,7 +228,7 @@ func (c *Client) SecretExchange() goa.Endpoint {
 func (c *Client) SecretSaml() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSecretSamlRequest(c.encoder)
-		decodeResponse = DecodeSecretSamlResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSecretSamlResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSecretSamlRequest(ctx, v)
@@ -241,7 +252,7 @@ func (c *Client) SecretSaml() goa.Endpoint {
 func (c *Client) SignedExchange() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSignedExchangeRequest(c.encoder)
-		decodeResponse = DecodeSignedExchangeResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSignedExchangeResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSignedExchangeRequest(ctx, v)
@@ -265,7 +276,7 @@ func (c *Client) SignedExchange() goa.Endpoint {
 func (c *Client) SignedSaml() goa.Endpoint {
 	var (
 		encodeRequest  = EncodeSignedSamlRequest(c.encoder)
-		decodeResponse = DecodeSignedSamlResponse(c.decoder, c.RestoreResponseBody)
+		decodeResponse = decodeSignedSamlResponse(c.decoder, c.RestoreResponseBody, c.ResponseErrorDecoder)
 	)
 	return func(ctx context.Context, v any) (any, error) {
 		req, err := c.BuildSignedSamlRequest(ctx, v)

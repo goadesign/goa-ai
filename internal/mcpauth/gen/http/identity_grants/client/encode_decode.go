@@ -98,6 +98,14 @@ func EncodeExchangeRequest(encoder func(*http.Request) goahttp.Encoder) func(*ht
 // identity_grants exchange endpoint. restoreBody controls whether the response
 // body should be restored after having been read.
 func DecodeExchangeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeExchangeResponse(decoder, restoreBody, nil)
+}
+
+// decodeExchangeResponse decodes a response like DecodeExchangeResponse and
+// calls responseErrorDecoder for a response no generated case recognizes. A
+// nil responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeExchangeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -137,6 +145,13 @@ func DecodeExchangeResponse(decoder func(*http.Response) goahttp.Decoder, restor
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("identity_grants", "exchange", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("identity_grants", "exchange", resp.StatusCode, string(body))
 		}
@@ -212,6 +227,14 @@ func EncodeSamlRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.R
 // identity_grants saml endpoint. restoreBody controls whether the response
 // body should be restored after having been read.
 func DecodeSamlResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSamlResponse(decoder, restoreBody, nil)
+}
+
+// decodeSamlResponse decodes a response like DecodeSamlResponse and calls
+// responseErrorDecoder for a response no generated case recognizes. A nil
+// responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeSamlResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -251,6 +274,13 @@ func DecodeSamlResponse(decoder func(*http.Response) goahttp.Decoder, restoreBod
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("identity_grants", "saml", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("identity_grants", "saml", resp.StatusCode, string(body))
 		}
@@ -331,6 +361,14 @@ func EncodeBasicExchangeRequest(encoder func(*http.Request) goahttp.Encoder) fun
 // identity_grants basic_exchange endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeBasicExchangeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeBasicExchangeResponse(decoder, restoreBody, nil)
+}
+
+// decodeBasicExchangeResponse decodes a response like
+// DecodeBasicExchangeResponse and calls responseErrorDecoder for a response no
+// generated case recognizes. A nil responseErrorDecoder, or one that returns a
+// nil error, keeps the invalid response fallback.
+func decodeBasicExchangeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -370,6 +408,13 @@ func DecodeBasicExchangeResponse(decoder func(*http.Response) goahttp.Decoder, r
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("identity_grants", "basic_exchange", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("identity_grants", "basic_exchange", resp.StatusCode, string(body))
 		}
@@ -442,6 +487,14 @@ func EncodeBasicSamlRequest(encoder func(*http.Request) goahttp.Encoder) func(*h
 // identity_grants basic_saml endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeBasicSamlResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeBasicSamlResponse(decoder, restoreBody, nil)
+}
+
+// decodeBasicSamlResponse decodes a response like DecodeBasicSamlResponse and
+// calls responseErrorDecoder for a response no generated case recognizes. A
+// nil responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeBasicSamlResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -481,6 +534,13 @@ func DecodeBasicSamlResponse(decoder func(*http.Response) goahttp.Decoder, resto
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("identity_grants", "basic_saml", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("identity_grants", "basic_saml", resp.StatusCode, string(body))
 		}
@@ -568,6 +628,14 @@ func EncodeSecretExchangeRequest(encoder func(*http.Request) goahttp.Encoder) fu
 // identity_grants secret_exchange endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeSecretExchangeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSecretExchangeResponse(decoder, restoreBody, nil)
+}
+
+// decodeSecretExchangeResponse decodes a response like
+// DecodeSecretExchangeResponse and calls responseErrorDecoder for a response
+// no generated case recognizes. A nil responseErrorDecoder, or one that
+// returns a nil error, keeps the invalid response fallback.
+func decodeSecretExchangeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -607,6 +675,13 @@ func DecodeSecretExchangeResponse(decoder func(*http.Response) goahttp.Decoder, 
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("identity_grants", "secret_exchange", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("identity_grants", "secret_exchange", resp.StatusCode, string(body))
 		}
@@ -686,6 +761,14 @@ func EncodeSecretSamlRequest(encoder func(*http.Request) goahttp.Encoder) func(*
 // identity_grants secret_saml endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeSecretSamlResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSecretSamlResponse(decoder, restoreBody, nil)
+}
+
+// decodeSecretSamlResponse decodes a response like DecodeSecretSamlResponse
+// and calls responseErrorDecoder for a response no generated case recognizes.
+// A nil responseErrorDecoder, or one that returns a nil error, keeps the
+// invalid response fallback.
+func decodeSecretSamlResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -725,6 +808,13 @@ func DecodeSecretSamlResponse(decoder func(*http.Response) goahttp.Decoder, rest
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("identity_grants", "secret_saml", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("identity_grants", "secret_saml", resp.StatusCode, string(body))
 		}
@@ -812,6 +902,14 @@ func EncodeSignedExchangeRequest(encoder func(*http.Request) goahttp.Encoder) fu
 // identity_grants signed_exchange endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeSignedExchangeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSignedExchangeResponse(decoder, restoreBody, nil)
+}
+
+// decodeSignedExchangeResponse decodes a response like
+// DecodeSignedExchangeResponse and calls responseErrorDecoder for a response
+// no generated case recognizes. A nil responseErrorDecoder, or one that
+// returns a nil error, keeps the invalid response fallback.
+func decodeSignedExchangeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -851,6 +949,13 @@ func DecodeSignedExchangeResponse(decoder func(*http.Response) goahttp.Decoder, 
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("identity_grants", "signed_exchange", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("identity_grants", "signed_exchange", resp.StatusCode, string(body))
 		}
@@ -930,6 +1035,14 @@ func EncodeSignedSamlRequest(encoder func(*http.Request) goahttp.Encoder) func(*
 // identity_grants signed_saml endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeSignedSamlResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSignedSamlResponse(decoder, restoreBody, nil)
+}
+
+// decodeSignedSamlResponse decodes a response like DecodeSignedSamlResponse
+// and calls responseErrorDecoder for a response no generated case recognizes.
+// A nil responseErrorDecoder, or one that returns a nil error, keeps the
+// invalid response fallback.
+func decodeSignedSamlResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -969,6 +1082,13 @@ func DecodeSignedSamlResponse(decoder func(*http.Response) goahttp.Decoder, rest
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("identity_grants", "signed_saml", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("identity_grants", "signed_saml", resp.StatusCode, string(body))
 		}

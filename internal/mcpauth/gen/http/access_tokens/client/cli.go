@@ -177,27 +177,27 @@ func BuildBasicPayload(accessTokensBasicBody *string, accessTokensBasicClientID 
 			return nil, err
 		}
 	}
-	var client_id string
+	var clientID string
 	{
 		if accessTokensBasicClientID == nil {
 			return nil, fmt.Errorf("missing required flag --client-id")
 		}
-		client_id = *accessTokensBasicClientID
-		if utf8.RuneCountInString(client_id) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("client_id", client_id, utf8.RuneCountInString(client_id), 1, true))
+		clientID = *accessTokensBasicClientID
+		if utf8.RuneCountInString(clientID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("client_id", clientID, utf8.RuneCountInString(clientID), 1, true))
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	var client_secret string
+	var clientSecret string
 	{
 		if accessTokensBasicClientSecret == nil {
 			return nil, fmt.Errorf("missing required flag --client-secret")
 		}
-		client_secret = *accessTokensBasicClientSecret
-		if utf8.RuneCountInString(client_secret) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("client_secret", client_secret, utf8.RuneCountInString(client_secret), 1, true))
+		clientSecret = *accessTokensBasicClientSecret
+		if utf8.RuneCountInString(clientSecret) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("client_secret", clientSecret, utf8.RuneCountInString(clientSecret), 1, true))
 		}
 		if err != nil {
 			return nil, err
@@ -214,8 +214,8 @@ func BuildBasicPayload(accessTokensBasicBody *string, accessTokensBasicClientID 
 			v.GrantType = "client_credentials"
 		}
 	}
-	v.ClientID = client_id
-	v.ClientSecret = client_secret
+	v.ClientID = clientID
+	v.ClientSecret = clientSecret
 
 	return v, nil
 }
@@ -247,27 +247,27 @@ func BuildBasicCodePayload(accessTokensBasicCodeBody *string, accessTokensBasicC
 			return nil, err
 		}
 	}
-	var client_id string
+	var clientID string
 	{
 		if accessTokensBasicCodeClientID == nil {
 			return nil, fmt.Errorf("missing required flag --client-id")
 		}
-		client_id = *accessTokensBasicCodeClientID
-		if utf8.RuneCountInString(client_id) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("client_id", client_id, utf8.RuneCountInString(client_id), 1, true))
+		clientID = *accessTokensBasicCodeClientID
+		if utf8.RuneCountInString(clientID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("client_id", clientID, utf8.RuneCountInString(clientID), 1, true))
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	var client_secret string
+	var clientSecret string
 	{
 		if accessTokensBasicCodeClientSecret == nil {
 			return nil, fmt.Errorf("missing required flag --client-secret")
 		}
-		client_secret = *accessTokensBasicCodeClientSecret
-		if utf8.RuneCountInString(client_secret) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("client_secret", client_secret, utf8.RuneCountInString(client_secret), 1, true))
+		clientSecret = *accessTokensBasicCodeClientSecret
+		if utf8.RuneCountInString(clientSecret) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("client_secret", clientSecret, utf8.RuneCountInString(clientSecret), 1, true))
 		}
 		if err != nil {
 			return nil, err
@@ -286,8 +286,8 @@ func BuildBasicCodePayload(accessTokensBasicCodeBody *string, accessTokensBasicC
 			v.GrantType = "authorization_code"
 		}
 	}
-	v.ClientID = client_id
-	v.ClientSecret = client_secret
+	v.ClientID = clientID
+	v.ClientSecret = clientSecret
 
 	return v, nil
 }
@@ -317,27 +317,27 @@ func BuildBasicRefreshPayload(accessTokensBasicRefreshBody *string, accessTokens
 			return nil, err
 		}
 	}
-	var client_id string
+	var clientID string
 	{
 		if accessTokensBasicRefreshClientID == nil {
 			return nil, fmt.Errorf("missing required flag --client-id")
 		}
-		client_id = *accessTokensBasicRefreshClientID
-		if utf8.RuneCountInString(client_id) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("client_id", client_id, utf8.RuneCountInString(client_id), 1, true))
+		clientID = *accessTokensBasicRefreshClientID
+		if utf8.RuneCountInString(clientID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("client_id", clientID, utf8.RuneCountInString(clientID), 1, true))
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	var client_secret string
+	var clientSecret string
 	{
 		if accessTokensBasicRefreshClientSecret == nil {
 			return nil, fmt.Errorf("missing required flag --client-secret")
 		}
-		client_secret = *accessTokensBasicRefreshClientSecret
-		if utf8.RuneCountInString(client_secret) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("client_secret", client_secret, utf8.RuneCountInString(client_secret), 1, true))
+		clientSecret = *accessTokensBasicRefreshClientSecret
+		if utf8.RuneCountInString(clientSecret) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("client_secret", clientSecret, utf8.RuneCountInString(clientSecret), 1, true))
 		}
 		if err != nil {
 			return nil, err
@@ -354,8 +354,8 @@ func BuildBasicRefreshPayload(accessTokensBasicRefreshBody *string, accessTokens
 			v.GrantType = "refresh_token"
 		}
 	}
-	v.ClientID = client_id
-	v.ClientSecret = client_secret
+	v.ClientID = clientID
+	v.ClientSecret = clientSecret
 
 	return v, nil
 }
@@ -385,27 +385,27 @@ func BuildBasicRedeemPayload(accessTokensBasicRedeemBody *string, accessTokensBa
 			return nil, err
 		}
 	}
-	var client_id string
+	var clientID string
 	{
 		if accessTokensBasicRedeemClientID == nil {
 			return nil, fmt.Errorf("missing required flag --client-id")
 		}
-		client_id = *accessTokensBasicRedeemClientID
-		if utf8.RuneCountInString(client_id) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("client_id", client_id, utf8.RuneCountInString(client_id), 1, true))
+		clientID = *accessTokensBasicRedeemClientID
+		if utf8.RuneCountInString(clientID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("client_id", clientID, utf8.RuneCountInString(clientID), 1, true))
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	var client_secret string
+	var clientSecret string
 	{
 		if accessTokensBasicRedeemClientSecret == nil {
 			return nil, fmt.Errorf("missing required flag --client-secret")
 		}
-		client_secret = *accessTokensBasicRedeemClientSecret
-		if utf8.RuneCountInString(client_secret) < 1 {
-			err = goa.MergeErrors(err, goa.InvalidLengthError("client_secret", client_secret, utf8.RuneCountInString(client_secret), 1, true))
+		clientSecret = *accessTokensBasicRedeemClientSecret
+		if utf8.RuneCountInString(clientSecret) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("client_secret", clientSecret, utf8.RuneCountInString(clientSecret), 1, true))
 		}
 		if err != nil {
 			return nil, err
@@ -423,8 +423,8 @@ func BuildBasicRedeemPayload(accessTokensBasicRedeemBody *string, accessTokensBa
 			v.GrantType = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 		}
 	}
-	v.ClientID = client_id
-	v.ClientSecret = client_secret
+	v.ClientID = clientID
+	v.ClientSecret = clientSecret
 
 	return v, nil
 }

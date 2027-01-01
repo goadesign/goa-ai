@@ -43,9 +43,11 @@ type (
 
 // planOriginalValidation uses the service's retained type layout. Empty
 // definitions need no helper; the existing preflight still checks the root.
+// NeedsViewValidation follows the views selected on nested fields, as the
+// validation plan built by add does.
 func (v *Value) planOriginalValidation(layout *codegen.GoTypePlan) error {
 	userType := v.service.Type.(expr.UserType)
-	if !codegen.NeedsValidation(userType.Attribute(), layout.Policy()) {
+	if !codegen.NeedsViewValidation(userType.Attribute(), layout.Policy()) {
 		return nil
 	}
 	planner := originalValidatorPlanner{value: v}

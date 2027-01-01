@@ -11,8 +11,7 @@ import types "generated.local/gen/types"
 
 type (
 	// CyclesPayload defines the JSON payload for the read.cycles tool.
-	CyclesPayload = struct {
-	}
+	CyclesPayload = struct{}
 	// CyclesResult defines the JSON result for the read.cycles tool.
 	CyclesResult = struct {
 		// Cycle facts in source order.

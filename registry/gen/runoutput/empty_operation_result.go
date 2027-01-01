@@ -21,12 +21,10 @@ import (
 
 // The selected operation declares no result data. This differs from a JSON
 // null, empty object, empty array or empty string.
-type EmptyOperationResult struct {
-}
+type EmptyOperationResult struct{}
 
 // jsonEmptyOperationResultTransport stores JSON fields until they have been validated.
-type jsonEmptyOperationResultTransport struct {
-}
+type jsonEmptyOperationResultTransport struct{}
 
 // validatejsonEmptyOperationResultTransport checks decoded JSON before it becomes a service value.
 func validatejsonEmptyOperationResultTransport(value *jsonEmptyOperationResultTransport) (err error) {

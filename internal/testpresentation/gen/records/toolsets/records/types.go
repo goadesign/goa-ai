@@ -10,8 +10,7 @@ package records
 
 type (
 	// ErasePayload defines the JSON payload for the records.erase tool.
-	ErasePayload = struct {
-	}
+	ErasePayload = struct{}
 	// EraseResult defines the JSON result for the records.erase tool.
 	EraseResult = struct {
 		// Whether records were erased.
@@ -37,6 +36,5 @@ type (
 		Count int
 	}
 	// ShowPayload defines the JSON payload for the records.show tool.
-	ShowPayload = struct {
-	}
+	ShowPayload = struct{}
 )

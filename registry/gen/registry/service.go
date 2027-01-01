@@ -789,8 +789,7 @@ type ResolvedToolset struct {
 }
 
 // No indexed candidates remain at this read.
-type ResourcePageDone struct {
-}
+type ResourcePageDone struct{}
 
 type ResourcePageMore struct {
 	// Continue this same selection after the last examined candidate.
@@ -902,8 +901,7 @@ type ToolCallMeta struct {
 }
 
 // Marks one array index or map key without prescribing its value.
-type ToolCollectionElement struct {
-}
+type ToolCollectionElement struct{}
 
 // Templates rendered against canonical JSON arguments before execution.
 type ToolConfirmation struct {
@@ -3461,8 +3459,7 @@ func validatejsonResolvedToolsetTransport(value *jsonResolvedToolsetTransport) (
 }
 
 // jsonResourcePageDoneTransport stores JSON fields until they have been validated.
-type jsonResourcePageDoneTransport struct {
-}
+type jsonResourcePageDoneTransport struct{}
 
 // validatejsonResourcePageDoneTransport checks decoded JSON before it becomes a service value.
 func validatejsonResourcePageDoneTransport(value *jsonResourcePageDoneTransport) (err error) {
@@ -3947,8 +3944,7 @@ func validatejsonToolCallMetaTransport(value *jsonToolCallMetaTransport) (err er
 }
 
 // jsonToolCollectionElementTransport stores JSON fields until they have been validated.
-type jsonToolCollectionElementTransport struct {
-}
+type jsonToolCollectionElementTransport struct{}
 
 // validatejsonToolCollectionElementTransport checks decoded JSON before it becomes a service value.
 func validatejsonToolCollectionElementTransport(value *jsonToolCollectionElementTransport) (err error) {

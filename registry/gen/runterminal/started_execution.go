@@ -9,5 +9,4 @@ package runterminal
 
 // The exact accepted execution already has a Run whose current outcome remains
 // authoritative.
-type StartedExecution struct {
-}
+type StartedExecution struct{}

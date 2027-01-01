@@ -41,6 +41,14 @@ func (c *Client) BuildReadRequest(ctx context.Context, v any) (*http.Request, er
 // client_metadata read endpoint. restoreBody controls whether the response
 // body should be restored after having been read.
 func DecodeReadResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeReadResponse(decoder, restoreBody, nil)
+}
+
+// decodeReadResponse decodes a response like DecodeReadResponse and calls
+// responseErrorDecoder for a response no generated case recognizes. A nil
+// responseErrorDecoder, or one that returns a nil error, keeps the invalid
+// response fallback.
+func decodeReadResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -81,6 +89,13 @@ func DecodeReadResponse(decoder func(*http.Response) goahttp.Decoder, restoreBod
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("client_metadata", "read", err)
 			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
+			}
 			return nil, goahttp.ErrInvalidResponse("client_metadata", "read", resp.StatusCode, string(body))
 		}
 	}
@@ -108,6 +123,14 @@ func (c *Client) BuildSignedReadRequest(ctx context.Context, v any) (*http.Reque
 // client_metadata signed_read endpoint. restoreBody controls whether the
 // response body should be restored after having been read.
 func DecodeSignedReadResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return decodeSignedReadResponse(decoder, restoreBody, nil)
+}
+
+// decodeSignedReadResponse decodes a response like DecodeSignedReadResponse
+// and calls responseErrorDecoder for a response no generated case recognizes.
+// A nil responseErrorDecoder, or one that returns a nil error, keeps the
+// invalid response fallback.
+func decodeSignedReadResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool, responseErrorDecoder func(*http.Response) error) func(*http.Response) (any, error) {
 	return func(resp *http.Response) (result any, decodeErr error) {
 		responseBody := resp.Body
 		if restoreBody {
@@ -147,6 +170,13 @@ func DecodeSignedReadResponse(decoder func(*http.Response) goahttp.Decoder, rest
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, goahttp.ErrDecodingError("client_metadata", "signed_read", err)
+			}
+			if responseErrorDecoder != nil {
+				errResp := *resp
+				errResp.Body = io.NopCloser(bytes.NewReader(body))
+				if err := responseErrorDecoder(&errResp); err != nil {
+					return nil, err
+				}
 			}
 			return nil, goahttp.ErrInvalidResponse("client_metadata", "signed_read", resp.StatusCode, string(body))
 		}
