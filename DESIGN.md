@@ -627,6 +627,8 @@ The MCP server's advertised catalog (`tools/list`, `resources/list`, `resources/
 
 Per the MCP JSON-RPC 2.0 specification, inbound JSON-RPC **notifications** (messages without an `id`, such as `notifications/initialized` or `notifications/cancelled`) must not produce a JSON-RPC response body. The generated HTTP transport (`gen/jsonrpc/mcp_<service>/`) returns `202 Accepted` with an empty body for notifications and reserves `200 OK` (`application/json` or `text/event-stream`) for request-response exchanges.
 
+Long-lived event streams share one keepalive worker in `runtime/mcp`. Slow unary responses whose client accepts SSE, and acknowledged `subscriptions/listen` responses, carry an SSE comment every 15 seconds. Each response decides when a comment may be written and serializes it with its messages. See the [progress](docs/runtime.md#request-scoped-mcp-progress) response contract.
+
 ### MCP DSL Quick Reference
 
 | DSL Function | Scope | Purpose |

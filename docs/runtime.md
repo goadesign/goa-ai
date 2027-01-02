@@ -8960,9 +8960,24 @@ retains the first failed write. Acknowledgment narrows the requested filter once
 The final generated response must be complete and contain only standard result
 fields; the transport adds its subscription ID while preserving other raw
 metadata. A source rejection before acknowledgment retains its JSON-RPC error
-and HTTP status. Cancellation ends delivery; retained contexts cannot send after
-the handler returns. Response headers written before acknowledgment remain on
-the stream. The producer neither authorizes a source nor advertises capability.
+and HTTP status.
+
+After acknowledgment, an HTTP listen stream carries a flushed SSE comment every
+15 seconds, as [progress responses](#request-scoped-mcp-progress) do. Without it,
+a client or intermediary may treat a stream with no changes to report as dead and
+close it. Comments are not notifications, and clients ignore them. A comment that
+cannot be delivered cancels the source's context. Cancellation or a handler panic
+interrupts an active write under the same rules as progress responses. The stdio
+producer sends no comments.
+
+Comments do not extend `http.Server.WriteTimeout`. A nonzero value ends any listen
+stream still open after that time: HTTP/1.1 fails at the next write, normally a
+comment, and HTTP/2 resets the stream. Leave it at zero on servers that offer
+subscriptions.
+
+Cancellation ends delivery; retained contexts cannot send after the handler
+returns. Response headers written before acknowledgment remain on the stream. The
+producer neither authorizes a source nor advertises capability.
 
 Generated HTTP and stdio servers bind one typed source with
 [`SubscriptionSource()`](dsl.md#resource-update-subscriptions). The original
