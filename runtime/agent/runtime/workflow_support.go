@@ -897,8 +897,7 @@ func (r *Runtime) runPlanActivityOnce(
 		}
 		failure := &planningFailureError{failure: *out.PlanningFailure}
 		if out.PlanningFailure.Kind == hooks.ErrorKindModelRequest {
-			// The activity already published text and returned a classified
-			// failure value. Restore its terminal request-error type so child
+			// Restore the activity's terminal request-error type so child
 			// workflows keep that classification when they return through Temporal.
 			return out, model.NewRequestValidationError(failure)
 		}
@@ -918,8 +917,7 @@ func (r *Runtime) runPlanActivityOnce(
 	return out, nil
 }
 
-// RunFailure returns the standardized failure that crossed the planner
-// activity boundary after text was published.
+// RunFailure returns the standardized failure saved by the planner activity.
 func (e *planningFailureError) RunFailure() *run.Failure {
 	failure := e.failure
 	return &failure

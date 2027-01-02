@@ -363,6 +363,11 @@ Custom stores must follow the [preparation ownership upgrade](docs/runtime.md#pr
 
 [Registries and search](docs/tool_search.md) · [Production configuration](docs/runtime.md#production-configuration) · [Evaluations](docs/evals.md) · [JSON codecs](docs/json_codecs.md)
 
+Planners can provide a caller-safe message for a known local request rejection,
+including before any response text is published. See
+[local model-request rejections](docs/runtime.md#local-model-request-rejections)
+for the explicit failure contract and diagnostic privacy rules.
+
 ## Build with a coding agent
 
 Install the **Goa service designer skill** in your application project

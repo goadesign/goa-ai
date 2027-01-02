@@ -505,8 +505,11 @@ ordinary provider-read, or premature-close failure keeps its own failure
 category instead of producing `ModelInvocationRecovery`. If text was already
 delivered, the activity returns that text with the standardized failure so the
 workflow can save the text before ending the run. If no text was delivered, the
-original activity error remains an activity error; Plan and Resume still make
-only one attempt. Cancellation and deadline errors remain activity errors and
+original activity error remains an activity error, except for a local request
+rejection with explicit failure details as described under
+[local model-request rejections](#local-model-request-rejections). Plan and Resume
+still make only one attempt. Cancellation and deadline errors remain activity
+errors and
 do not create a durable partial response. Planner code cannot broaden recovery by ignoring,
 joining, or replacing the validation error returned by `Recv`.
 
@@ -6001,7 +6004,34 @@ error into a model correction or a retry. If an earlier model call in that
 planner activity already published text, the workflow preserves that text before
 returning the same terminal classification.
 
-Temporal stores this error as `goa_ai.request_validation_error`, with
+A planner can deliberately provide a per-request safe message through an error
+that implements `RunFailure() *run.Failure`, wrapped in
+`model.NewRequestValidationError`. Return kind `model_request`, `Retryable: false`,
+no provider facts, and nonempty `Message` and `DebugMessage`. For example,
+`Message` can say “The query option is invalid.” while `DebugMessage` explains the
+private validation cause. The application owns making `Message` safe to show;
+the runtime never promotes the cause's `Error()` text to a public message.
+
+For this explicit planner rejection, the activity returns the existing
+`PlanActivityOutput.PlanningFailure` value even before any assistant text is
+published. The workflow saves the supplied failure before returning its terminal
+error. This applies to both `PlanStart` and `PlanResume`. It does not preserve
+custom messages in arbitrary tool errors, child-workflow error transport, or
+model gateway errors. Without valid explicit details, the existing path remains:
+a rejection before published text returns its original activity error, while a
+failure after published text keeps the existing text-preserving result. Details
+with another kind, retry permission, provider facts, or missing required text do
+not opt into the new path. Provider failures, cancellation,
+deadlines, and ordinary errors retain their existing paths.
+
+This uses the existing activity-result shape and reader. Recorded activity
+failures keep their saved behavior during replay; they are not rewritten with a
+new message. Rollback loses this behavior for newly executed validation calls,
+while saved `PlanningFailure` values remain readable by workers that already
+support that result variant. No regeneration or stored-data conversion is needed.
+
+Temporal stores an ordinary request-validation activity error as
+`goa_ai.request_validation_error`, with
 `NonRetryable: true` and complete valid diagnostic text in the existing message.
 It carries neither details nor a cause object. Readers reject a saved instance
 that is retryable, has details or a cause, or has invalid UTF-8. Normal diagnostic

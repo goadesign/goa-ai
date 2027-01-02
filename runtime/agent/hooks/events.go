@@ -16,6 +16,7 @@ import (
 	genrunidentity "goa.design/goa-ai/registry/gen/runidentity"
 	"goa.design/goa-ai/runtime/agent"
 	"goa.design/goa-ai/runtime/agent/api"
+	"goa.design/goa-ai/runtime/agent/internal/errorevidence"
 	"goa.design/goa-ai/runtime/agent/internal/temporalerrors"
 	"goa.design/goa-ai/runtime/agent/model"
 	"goa.design/goa-ai/runtime/agent/planner"
@@ -698,13 +699,8 @@ func newRunCompletedEventFromPayload(
 // RunFailureFromError turns an execution error into the canonical failure
 // details stored with a failed run.
 func RunFailureFromError(err error) *run.Failure {
-	var carrier interface{ RunFailure() *run.Failure }
-	if errors.As(err, &carrier) {
-		failure := carrier.RunFailure()
-		if failure != nil {
-			clone := *failure
-			return &clone
-		}
+	if failure := errorevidence.RunFailure(err); failure != nil {
+		return failure
 	}
 	if temporalerrors.IsOutputContract(err) {
 		kind := ErrorKindOutputContract
