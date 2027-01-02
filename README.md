@@ -216,6 +216,9 @@ service wiring, and connecting a model. For MCP, follow the
   resources. Generated HTTP and stdio servers also accept basic `2025-11-25`
   clients using the same configured Goa endpoints. See the
   [older-client contract](docs/runtime.md#older-http-clients).
+- **Server instructions.** Declare guidance on using the server with
+  `ServerInstructions`; clients may add it to the model's system prompt.
+  See [server instructions](docs/dsl.md#server-instructions).
 - **Runtime-defined tools.** Declare `DynamicTools()` to implement tool listing
   and invocation through generated protocol types without authored static tools.
   Older clients receive dynamic structured results in a matching `value` object;

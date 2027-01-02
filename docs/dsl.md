@@ -1638,9 +1638,11 @@ Search them with search_notes before answering a question that may depend on the
 
 Clients may add the text to the model's system prompt, where the model reads it
 even when it loads tool definitions on demand. Write guidance that spans the
-tools, and do not repeat the tool descriptions. Discovery returns the text as
-`instructions`; it is written into the generated server and does not change at
-run time. Declare it at most once per server. Servers without it omit the field.
+tools, and do not repeat the tool descriptions. `server/discover` returns the
+text as `instructions`, and the `initialize` response returns the same field to
+`2025-11-25` clients. The text is written into the generated server and does not
+change at run time. Declare it at most once per server. Servers without it omit
+the field.
 
 ### Runtime-defined tools
 
