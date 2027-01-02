@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -41,6 +42,8 @@ type (
 		started bool
 		closed  bool
 		failure error
+
+		keepalive responseKeepalive
 	}
 
 	subscriptionNotificationParams struct {
@@ -53,32 +56,12 @@ type (
 // ServeSubscriptions sends source notifications before a generated handler's
 // final response. Call it only for a validated subscriptions/listen HTTP request.
 // The handler must acknowledge the authorized subset before reporting changes.
-// Returning a complete result ends the stream; cancellation and failed writes
-// return errors. This function neither authenticates nor advertises a source.
-func ServeSubscriptions(w http.ResponseWriter, r *http.Request, id, params json.RawMessage, next http.HandlerFunc) (err error) {
-	key, filter, err := parseSubscriptionRequest(id, params)
-	if err != nil {
-		return err
-	}
-	if !acceptsEventStream(r.Header.Values("Accept")) {
-		return errors.New("MCP subscription requires an accepted event-stream response")
-	}
-	ctx, span := otel.Tracer("goa-ai/mcp").Start(r.Context(), "mcp.subscription.response")
-	defer span.End()
-	defer func() {
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
-		}
-	}()
-	response := &subscriptionHTTPResponse{
-		writer: w, header: w.Header().Clone(), id: cloneRaw(id), key: key,
-		state: subscriptionState{requested: filter},
-	}
-	defer response.close()
-	ctx = context.WithValue(ctx, subscriptionSenderKey{}, subscriptionSender(response))
-	next(response, r.WithContext(ctx))
-	return response.finish(ctx)
+// After acknowledgment the stream carries an SSE comment every 15 seconds, so
+// a source that has nothing to report does not lose its listener to an idle
+// timeout. Returning a complete result ends the stream; cancellation and failed
+// writes return errors. This function neither authenticates nor advertises a source.
+func ServeSubscriptions(w http.ResponseWriter, r *http.Request, id, params json.RawMessage, next http.HandlerFunc) error {
+	return serveSubscriptions(w, r, id, params, next, keepaliveInterval)
 }
 
 // AcknowledgeSubscription accepts an authorized subset for the current listen
@@ -157,6 +140,34 @@ func (r *subscriptionHTTPResponse) Write(data []byte) (int, error) {
 	return r.body.Write(data)
 }
 
+// serveSubscriptions runs one listen response with the given comment interval.
+func serveSubscriptions(w http.ResponseWriter, r *http.Request, id, params json.RawMessage, next http.HandlerFunc, interval time.Duration) (err error) {
+	key, filter, err := parseSubscriptionRequest(id, params)
+	if err != nil {
+		return err
+	}
+	if !acceptsEventStream(r.Header.Values("Accept")) {
+		return errors.New("MCP subscription requires an accepted event-stream response")
+	}
+	ctx, span := otel.Tracer("goa-ai/mcp").Start(r.Context(), "mcp.subscription.response")
+	defer span.End()
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+	}()
+	response := &subscriptionHTTPResponse{
+		writer: w, header: w.Header().Clone(), id: cloneRaw(id), key: key,
+		state: subscriptionState{requested: filter}, keepalive: responseKeepalive{writer: w},
+	}
+	defer response.close()
+	ctx = context.WithValue(ctx, subscriptionSenderKey{}, subscriptionSender(response))
+	return response.keepalive.serve(ctx, interval, response.comment, func(ctx context.Context) {
+		next(response, r.WithContext(ctx))
+	}, response.finish)
+}
+
 // parseSubscriptionRequest validates the request ID and requested notification
 // filter for one subscriptions/listen operation.
 func parseSubscriptionRequest(id, params json.RawMessage) (string, SubscriptionFilter, error) {
@@ -179,6 +190,7 @@ func parseSubscriptionRequest(id, params json.RawMessage) (string, SubscriptionF
 
 // sendSubscription obtains the request-owned writer and refuses ordinary service
 // contexts. A source cannot accidentally send changes on another operation.
+// The writer reports its first failure or completion before cancellation.
 func sendSubscription(ctx context.Context, kind SubscriptionEventKind, accepted *SubscriptionFilter, uri string, task map[string]json.RawMessage) (err error) {
 	ctx, span := otel.Tracer("goa-ai/mcp").Start(ctx, "mcp.subscription.notification.send", trace.WithAttributes(attribute.String("notification.method", string(kind))))
 	defer span.End()
@@ -188,9 +200,6 @@ func sendSubscription(ctx context.Context, kind SubscriptionEventKind, accepted 
 			span.SetStatus(codes.Error, err.Error())
 		}
 	}()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	sender, ok := ctx.Value(subscriptionSenderKey{}).(subscriptionSender)
 	if !ok {
 		return errors.New("MCP subscription report requires an active listen request")
@@ -280,6 +289,10 @@ func (r *subscriptionHTTPResponse) send(ctx context.Context, kind SubscriptionEv
 	if err != nil {
 		return err
 	}
+	if err := r.keepalive.beginWrite(); err != nil {
+		return err
+	}
+	defer r.keepalive.endWrite()
 	if !r.started {
 		for name, values := range r.header {
 			r.writer.Header()[name] = values
@@ -287,6 +300,7 @@ func (r *subscriptionHTTPResponse) send(ctx context.Context, kind SubscriptionEv
 		r.writer.Header().Del("Content-Length")
 		r.writer.Header().Set("Content-Type", "text/event-stream")
 		r.writer.Header().Set("Cache-Control", "no-store")
+		r.writer.Header().Set("X-Accel-Buffering", "no")
 		r.writer.WriteHeader(http.StatusOK)
 		r.started = true
 	}
@@ -296,6 +310,26 @@ func (r *subscriptionHTTPResponse) send(ctx context.Context, kind SubscriptionEv
 	}
 	trace.SpanFromContext(ctx).AddEvent("mcp.subscription.sent", trace.WithAttributes(attribute.String("notification.method", string(kind))))
 	return nil
+}
+
+// comment keeps an acknowledged stream active while its source is silent. Before
+// acknowledgment it writes nothing, so a rejection keeps its JSON error and status.
+// It records no span event because a listen stream may stay open for days.
+func (r *subscriptionHTTPResponse) comment(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.writable(ctx); err != nil {
+		return err
+	}
+	if !r.started {
+		return nil
+	}
+	if err := r.keepalive.beginWrite(); err != nil {
+		return err
+	}
+	defer r.keepalive.endWrite()
+	r.failure = r.keepalive.writeComment()
+	return r.failure
 }
 
 // finish retains generated errors and requires acknowledged, complete success.
@@ -334,6 +368,10 @@ func (r *subscriptionHTTPResponse) finish(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := r.keepalive.beginWrite(); err != nil {
+		return err
+	}
+	defer r.keepalive.endWrite()
 	if r.started {
 		return writeSSEMessage(r.writer, data)
 	}

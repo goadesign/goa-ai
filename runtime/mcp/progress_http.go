@@ -37,11 +37,7 @@ type (
 		seen            bool
 		last            float64
 		failure         error
-
-		writeMu      sync.Mutex
-		writing      bool
-		terminated   bool
-		interruptErr error
+		keepalive       responseKeepalive
 	}
 )
 
@@ -53,11 +49,10 @@ type (
 // Call this after authentication, protocol validation and HTTP middleware have
 // accepted the request and chosen its response headers.
 func ServeProgress(w http.ResponseWriter, r *http.Request, params json.RawMessage, next http.HandlerFunc) error {
-	return serveProgress(w, r, params, next, 15*time.Second)
+	return serveProgress(w, r, params, next, keepaliveInterval)
 }
 
-// serveProgress owns one response's timer and joins it before returning. The
-// interval controls connection activity, never the duration of service work.
+// serveProgress runs one response with the given comment interval.
 func serveProgress(w http.ResponseWriter, r *http.Request, params json.RawMessage, next http.HandlerFunc, interval time.Duration) (err error) {
 	if isTaskOperation(r.Header.Get("Mcp-Method")) || !acceptsEventStream(r.Header.Values("Accept")) {
 		next(w, r)
@@ -78,65 +73,14 @@ func serveProgress(w http.ResponseWriter, r *http.Request, params json.RawMessag
 			span.SetStatus(codes.Error, err.Error())
 		}
 	}()
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	response := &progressHTTPResponse{writer: w, header: w.Header().Clone(), token: cloneRaw(token)}
-	stopped, done := make(chan struct{}), make(chan struct{})
-	interrupted := make(chan struct{})
-	stopInterrupt := context.AfterFunc(ctx, func() {
-		response.interrupt()
-		close(interrupted)
-	})
-	completed := false
-	joined := false
-	defer func() {
-		// A panic must release a blocked comment write before joining its worker.
-		// Ordinary completion retains the HTTP server's existing write deadline.
-		if !completed {
-			response.interrupt()
-		}
-		if !joined {
-			close(stopped)
-			<-done
-		}
-		if !stopInterrupt() {
-			<-interrupted
-		}
-		response.close()
-		err = errors.Join(err, response.interruptErr)
-	}()
-	go response.keepalive(ctx, interval, stopped, done, cancel)
+	response := &progressHTTPResponse{writer: w, header: w.Header().Clone(), token: cloneRaw(token), keepalive: responseKeepalive{writer: w}}
+	defer response.close()
 	if present {
 		ctx = context.WithValue(ctx, progressSenderKey{}, progressSender(response.send))
 	}
-	next(response, r.WithContext(ctx))
-	close(stopped)
-	<-done
-	joined = true
-	err = response.finish()
-	completed = true
-	return err
-}
-
-// keepalive sends transport comments while service work is silent. A failed
-// write cancels only this HTTP request context so its handler can stop waiting.
-func (r *progressHTTPResponse) keepalive(ctx context.Context, interval time.Duration, stopped <-chan struct{}, done chan<- struct{}, cancel context.CancelCauseFunc) {
-	defer close(done)
-	timer := time.NewTicker(interval)
-	defer timer.Stop()
-	for {
-		select {
-		case <-stopped:
-			return
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-			if err := r.comment(ctx); err != nil {
-				cancel(err)
-				return
-			}
-		}
-	}
+	return response.keepalive.serve(ctx, interval, response.comment, func(ctx context.Context) {
+		next(response, r.WithContext(ctx))
+	}, response.finish)
 }
 
 // comment shares the progress/final write lock so bytes from separate messages
@@ -153,53 +97,16 @@ func (r *progressHTTPResponse) comment(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := r.beginWrite(); err != nil {
+	if err := r.keepalive.beginWrite(); err != nil {
 		return err
 	}
-	defer r.endWrite()
+	defer r.keepalive.endWrite()
 	r.startStream()
-	if _, err := r.writer.Write([]byte(":\n\n")); err != nil {
-		r.failure = err
-		return err
-	}
-	r.failure = http.NewResponseController(r.writer).Flush()
+	r.failure = r.keepalive.writeComment()
 	if r.failure == nil {
 		trace.SpanFromContext(ctx).AddEvent("mcp.keepalive.sent")
 	}
 	return r.failure
-}
-
-// beginWrite marks the network write before cancellation can interrupt it.
-// The separate lock lets cancellation release a writer holding the message lock.
-func (r *progressHTTPResponse) beginWrite() error {
-	r.writeMu.Lock()
-	defer r.writeMu.Unlock()
-	if r.terminated {
-		return context.Canceled
-	}
-	r.writing = true
-	return nil
-}
-
-func (r *progressHTTPResponse) endWrite() {
-	r.writeMu.Lock()
-	r.writing = false
-	r.writeMu.Unlock()
-}
-
-// interrupt expires only an active terminal write. It never changes a healthy
-// response's deadline or restores a deadline chosen by the HTTP server. Custom
-// writers must support write deadlines to interrupt a blocked network write.
-func (r *progressHTTPResponse) interrupt() {
-	r.writeMu.Lock()
-	defer r.writeMu.Unlock()
-	if r.terminated {
-		return
-	}
-	r.terminated = true
-	if r.writing {
-		r.interruptErr = http.NewResponseController(r.writer).SetWriteDeadline(time.Now())
-	}
 }
 
 // startStream changes framing only when the first comment or progress update
@@ -314,10 +221,10 @@ func (r *progressHTTPResponse) send(ctx context.Context, value float64, total *f
 	if err != nil {
 		return err
 	}
-	if err := r.beginWrite(); err != nil {
+	if err := r.keepalive.beginWrite(); err != nil {
 		return err
 	}
-	defer r.endWrite()
+	defer r.keepalive.endWrite()
 	r.startStream()
 	if err := writeSSEMessage(r.writer, data); err != nil {
 		r.failure = err
@@ -330,17 +237,17 @@ func (r *progressHTTPResponse) send(ctx context.Context, value float64, total *f
 
 // finish writes the generated response once and prevents later service reports.
 // A handler that finishes before streaming starts keeps its HTTP status and body.
-func (r *progressHTTPResponse) finish() error {
+func (r *progressHTTPResponse) finish(context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.closed = true
 	if r.failure != nil {
 		return r.failure
 	}
-	if err := r.beginWrite(); err != nil {
+	if err := r.keepalive.beginWrite(); err != nil {
 		return err
 	}
-	defer r.endWrite()
+	defer r.keepalive.endWrite()
 	if !r.started {
 		if r.status == 0 {
 			r.WriteHeader(http.StatusAccepted)
