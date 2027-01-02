@@ -134,7 +134,7 @@ func TestCompressBedrockPreservesOriginalMediaGroups(t *testing.T) {
 	}
 }
 
-func TestCompressAnthropicPreservesImageReferencesAndRejectsDocuments(t *testing.T) {
+func TestCompressAnthropicMediaReferences(t *testing.T) {
 	t.Run("outgoing user groups retain references", func(t *testing.T) {
 		client, transport := historyEncodedClient(t, "anthropic", "")
 		image := historyPNGImage(t)
@@ -170,13 +170,32 @@ func TestCompressAnthropicPreservesImageReferencesAndRejectsDocuments(t *testing
 			}
 		}
 	})
-	t.Run("unsupported documents fail before transport", func(t *testing.T) {
+	t.Run("uploaded documents retain references", func(t *testing.T) {
+		client, transport := historyEncodedClient(t, "anthropic", "")
+		document := model.DocumentPart{Name: "spec", Format: model.DocumentFormatTXT, Bytes: []byte("evidence")}
+		_, err := agentruntime.Compress(client, agentruntime.HistoryCompressionConfig{
+			CompressAtTurns: 2, KeepMaxTurns: 1,
+		})(t.Context(), &model.Request{Messages: historyMediaGroups(document, 1)}, client, nil)
+		require.NoError(t, err)
+		require.Len(t, transport.bodies, 1)
+		var request historyWireRequest
+		require.NoError(t, json.Unmarshal(transport.bodies[0], &request))
+		require.Len(t, request.Messages, 3)
+		for group, original := range []int{1, 3} {
+			blocks := request.Messages[group+1].Content
+			require.Len(t, blocks, 2)
+			assert.Contains(t, historyWireText(t, blocks[0]), fmt.Sprintf("History message %d, part 1", original))
+			assert.JSONEq(t, `"spec"`, string(blocks[1]["title"]))
+			assert.JSONEq(t, `{"type":"text","media_type":"text/plain","data":"evidence"}`, string(blocks[1]["source"]))
+		}
+	})
+	t.Run("citation requests fail before transport", func(t *testing.T) {
 		client, transport := historyEncodedClient(t, "anthropic", "")
 		document := model.DocumentPart{Name: "spec", Format: model.DocumentFormatTXT, Text: "evidence", Cite: true}
 		_, err := agentruntime.Compress(client, agentruntime.HistoryCompressionConfig{
 			CompressAtTurns: 2, KeepMaxTurns: 1,
 		})(t.Context(), &model.Request{Messages: historyMediaGroups(document, 3)}, client, nil)
-		require.EqualError(t, err, "anthropic: unsupported user message part model.DocumentPart")
+		require.EqualError(t, err, "anthropic: document citation options are unsupported")
 		assert.Empty(t, transport.bodies)
 	})
 }

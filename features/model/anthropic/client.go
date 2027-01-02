@@ -629,12 +629,40 @@ func encodeMessages(msgs []*model.Message, nameMap map[string]string, cacheAfter
 				}
 				continue
 			}
+			if v, ok := part.(model.DocumentPart); ok {
+				if m.Role != model.ConversationRoleUser {
+					return nil, nil, errors.New("anthropic: documents require a user message")
+				}
+				if v.Cite || v.Context != "" {
+					return nil, nil, errors.New("anthropic: document citation options are unsupported")
+				}
+				if len(v.Bytes) == 0 || v.Text != "" || len(v.Chunks) != 0 || v.URI != "" {
+					return nil, nil, errors.New("anthropic: document requires uploaded bytes as its only source")
+				}
+				document, err := encodeDocument(v)
+				if err != nil {
+					return nil, nil, err
+				}
+				if v.Name != "" {
+					document.Title = sdk.String(v.Name)
+				}
+				blocks = append(blocks, sdk.ContentBlockParamUnion{OfDocument: document})
+				continue
+			}
 			if v, ok := part.(model.ImagePart); ok {
 				image, err := encodeImage(v, m.Role)
 				if err != nil {
 					return nil, nil, err
 				}
 				blocks = append(blocks, image)
+				continue
+			}
+			if _, ok := part.(model.CacheCheckpointPart); ok && m.Role == model.ConversationRoleUser {
+				// Claude has no checkpoint block. The marker goes on the last block to cache.
+				if len(blocks) == 0 {
+					return nil, nil, errors.New("anthropic: cache checkpoint must follow content in the same user message")
+				}
+				*blocks[len(blocks)-1].GetCacheControl() = sdk.NewCacheControlEphemeralParam()
 				continue
 			}
 			if _, ok := part.(model.CitationsPart); ok {

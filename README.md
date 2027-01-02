@@ -391,6 +391,7 @@ replies and preserve the information needed for follow-up turns. On Bedrock,
 the Anthropic Messages adapter supports native schema-constrained completions
 with Claude Sonnet 5 and Opus 5; the Converse adapter keeps its own model support.
 [Provider support](docs/runtime.md#model-clients) ·
+[Anthropic document inputs](docs/runtime.md#anthropic-document-inputs) ·
 [Response validation and replay](DESIGN.md#provider-stream-integrity-contract)
 
 Optional integrations include MongoDB for memory and prompt overrides, and

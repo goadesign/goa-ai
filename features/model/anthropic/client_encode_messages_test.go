@@ -393,3 +393,117 @@ func TestRecoveryContinuationReplay(t *testing.T) {
 	_, err = encode(question, call, result, published, &stored, answered)
 	require.EqualError(t, err, "anthropic: "+recoveryContinuationKey+" must be true")
 }
+
+func TestEncodeMessagesUserDocuments(t *testing.T) {
+	t.Parallel()
+	stub := &stubMessagesClient{
+		countResp: &sdk.MessageTokensCount{InputTokens: 10},
+		resp: &sdk.Message{
+			Content:    []sdk.ContentBlockUnion{{Type: "text", Text: "done"}},
+			StopReason: sdk.StopReasonEndTurn,
+			Usage:      mustAnthropicUsage(t, `{"input_tokens":10,"output_tokens":5}`),
+		},
+	}
+	client, err := New(stub, Options{DefaultModel: "anthropic.claude-sonnet-5", MaxTokens: 128})
+	require.NoError(t, err)
+	req := &model.Request{ModelClass: model.ModelClassDefault, Messages: []*model.Message{{
+		Role: model.ConversationRoleUser,
+		Parts: []model.Part{
+			model.TextPart{Text: "Compare"},
+			model.DocumentPart{Name: "manual", Format: model.DocumentFormatPDF, Bytes: []byte{1, 2}},
+			model.ImagePart{Format: model.ImageFormatPNG, Bytes: []byte("photo")},
+			model.DocumentPart{Name: "notes", Format: model.DocumentFormatTXT, Bytes: []byte("notes")},
+			model.CacheCheckpointPart{},
+			model.TextPart{Text: "Question"},
+		},
+	}}}
+	_, err = client.CountTokens(t.Context(), req)
+	require.NoError(t, err)
+	messages := stub.lastCountParams.Messages
+	require.Len(t, messages, 1)
+	_, err = client.Complete(t.Context(), req)
+	require.NoError(t, err)
+	require.Equal(t, messages, stub.lastParams.Messages)
+	stub.lastParams = sdk.MessageNewParams{}
+	stream, err := client.Stream(t.Context(), req)
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+	require.Equal(t, messages, stub.lastParams.Messages)
+	blocks := messages[0].Content
+	require.Len(t, blocks, 5)
+	for i, block := range blocks {
+		// Only the document before the checkpoint ends the cached prefix.
+		require.Equal(t, i == 3, block.GetCacheControl().Type == "ephemeral", "block %d", i)
+	}
+	require.Equal(t, "Compare", blocks[0].OfText.Text)
+	require.Equal(t, "Question", blocks[4].OfText.Text)
+	require.Equal(t, "manual", blocks[1].OfDocument.Title.Value)
+	require.Equal(t, "notes", blocks[3].OfDocument.Title.Value)
+	require.Equal(t, "AQI=", blocks[1].OfDocument.Source.OfBase64.Data)
+	require.NotNil(t, blocks[2].OfImage)
+	require.Equal(t, "notes", blocks[3].OfDocument.Source.OfText.Data)
+}
+
+func TestEncodeMessagesCacheCheckpointPlacement(t *testing.T) {
+	t.Parallel()
+	text := model.TextPart{Text: "Read"}
+	for _, test := range []struct {
+		name    string
+		role    model.ConversationRole
+		before  []model.Part
+		wantErr string
+	}{
+		{"text", model.ConversationRoleUser, []model.Part{text}, ""},
+		{"PDF", model.ConversationRoleUser, []model.Part{model.DocumentPart{Format: model.DocumentFormatPDF, Bytes: []byte{1}}}, ""},
+		{"image", model.ConversationRoleUser, []model.Part{model.ImagePart{Format: model.ImageFormatPNG, Bytes: []byte{1}}}, ""},
+		{"tool result", model.ConversationRoleUser, []model.Part{model.ToolResultPart{ToolUseID: "t1", Content: "found"}}, ""},
+		{"nothing before", model.ConversationRoleUser, nil, "anthropic: cache checkpoint must follow content in the same user message"},
+		{"assistant", model.ConversationRoleAssistant, []model.Part{text}, "anthropic: unsupported assistant message part model.CacheCheckpointPart"},
+		{"system", model.ConversationRoleSystem, []model.Part{text}, "anthropic: unsupported system message part model.CacheCheckpointPart"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			messages, _, err := encodeMessages([]*model.Message{{
+				Role:  test.role,
+				Parts: append(test.before, model.CacheCheckpointPart{}),
+			}}, nil, false)
+			if test.wantErr != "" {
+				require.EqualError(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, messages[0].Content, 1)
+			require.Equal(t, sdk.NewCacheControlEphemeralParam(), *messages[0].Content[0].GetCacheControl())
+		})
+	}
+}
+
+func TestEncodeMessagesRejectsUnsupportedDocuments(t *testing.T) {
+	t.Parallel()
+	const source = "anthropic: document requires uploaded bytes as its only source"
+	const citations = "anthropic: document citation options are unsupported"
+	for _, test := range []struct {
+		part model.DocumentPart
+		want string
+	}{
+		{model.DocumentPart{Format: model.DocumentFormatPDF}, source},
+		{model.DocumentPart{Format: model.DocumentFormatCSV, Bytes: []byte("a,b")}, "anthropic: unsupported document format \"csv\""},
+		{model.DocumentPart{Format: model.DocumentFormatTXT, Bytes: []byte{0xff}}, "anthropic: document text must be valid UTF-8"},
+		{model.DocumentPart{Bytes: []byte{1}, URI: "https://example.org/file"}, source},
+		{model.DocumentPart{Bytes: []byte{1}, Text: "alternate"}, source},
+		{model.DocumentPart{Bytes: []byte{1}, Chunks: []string{"alternate"}}, source},
+		{model.DocumentPart{Bytes: []byte{1}, Cite: true}, citations},
+		{model.DocumentPart{Bytes: []byte{1}, Context: "detail"}, citations},
+	} {
+		messages, _, err := encodeMessages([]*model.Message{{
+			Role:  model.ConversationRoleUser,
+			Parts: []model.Part{model.TextPart{Text: "Read"}, test.part},
+		}}, nil, false)
+		require.EqualError(t, err, test.want)
+		require.Empty(t, messages)
+	}
+	_, _, err := encodeMessages([]*model.Message{{
+		Role:  model.ConversationRoleAssistant,
+		Parts: []model.Part{model.DocumentPart{Format: model.DocumentFormatPDF, Bytes: []byte{1}}},
+	}}, nil, false)
+	require.EqualError(t, err, "anthropic: documents require a user message")
+}

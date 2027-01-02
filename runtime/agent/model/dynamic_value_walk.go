@@ -26,9 +26,10 @@ type (
 	}
 
 	dynamicValueWalk struct {
-		visits int
-		bytes  int
-		active map[dynamicContainer]struct{}
+		visits     int
+		bytes      int
+		mediaBytes int
+		active     map[dynamicContainer]struct{}
 	}
 
 	// dynamicValueFailure carries the exact private reason from the shared
@@ -46,6 +47,10 @@ const (
 	maxDynamicValueDepth  = 64
 	maxDynamicValueVisits = 100_000
 	maxDynamicValueBytes  = 16 << 20
+
+	// maxInlineMediaBytes bounds the raw image and document bytes in one
+	// request. It is 32 MiB after base64; provider limits are separate.
+	maxInlineMediaBytes = 24 << 20
 )
 
 // visit charges one top-level response value or stream chunk.
@@ -291,6 +296,18 @@ func (w *dynamicValueWalk) addBytes(count int) error {
 		)
 	}
 	w.bytes += count
+	return nil
+}
+
+// addMediaBytes bounds the image and document bytes across one request.
+func (w *dynamicValueWalk) addMediaBytes(count int) error {
+	if count > maxInlineMediaBytes-w.mediaBytes {
+		return newDynamicValueFailure(
+			dynamicValueFailureBounds,
+			fmt.Errorf("inline media exceeds maximum byte size %d", maxInlineMediaBytes),
+		)
+	}
+	w.mediaBytes += count
 	return nil
 }
 

@@ -260,7 +260,8 @@ type (
 	// CacheCheckpointPart marks a cache boundary in a message. Provider adapters
 	// translate this to provider-specific caching directives (for example,
 	// Bedrock cachePoint) or reject the request when inline checkpoints are not
-	// supported. It is complementary to CacheOptions/CachePolicy: agents can
+	// supported. Anthropic accepts it only in user messages, after the content
+	// to cache. It is complementary to CacheOptions/CachePolicy: agents can
 	// combine explicit checkpoints with policy-driven AfterSystem/AfterTools
 	// checkpoints to express complex caching layouts.
 	CacheCheckpointPart struct{}
@@ -592,6 +593,8 @@ type (
 	// TokenEstimator provides an explicit local fallback for clients that cannot
 	// count tokens natively. It measures the provider-visible request surface by
 	// byte size and converts it with a conservative character-per-token ratio.
+	// It leaves out the pages of a PDF DocumentPart, so requests with PDFs are
+	// underestimated. Use a native counter when PDF tokens matter.
 	TokenEstimator struct {
 		// CharactersPerToken is the approximate byte-to-token conversion ratio.
 		// When zero, the estimator uses three characters per token.
@@ -1568,7 +1571,11 @@ func partCharacterCount(part Part) int {
 	case ImageSourcePart:
 		return len(v.SourceKind) + len(v.Data)
 	case DocumentPart:
-		count := len(v.Name) + len(v.Format) + len(v.Bytes) + len(v.Text) + len(v.URI) + len(v.Context)
+		count := len(v.Name) + len(v.Format) + len(v.Text) + len(v.URI) + len(v.Context)
+		// A PDF's file size does not indicate how much text its pages hold.
+		if v.Format != DocumentFormatPDF {
+			count += len(v.Bytes)
+		}
 		for _, chunk := range v.Chunks {
 			count += len(chunk)
 		}

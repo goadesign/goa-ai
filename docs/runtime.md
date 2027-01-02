@@ -658,9 +658,14 @@ an error; it does not substitute process-local capacity.
 ### Model request and output bounds
 
 Every model request is checked before the client copies it or calls observers
-and providers. Messages, media, prompt references, tool names and schemas, and
+and providers. Messages, prompt references, tool names and schemas, and
 structured-output contracts share one limit of 16 MiB and 100,000 visited
 values. Collections are checked before the client allocates their copies.
+
+The `Bytes` of all `ImagePart` and `DocumentPart` values in one request share a
+separate limit of 24 MiB, which is 32 MiB after base64 encoding. Media inside
+tool results still counts toward the 16 MiB limit. A provider can have a lower
+request limit and reject a request that passes these checks.
 
 Every unary model response is checked before the runtime copies, fingerprints,
 or decodes it. Model-controlled strings, raw JSON, binary data, citation source
@@ -7300,6 +7305,21 @@ cache primitives, while the OpenAI Responses adapter currently rejects
 cache-bearing requests explicitly because it cannot preserve the checkpoint
 contract.
 
+To cache a document sent to Claude through the Anthropic adapter, put a
+checkpoint after it and before the text that changes:
+
+```go
+Parts: []model.Part{
+    model.DocumentPart{Name: "invoice", Format: model.DocumentFormatPDF, Bytes: pdfBytes},
+    model.CacheCheckpointPart{},
+    model.TextPart{Text: question},
+}
+```
+
+The adapter marks the block before the checkpoint. It rejects a checkpoint with
+no content before it in the same message, and any checkpoint in a system or
+assistant message.
+
 ---
 
 ## System Reminders
@@ -7357,6 +7377,18 @@ published text, so its final request gets the same user turn.
 ---
 
 ## Model Clients
+
+### Anthropic document inputs
+
+To ask Claude about a PDF, include this part alongside the question in a user message.
+
+```go
+model.DocumentPart{Name: "invoice", Format: model.DocumentFormatPDF, Bytes: pdfBytes}
+```
+
+`Name` is required and becomes the document title. For plain text, use
+`model.DocumentFormatTXT` with UTF-8 bytes. Both formats require nonempty
+`Bytes`. Leave `URI`, `Text`, `Chunks`, `Context`, and `Cite` unset.
 
 ### Registration
 

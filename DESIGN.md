@@ -511,6 +511,7 @@ includes reasoning.
 
 ### Model Clients, Adaptive Rate Limiting, and Capability Gates
 
+- **Anthropic document inputs**. The Anthropic adapter encodes each user document in message order. It reuses the tool result document encoder after checking that the user supplied only file bytes and no citation options.
 - **Adaptive Token-Bucket Rate Limiter (`features/model/middleware`)**: `AdaptiveRateLimiter` wraps any `model.Client` with cluster-coordinated (Pulse `rmap`) or process-local AIMD (Additive Increase / Multiplicative Decrease) token budgeting:
   - Before invoking the model, `Reserve` estimates input token cost and acquires capacity from the shared token bucket.
   - When the stream finishes, `Settle` reconciles actual provider-reported token usage against the reservation and adjusts the target TPM (tokens per minute) rate—increasing linearly on sustained throughput and backing off multiplicatively when a provider returns `429 TooManyRequests` / throttling exceptions.

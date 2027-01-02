@@ -86,6 +86,29 @@ func TestTokenEstimatorCountsLargestStructuredOutputProjection(t *testing.T) {
 	require.Equal(t, chars+1, count.InputTokens)
 }
 
+func TestTokenEstimatorCountsDocumentTextButNotPDFBytes(t *testing.T) {
+	estimator := TokenEstimator{CharactersPerToken: 1, OverheadTokens: 1}
+	for _, test := range []struct {
+		name string
+		part DocumentPart
+		want int
+	}{
+		{"pdf bytes", DocumentPart{Name: "manual", Format: DocumentFormatPDF, Bytes: make([]byte, 1000)}, len("manualpdf")},
+		{"pdf context", DocumentPart{Format: DocumentFormatPDF, Bytes: make([]byte, 1000), Context: "detail"}, len("pdfdetail")},
+		{"text bytes", DocumentPart{Name: "notes", Format: DocumentFormatTXT, Bytes: []byte("hello")}, len("notestxthello")},
+		{"text and chunks", DocumentPart{Text: "hello", Chunks: []string{"one", "two"}}, len("helloonetwo")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			count, err := estimator.CountTokens(t.Context(), &Request{Messages: []*Message{{
+				Role:  ConversationRoleUser,
+				Parts: []Part{test.part},
+			}}})
+			require.NoError(t, err)
+			assert.Equal(t, len(ConversationRoleUser)+test.want+1, count.InputTokens)
+		})
+	}
+}
+
 func TestTokenEstimatorIncludesReplayedThinking(t *testing.T) {
 	withoutThinking := &Request{
 		Model:      "model-1",
